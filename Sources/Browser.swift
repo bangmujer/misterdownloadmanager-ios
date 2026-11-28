@@ -3231,6 +3231,8 @@ struct BrowserView: View {
     @State private var showingCookies = false
     @State private var showingSiteConfig = false
     @State private var showingMedia = false
+    @State private var showingTerabox = false
+    @State private var teraboxPrefillURL = ""
     @State private var showingOverview = false
     @State private var showingAI = false
     @State private var showingDevTools = false
@@ -3380,6 +3382,10 @@ struct BrowserView: View {
         }
         tools.append(MenuGridItem(label: "Minta AI", systemImage: "sparkles") { openAI() })
         tools.append(MenuGridItem(label: "Cari video & media", systemImage: "play.rectangle.on.rectangle") { session.findMedia() })
+        tools.append(MenuGridItem(label: "Terabox", systemImage: "icloud.and.arrow.down") {
+            teraboxPrefillURL = session.selectedTab?.urlString ?? ""
+            showingTerabox = true
+        })
         tools.append(MenuGridItem(label: "AdBlock & ekstensi", systemImage: "shield") { showingAdBlock = true })
         tools.append(MenuGridItem(label: "Kata Sandi", systemImage: "key.fill") { showingPasswords = true })
         tools.append(MenuGridItem(label: "Hapus Data…", systemImage: "trash") { showingClearData = true })
@@ -3737,6 +3743,9 @@ struct BrowserView: View {
         }
         .sheet(isPresented: $showingMedia) {
             DetectedMediaView(session: session, pageURL: session.selectedTab?.urlString ?? "")
+        }
+        .sheet(isPresented: $showingTerabox) {
+            TeraboxView(initialLink: teraboxPrefillURL)
         }
         .fullScreenCover(isPresented: $showingOverview) {
             TabOverviewView(session: session, onAskAI: {

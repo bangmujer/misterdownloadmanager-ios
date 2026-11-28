@@ -15,8 +15,9 @@ struct ToolsHubView: View {
     @State private var showingTorrent = false
     @State private var showingAdBlock = false
     @State private var showingFileSharing = false
+    @State private var showingTerabox = false
 
-    private enum HubSheet { case grabber, torrent, adBlock, fileSharing }
+    private enum HubSheet { case grabber, torrent, adBlock, fileSharing, terabox }
     private enum HubDestination: Hashable { case apiTester, devTools, passwords, settings(SettingsFocus?) }
 
     private struct HubCard: Identifiable {
@@ -84,6 +85,7 @@ struct ToolsHubView: View {
         .sheet(isPresented: $showingTorrent) { TorrentAddView() }
         .sheet(isPresented: $showingAdBlock) { AdBlockPanelView() }
         .sheet(isPresented: $showingFileSharing) { FileSharingView() }
+        .sheet(isPresented: $showingTerabox) { TeraboxView() }
     }
 
     // MARK: - Cards
@@ -92,6 +94,7 @@ struct ToolsHubView: View {
         let storedDebrid = DebridService.allCases.filter { MDMSecrets.hasDebridKey(for: $0) }.count
         return [
             HubCard(icon: "play.rectangle", accent: .mdmAccent, title: "Video Grabber", subtitle: "Find direct media links in a page's HTML", destination: nil, sheet: .grabber, disabled: false),
+            HubCard(icon: "icloud.and.arrow.down", accent: .mdmAccent2, title: "Terabox", subtitle: "Download video & gambar dari link berbagi Terabox, tanpa aplikasi", destination: nil, sheet: .terabox, disabled: false),
             HubCard(icon: "magnet", accent: .mdmWarning, title: "Add Torrent", subtitle: ".torrent metadata + experimental peer download", destination: nil, sheet: .torrent, disabled: false),
             HubCard(icon: "key.fill", accent: .mdmSuccess, title: "Debrid", subtitle: "\(storedDebrid) of 5 keys saved in Keychain", destination: .settings(.debrid), sheet: nil, disabled: false),
             HubCard(icon: "wifi", accent: .mdmAccent2, title: "Remote Control", subtitle: store.settings.remoteControlEnabled ? "On — \(store.remoteAddress ?? "")" : "Off — set up in Settings", destination: .settings(.remote), sheet: nil, disabled: false),
@@ -161,6 +164,7 @@ struct ToolsHubView: View {
         case .torrent: showingTorrent = true
         case .adBlock: showingAdBlock = true
         case .fileSharing: showingFileSharing = true
+        case .terabox: showingTerabox = true
         }
     }
 }

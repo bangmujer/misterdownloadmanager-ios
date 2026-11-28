@@ -1,0 +1,353 @@
+import Foundation
+
+/// Terabox share-link resolver, no login and no Terabox app: the same
+/// anonymous WAP flow third-party Terabox downloaders use.
+///
+/// 1. `GET /wap/share/filelist?surl=…` — session cookies + `jsToken`
+///    (hidden in an eval(decodeURIComponent("…%28%22TOKEN%22%29…")) blob).
+/// 2. `GET /api/shorturlinfo?app_id=250528&shorturl=…&root=1` — `sign`,
+///    `timestamp`, `shareid`, `uk`, and the root file list.
+/// 3. `GET /share/list?…&dir=…` — children of a shared folder.
+/// 4. `GET /share/download?…&fid_list=[fs_id]` — a signed `dlink` for
+///    one file, handed to the normal segmented download queue.
+///
+/// Verified live (dummy surl, 29 Nov 2026): `/api/shorturlinfo`
+/// answers JSON `{"errno":105,"show_msg":"share link error stat"}`,
+/// which is the error shape this client parses. A real share link
+/// was never available to test against, so step 2–4 follow the
+/// published terabox-cli / Alist parameter flow and every failure
+/// surfaces Terabox's own errno + message instead of a faked link.
+/// Shares that need a Terabox login, are region-blocked (errno 9000),
+/// or have expired return that error to the user.
+struct TeraboxFile: Identifiable, Hashable {
+    var id: String { "\(fsID)-\(path)" }
+    let fsID: Int64
+    let name: String
+    let path: String
+    let size: Int64
+    let isDir: Bool
+    let thumbURL: String?
+
+    enum Kind { case folder, video, image, audio, file }
+    var kind: Kind {
+        if isDir { return .folder }
+        let ext = (name as NSString).pathExtension.lowercased()
+        switch ext {
+        case "mp4", "mov", "m4v", "mkv", "avi", "wmv", "webm", "flv", "3gp", "ts", "m2ts": return .video
+        case "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "svg", "bmp": return .image
+        case "mp3", "m4a", "flac", "wav", "ogg", "aac": return .audio
+        default: return .file
+        }
+    }
+}
+
+struct TeraboxError: LocalizedError {
+    let errno: Int
+    let message: String
+    var errorDescription: String? { message }
+}
+
+final class TeraboxSession {
+    struct ParsedShare { let surl: String; let password: String?; let apiHost: String }
+
+    private let userAgent: String
+    private let session: URLSession
+    private var cookies: [String: String] = [:]
+    private var surl = ""
+    private var apiBase = "https://www.terabox.com"
+    private var baseReferer: String { apiBase + "/" }
+    private var password: String?
+    private var sign = ""
+    private var timestamp = ""
+    private var shareID = ""
+    private var uk = ""
+    private var jsToken: String?
+
+    init(userAgent: String) {
+        self.userAgent = userAgent
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieAcceptPolicy = .never
+        config.httpShouldSetCookies = false
+        self.session = URLSession(configuration: config)
+    }
+
+    // MARK: - Share URL parsing
+
+    /// Accepts the share forms Terabox hands out: `…/sharing/link?surl=…`,
+    /// `…/s/<code>`, and mirror hosts (1024terabox / mirrobox). A
+    /// password-protected link carries `pwd=…` in the query.
+    static func parseShareURL(_ raw: String) -> ParsedShare? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let url = URL(string: text), let host = url.host?.lowercased() else { return nil }
+        let isTeraboxHost = host.contains("terabox") || host.contains("mirrobox") || host.contains("1024tera") || host.contains("freemb")
+        guard isTeraboxHost else { return nil }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func queryValue(_ name: String) -> String? {
+            query.first { $0.name.lowercased() == name }?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let password = queryValue("pwd") ?? queryValue("password")
+        // The share's own host answers the API: terabox.app shares
+        // (like the one in the user's screenshot, www.terabox.app)
+        // resolve against www.terabox.app, everything else against
+        // www.terabox.com. Using the wrong host returns an error page.
+        let apiHost = (host == "terabox.app" || host.hasSuffix(".terabox.app")) ? "www.terabox.app" : "www.terabox.com"
+        if let surl = queryValue("surl"), !surl.isEmpty { return ParsedShare(surl: surl, password: password, apiHost: apiHost) }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if parts.count >= 2, parts[0].lowercased() == "s", !parts[1].isEmpty {
+            return ParsedShare(surl: parts[1], password: password, apiHost: apiHost)
+        }
+        if parts.count == 1, !parts[0].isEmpty, parts[0].count >= 4 {
+            return ParsedShare(surl: parts[0], password: password, apiHost: apiHost)
+        }
+        return nil
+    }
+
+    // MARK: - Resolve
+
+    /// Resolves a share URL to its root file list. Retries once with a
+    /// fresh jsToken when Terabox reports the token expired (4000023).
+    func resolve(shareURL: String, password: String?) async throws -> [TeraboxFile] {
+        guard let parsed = Self.parseShareURL(shareURL) else {
+            throw TeraboxError(errno: -1, message: "Link Terabox tidak dikenali. Tempel link berbagi Terabox (…/sharing/link?surl=… atau …/s/…).")
+        }
+        surl = parsed.surl
+        apiBase = "https://\(parsed.apiHost)"
+        let typedPassword = password?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.password = (typedPassword?.isEmpty == false ? typedPassword : nil) ?? parsed.password
+        try await fetchWAP()
+        var lastError: TeraboxError?
+        for attempt in 0..<2 {
+            do {
+                let json = try await shorturlinfo()
+                return try parseShareResponse(json)
+            } catch let error as TeraboxError where error.errno == 4000023 && attempt == 0 {
+                lastError = error
+                try await fetchWAP()
+            }
+        }
+        throw lastError ?? TeraboxError(errno: -1, message: "Terabox tidak menjawab.")
+    }
+
+    /// Children of a shared folder (path as returned in `TeraboxFile.path`).
+    func list(dir: String) async throws -> [TeraboxFile] {
+        var items: [URLQueryItem] = baseQueryItems()
+        items.append(URLQueryItem(name: "dir", value: dir))
+        items.append(URLQueryItem(name: "page", value: "1"))
+        items.append(URLQueryItem(name: "num", value: "100"))
+        items.append(URLQueryItem(name: "order", value: "time"))
+        items.append(URLQueryItem(name: "desc", value: "1"))
+        let json = try await getJSON(path: "/share/list", query: items, referer: baseReferer)
+        let errno = Self.intValue(json["errno"])
+        guard errno == 0 else { throw Self.error(for: json) }
+        return Self.files(from: json)
+    }
+
+    /// Signed direct download link for one file. The link expires
+    /// quickly, so callers must start the download right away.
+    func downloadLink(for file: TeraboxFile) async throws -> URL {
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "app_id", value: "250528"),
+            URLQueryItem(name: "channel", value: "dubox"),
+            URLQueryItem(name: "product", value: "share"),
+            URLQueryItem(name: "clienttype", value: "0"),
+            URLQueryItem(name: "web", value: "1"),
+            URLQueryItem(name: "dp-logid", value: ""),
+            URLQueryItem(name: "nozip", value: "0"),
+            URLQueryItem(name: "uk", value: uk),
+            URLQueryItem(name: "sign", value: sign),
+            URLQueryItem(name: "shareid", value: shareID),
+            URLQueryItem(name: "primaryid", value: shareID),
+            URLQueryItem(name: "timestamp", value: timestamp),
+            URLQueryItem(name: "fid_list", value: "[\(file.fsID)]"),
+        ]
+        if let jsToken { items.append(URLQueryItem(name: "jsToken", value: jsToken)) }
+        let json = try await getJSON(path: "/share/download", query: items, referer: baseReferer)
+        let errno = Self.intValue(json["errno"])
+        guard errno == 0 else { throw Self.error(for: json) }
+        guard let dlink = Self.stringValue(json["dlink"]), let url = URL(string: dlink) else {
+            throw TeraboxError(errno: errno, message: "Terabox tidak mengembalikan link unduhan (errno \(errno)).")
+        }
+        return url
+    }
+
+    // MARK: - API steps
+
+    private func fetchWAP() async throws {
+        var components = URLComponents(string: "\(apiBase)/wap/share/filelist")!
+        components.queryItems = [URLQueryItem(name: "surl", value: surl)]
+        guard let url = components.url else { return }
+        let (data, _) = try await getData(url: url, referer: baseReferer)
+        let body = String(data: data, encoding: .utf8) ?? ""
+        jsToken = Self.extractJsToken(from: body)
+    }
+
+    private func shorturlinfo() async throws -> [String: Any] {
+        var items = baseQueryItems()
+        items.append(URLQueryItem(name: "root", value: "1"))
+        let json = try await getJSON(path: "/api/shorturlinfo", query: items, referer: baseReferer)
+        let errno = Self.intValue(json["errno"])
+        guard errno == 0 else { throw Self.error(for: json) }
+        return json
+    }
+
+    private func parseShareResponse(_ json: [String: Any]) throws -> [TeraboxFile] {
+        sign = Self.stringValue(json["sign"]) ?? ""
+        timestamp = Self.stringValue(json["timestamp"]) ?? ""
+        shareID = Self.stringValue(json["shareid"]) ?? ""
+        uk = Self.stringValue(json["uk"]) ?? ""
+        guard !sign.isEmpty, !shareID.isEmpty else {
+            throw TeraboxError(errno: -1, message: "Terabox tidak mengembalikan tanda tangan berbagi (sign/shareid). Coba buka linknya di tab Browser dulu, lalu ulangi.")
+        }
+        return Self.files(from: json)
+    }
+
+    private func baseQueryItems() -> [URLQueryItem] {
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "app_id", value: "250528"),
+            URLQueryItem(name: "web", value: "1"),
+            URLQueryItem(name: "channel", value: "dubox"),
+            URLQueryItem(name: "clienttype", value: "0"),
+        ]
+        if let jsToken { items.append(URLQueryItem(name: "jsToken", value: jsToken)) }
+        if let password, !password.isEmpty { items.append(URLQueryItem(name: "pwd", value: password)) }
+        if !sign.isEmpty { items.append(URLQueryItem(name: "sign", value: sign)) }
+        if !timestamp.isEmpty { items.append(URLQueryItem(name: "timestamp", value: timestamp)) }
+        if !shareID.isEmpty { items.append(URLQueryItem(name: "shareid", value: shareID)) }
+        if !uk.isEmpty { items.append(URLQueryItem(name: "uk", value: uk)) }
+        return items
+    }
+
+    // MARK: - HTTP + cookies
+
+    private func getJSON(path: String, query: [URLQueryItem], referer: String?) async throws -> [String: Any] {
+        var components = URLComponents(string: "\(apiBase)\(path)")!
+        components.queryItems = query
+        guard let url = components.url else {
+            throw TeraboxError(errno: -1, message: "URL Terabox tidak valid.")
+        }
+        let (data, _) = try await getData(url: url, referer: referer)
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let json = object as? [String: Any] else {
+            let preview = String(data: data.prefix(120), encoding: .utf8) ?? ""
+            throw TeraboxError(errno: -1, message: "Respons Terabox bukan JSON: \(preview)")
+        }
+        return json
+    }
+
+    private func getData(url: URL, referer: String?) async throws -> (Data, HTTPURLResponse) {
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
+        if !cookies.isEmpty {
+            let header = cookies.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "; ")
+            request.setValue(header, forHTTPHeaderField: "Cookie")
+        }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw TeraboxError(errno: -1, message: "Tidak ada respons dari Terabox.")
+        }
+        captureCookies(from: http)
+        guard (200..<300).contains(http.statusCode) else {
+            throw TeraboxError(errno: http.statusCode, message: "Terabox menjawab HTTP \(http.statusCode). Coba lagi nanti.")
+        }
+        return (data, http)
+    }
+
+    private func captureCookies(from response: HTTPURLResponse) {
+        for (rawKey, rawValue) in response.allHeaderFields {
+            guard String(describing: rawKey).lowercased() == "set-cookie" else { continue }
+            let value = String(describing: rawValue)
+            for part in value.components(separatedBy: ",") {
+                let first = part.components(separatedBy: ";").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let kv = first.split(separator: "=", maxSplits: 1).map(String.init)
+                if kv.count == 2, !kv[0].isEmpty { cookies[kv[0]] = kv[1] }
+            }
+        }
+    }
+
+    // MARK: - Parsing helpers
+
+    static func extractJsToken(from body: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: "%28%22(.*?)%22%29", options: []),
+              let match = regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
+              match.numberOfRanges > 1,
+              let range = Range(match.range(at: 1), in: body) else { return nil }
+        let token = String(body[range])
+        return token.isEmpty ? nil : token
+    }
+
+    static func files(from json: [String: Any]) -> [TeraboxFile] {
+        var raw: [[String: Any]]?
+        if let list = json["list"] as? [[String: Any]] { raw = list }
+        else if let data = json["data"] as? [String: Any], let list = data["list"] as? [[String: Any]] { raw = list }
+        else if let data = json["data"] as? [[String: Any]] { raw = data }
+        guard let list = raw else { return [] }
+        return list.compactMap { entry in
+            guard let name = stringValue(entry["server_filename"]) ?? stringValue(entry["filename"]),
+                  !name.isEmpty else { return nil }
+            let fsID = intValue(entry["fs_id"])
+            let path = stringValue(entry["path"]) ?? "/\(name)"
+            var thumb: String?
+            if let thumbs = entry["thumbs"] as? [String: Any] {
+                thumb = stringValue(thumbs["url3"]) ?? stringValue(thumbs["url2"]) ?? stringValue(thumbs["url1"])
+            }
+            thumb = thumb ?? stringValue(entry["thumb"])
+            return TeraboxFile(
+                fsID: fsID,
+                name: name,
+                path: path,
+                size: intValue(entry["size"]),
+                isDir: intValue(entry["isdir"]) == 1,
+                thumbURL: thumb
+            )
+        }
+    }
+
+    static func error(for json: [String: Any]) -> TeraboxError {
+        let errno = intValue(json["errno"])
+        let showMsg = stringValue(json["show_msg"]) ?? ""
+        let message: String
+        switch errno {
+        case 105:
+            message = "Link tidak ditemukan atau sudah tidak valid (errno 105)."
+        case 9000:
+            message = "Terabox belum tersedia di wilayah ini (errno 9000). Coba lewat VPN atau buka linknya di Browser."
+        case 4000023:
+            message = "Sesi Terabox kedaluwarsa (errno 4000023). Ulangi sekali lagi."
+        case 2, -9:
+            message = "Link ini butuh kode ekstraksi atau sudah kedaluwarsa (errno \(errno)). Isi kode ekstraksinya kalau ada."
+        default:
+            if showMsg.lowercased().contains("login") || showMsg.lowercased().contains("sign in") {
+                message = "Link ini butuh login Terabox, jadi tidak bisa diunduh tanpa akun. Buka linknya di tab Browser dan login dulu."
+            } else if showMsg.isEmpty {
+                message = "Terabox menolak link ini (errno \(errno))."
+            } else {
+                message = "Terabox: \(showMsg) (errno \(errno))."
+            }
+        }
+        return TeraboxError(errno: errno, message: message)
+    }
+
+    static func intValue(_ value: Any?) -> Int64 {
+        switch value {
+        case let n as Int64: return n
+        case let n as Int: return Int64(n)
+        case let n as Double: return Int64(n)
+        case let s as String: return Int64(s) ?? 0
+        case let n as NSNumber: return n.int64Value
+        default: return 0
+        }
+    }
+
+    static func stringValue(_ value: Any?) -> String? {
+        switch value {
+        case let s as String: return s.isEmpty ? nil : s
+        case let n as Int64: return String(n)
+        case let n as Int: return String(n)
+        case let n as NSNumber: return n.stringValue
+        default: return nil
+        }
+    }
+}
