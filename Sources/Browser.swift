@@ -402,21 +402,42 @@ enum AdBlockRules {
     /// cover as network blocks: a live check of fdown.net found an ad
     /// iframe served from googleads.g.doubleclick.net, and the snapshot
     /// only blocks ad/fls/td.doubleclick.net subdomains — no generic
-    /// doubleclick.net rule and no g.doubleclick.net rule. These are
-    /// applied as always-on dynamic rules (not the builtin fallback,
-    /// which only loads if every Ghostery chunk fails to compile).
+    /// doubleclick.net rule and no g.doubleclick.net rule. SnapSave
+    /// (snapsave.app) then showed the same gap for AdSense Auto Ads:
+    /// its ADVERTISEMENT slot and full-screen vignette interstitial are
+    /// served by the AdSense script (pagead2.googlesyndication.com /
+    /// tpc.googlesyndication.com) plus the funding-choices/vignette
+    /// infrastructure, so those hosts are blocked here too, along with
+    /// the pop/interstitial networks downloader sites commonly fall
+    /// back to. These are applied as always-on dynamic rules (not the
+    /// builtin fallback, which only loads if every Ghostery chunk
+    /// fails to compile).
     static let extraAdDomains: [String] = [
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "adservice.google.com", "googletagservices.com",
+        "g.doubleclick.net", "static.doubleclick.net",
+        "tpc.googlesyndication.com", "fundingchoicesmessages.google.com",
+        "adsterra.com", "monetag.com", "propellerads.com",
+        "popads.net", "exoclick.com", "adcash.com",
     ]
 
     /// Cosmetic selectors for ad iframes, hidden whatever domain serves
     /// them: the fdown.net ad is an <iframe name="Advertisement">, and
-    /// the snapshot only has title-based iframe selectors.
+    /// the snapshot only has title-based iframe selectors. The SnapSave
+    /// AdSense units add the adsbygoogle <ins>, the aswift_/google_ads
+    /// containers and data-ad-client slots, which the network block
+    /// alone leaves behind as an empty grey ADVERTISEMENT box — the
+    /// JS overlay remover below collapses that leftover box.
     static let adIframeSelectors: [String] = [
         "iframe[name=\"Advertisement\"]", "iframe[name=\"advertisement\"]",
+        "iframe[title=\"Advertisement\"]", "iframe[aria-label=\"Advertisement\"]",
+        "iframe[id^=\"google_ads_iframe\"]", "iframe[id*=\"google_ads\"]",
         "iframe[src*=\"doubleclick.net\"]", "iframe[src*=\"googlesyndication.com\"]",
-        "iframe[src*=\"googleadservices.com\"]", "div[id^=\"google_ads\"]",
+        "iframe[src*=\"googleadservices.com\"]", "iframe[src*=\"tpc.googlesyndication.com\"]",
+        "iframe[src*=\"g.doubleclick.net\"]",
+        "ins.adsbygoogle", "ins[data-ad-client]", "[data-ad-client]",
+        "div[id^=\"aswift_\"]", "div[id^=\"google_ads\"]", "div[id^=\"div-gpt-ad\"]",
+        "div[id^=\"google_ads\"]",
     ]
 
     static func escapeRegex(_ s: String) -> String {
@@ -1004,6 +1025,18 @@ final class BrowserSession: ObservableObject {
         return group
     }
 
+    /// Creates a fresh tab already inside a group (used by the group
+    /// detail "Tambah tab" sheet): a blank tab when no URL is given,
+    /// so the user can type a new address in the address bar, or a
+    /// tab loading the given URL. Returns the new tab's id.
+    @discardableResult
+    func newTabInGroup(url: URL? = nil, groupID: UUID) -> UUID {
+        newTab(url: url)
+        let id = selectedID
+        setTabGroup(id, groupID: groupID)
+        return id
+    }
+
     func setTabGroup(_ tabID: UUID, groupID: UUID?) {
         guard let idx = tabs.firstIndex(where: { $0.id == tabID }) else { return }
         let old = tabs[idx].groupID
@@ -1141,6 +1174,18 @@ final class BrowserSession: ObservableObject {
         let compat = isCompatHost(webView.url?.host)
         if !compat {
             for list in lists { ucc.add(list) }
+            // AdBlock on: remove AdSense/vignette leftovers content
+            // rules cannot collapse (SnapSave empty ADVERTISEMENT box
+            // + full-screen vignette). Gated on adBlockEnabled via the
+            // compiled lists: dynamicRules only emits the ad blocks
+            // when it is on, and applyRulesAndScripts recompiles on
+            // toggle, so this script follows the same switch.
+            if settings.adBlockEnabled {
+                ucc.addUserScript(WKUserScript(
+                    source: BrowserSession.adOverlayRemoverScript,
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true))
+            }
                     for ext in settings.extensions where ext.enabled && ext.runs(on: webView.url) {
                         ucc.addUserScript(WKUserScript(
                             source: ext.source,
@@ -2374,6 +2419,140 @@ final class BrowserSession: ObservableObject {
       } else {
         unblockOverlays();
       }
+    })()
+    """
+
+    /// Removes AdSense / interstitial ad leftovers that content rules
+    /// alone cannot collapse. Network blocks stop the ad payload, but
+    /// the page's own slot markup stays behind: on SnapSave the empty
+    /// grey box plus its "ADVERTISEMENT" label, and the full-screen
+    /// AdSense vignette overlay (AdChoices "(i)" + "Tutup") that the
+    /// Auto Ads script injects on navigation. This script runs only
+    /// while AdBlock is on, watches for late-injected nodes, and:
+    ///  - stubs adsbygoogle.push so a script that does load cannot
+    ///    render a unit or a vignette;
+    ///  - removes ad iframes / adsbygoogle slots, then hides a parent
+    ///    that is left containing only the ADVERTISEMENT label;
+    ///  - removes a full-screen fixed overlay only when it carries
+    ///    ad evidence (ad iframe/slot, AdChoices link, or a
+    ///    vignette/google_ads id/class) — the site's own content,
+    ///    including SnapSave's "Melanjutkan / Unduhan sudah siap"
+    ///    result area, has none of those and is never touched;
+    ///  - restores page scrolling if removing the overlay left the
+    ///    body locked. No element is removed on text or size alone.
+    static let adOverlayRemoverScript = """
+    (function() {
+      if (window.__mdmAdRemover) return;
+      window.__mdmAdRemover = true;
+      try {
+        if (!window.adsbygoogle) window.adsbygoogle = [];
+        window.adsbygoogle.push = function() {};
+      } catch (e) {}
+      var AD_SRC = /(doubleclick|googlesyndication|googleadservices|adservice\\.google|googletagservices|pagead|adsbygoogle|adsterra|monetag|propellerads|popads|exoclick|adcash)/i;
+      function srcOf(el) {
+        return (el.getAttribute && (el.getAttribute('src') || '')) + ' ' +
+               (el.getAttribute && (el.getAttribute('data-src') || '')) + ' ' +
+               (el.id || '') + ' ' + (el.getAttribute && (el.getAttribute('name') || '')) + ' ' +
+               (el.getAttribute && (el.getAttribute('title') || ''));
+      }
+      function isAdNode(el) {
+        if (!el || !el.tagName) return false;
+        var tag = el.tagName.toLowerCase();
+        if (tag === 'ins' && el.className && /(^|\\s)adsbygoogle(\\s|$)/.test(el.className)) return true;
+        if (el.hasAttribute && el.hasAttribute('data-ad-client')) return true;
+        if (tag === 'iframe' && (AD_SRC.test(srcOf(el)) || /advertisement/i.test(srcOf(el)))) return true;
+        var idc = ((el.id || '') + ' ' + (el.className || '')).toLowerCase();
+        if (/google_ads|aswift_|div-gpt-ad|adsbygoogle/.test(idc)) return true;
+        return false;
+      }
+      function hasAdEvidence(el) {
+        try {
+          if (isAdNode(el)) return true;
+          var nodes = el.querySelectorAll('iframe, ins, [data-ad-client]');
+          for (var i = 0; i < nodes.length; i++) { if (isAdNode(nodes[i])) return true; }
+          var links = el.querySelectorAll('a[href]');
+          for (var j = 0; j < links.length; j++) {
+            var h = links[j].getAttribute('href') || '';
+            if (/adssettings\\.google|aboutads|googlesyndication|doubleclick/i.test(h)) return true;
+          }
+          var idc = ((el.id || '') + ' ' + (el.className || '')).toLowerCase();
+          if (/vignette/.test(idc)) return true;
+        } catch (e) {}
+        return false;
+      }
+      function hideIfLabelOnly(el) {
+        try {
+          var text = (el.innerText || '').trim().toLowerCase();
+          if (text !== 'advertisement' && text !== 'iklan') return;
+          if (el.querySelector('input, button, a[href], form')) return;
+          el.style.display = 'none';
+          var p = el.parentElement;
+          if (p && p !== document.body) {
+            var ptext = (p.innerText || '').trim().toLowerCase();
+            if ((ptext === 'advertisement' || ptext === 'iklan' || ptext === '') &&
+                !p.querySelector('input, button, a[href], form')) p.style.display = 'none';
+          }
+        } catch (e) {}
+      }
+      function collapseEmptyParent(el) {
+        try {
+          var p = el.parentElement;
+          for (var depth = 0; p && depth < 3 && p !== document.body; depth++) {
+            var text = (p.innerText || '').trim().toLowerCase();
+            var hasControl = !!p.querySelector('input, button, a[href], form');
+            var hasOtherAd = false;
+            var kids = p.querySelectorAll('iframe, ins, [data-ad-client]');
+            hasOtherAd = kids.length > 0;
+            if (!hasControl && !hasOtherAd && (text === '' || text === 'advertisement' || text === 'iklan')) {
+              var gp = p.parentElement; p.style.display = 'none'; p = gp;
+            } else break;
+          }
+        } catch (e) {}
+      }
+      function sweep() {
+        try {
+          if (!document.body) return;
+          var all = document.querySelectorAll('iframe, ins, [data-ad-client], [id], [class]');
+          for (var i = 0; i < all.length; i++) {
+            var el = all[i];
+            if (!el.isConnected) continue;
+            if (isAdNode(el)) {
+              var parent = el.parentElement;
+              if (el.parentNode) el.parentNode.removeChild(el);
+              if (parent) collapseEmptyParent(parent);
+            }
+          }
+          if (/advertisement/i.test(document.body.textContent || '')) {
+            var labels = document.querySelectorAll('div, span, p, section, aside');
+            for (var j = 0; j < labels.length; j++) hideIfLabelOnly(labels[j]);
+          }
+          var fixed = document.querySelectorAll('div, section, aside');
+          for (var k = 0; k < fixed.length; k++) {
+            var f = fixed[k];
+            if (!f.isConnected) continue;
+            var cs;
+            try { cs = window.getComputedStyle(f); } catch (e2) { continue; }
+            if (cs.position !== 'fixed') continue;
+            var r = f.getBoundingClientRect();
+            if (r.width < window.innerWidth * 0.9 || r.height < window.innerHeight * 0.8) continue;
+            if (!hasAdEvidence(f)) continue;
+            if (f.parentNode) f.parentNode.removeChild(f);
+            try { document.body.style.overflow = ''; document.documentElement.style.overflow = ''; } catch (e3) {}
+          }
+        } catch (e) {}
+      }
+      var scheduled = false;
+      function schedule() {
+        if (scheduled) return; scheduled = true;
+        setTimeout(function() { scheduled = false; sweep(); }, 120);
+      }
+      sweep();
+      setInterval(sweep, 1000);
+      if (window.MutationObserver && document.documentElement) {
+        var mo = new MutationObserver(schedule);
+        mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'id', 'class'] });
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sweep);
     })()
     """
 
@@ -5365,6 +5544,7 @@ struct GroupDetailView: View {
     @Environment(\.dismiss) var dismiss
     @State private var showingRename = false
     @State private var showingAddTabs = false
+    @State private var newTabAddress = ""
     @State private var renameName = ""
     @State private var renameColor = 0x34C759
 
@@ -5473,19 +5653,38 @@ struct GroupDetailView: View {
             .sheet(isPresented: $showingAddTabs) {
                 NavigationStack {
                     List {
-                        ForEach(session.normalTabs.filter { $0.groupID == nil }) { tab in
-                            Button { session.setTabGroup(tab.id, groupID: group.id) } label: {
-                                HStack {
-                                    FaviconView(host: tab.host, size: 24)
-                                    VStack(alignment: .leading) {
-                                        Text(tab.displayTitle).lineLimit(1)
-                                        Text(tab.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    Spacer()
-                                    if tab.groupID == group.id {
-                                        Image(systemName: "checkmark").foregroundStyle(.blue)
+                        Section("Tab baru") {
+                            TextField("Alamat web atau kata kunci…", text: $newTabAddress)
+                                .autocapitalization(.none).autocorrectionDisabled()
+                                .submitLabel(.go)
+                                .onSubmit { createNewGroupTab() }
+                            Button { createNewGroupTab() } label: {
+                                Label(newTabAddress.trimmingCharacters(in: .whitespaces).isEmpty
+                                      ? "Buat tab kosong & buka"
+                                      : "Buat tab baru & buka", systemImage: "plus")
+                            }
+                            Text("Kosongkan alamatnya untuk tab kosong — alamatnya bisa diketik di address bar setelah tab dibuka.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Section("Tab yang sudah ada") {
+                            ForEach(session.normalTabs.filter { $0.groupID == nil }) { tab in
+                                Button { session.setTabGroup(tab.id, groupID: group.id) } label: {
+                                    HStack {
+                                        FaviconView(host: tab.host, size: 24)
+                                        VStack(alignment: .leading) {
+                                            Text(tab.displayTitle).lineLimit(1)
+                                            Text(tab.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                        Spacer()
+                                        if tab.groupID == group.id {
+                                            Image(systemName: "checkmark").foregroundStyle(.blue)
+                                        }
                                     }
                                 }
+                            }
+                            if session.normalTabs.filter({ $0.groupID == nil }).isEmpty {
+                                Text("Tidak ada tab di luar grup. Pakai \"Tab baru\" di atas untuk memasukkan web baru.")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -5496,6 +5695,20 @@ struct GroupDetailView: View {
         } else {
             Text("Grup tidak ditemukan.").foregroundStyle(.secondary)
         }
+    }
+
+    /// Creates a new tab inside this group and opens it. An empty
+    /// address makes a blank tab (the address is typed in the address
+    /// bar afterwards); otherwise the text is resolved exactly like
+    /// the address bar (URL, or a search with the user's engine).
+    private func createNewGroupTab() {
+        guard let group else { return }
+        let trimmed = newTabAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = trimmed.isEmpty ? nil : resolveAddressInput(trimmed, engine: session.latestSettings.searchEngine)
+        let id = session.newTabInGroup(url: url, groupID: group.id)
+        newTabAddress = ""
+        showingAddTabs = false
+        onSelectTab(id)
     }
 }
 
