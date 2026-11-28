@@ -1171,6 +1171,13 @@ final class BrowserSession: ObservableObject {
             source: BrowserSession.bottomBarLiftScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true))
+        // Terabox "play in app" bypass: self-gated on the hostname
+        // inside the script, so it is present on every page but only
+        // acts on Terabox share pages.
+        ucc.addUserScript(WKUserScript(
+            source: BrowserSession.teraboxAppBypassScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true))
         let compat = isCompatHost(webView.url?.host)
         if !compat {
             for list in lists { ucc.add(list) }
@@ -2444,6 +2451,59 @@ final class BrowserSession: ObservableObject {
     ///    or real download link inside);
     ///  - restores page scrolling if removing the overlay left the
     ///    body locked. No element is removed on text or size alone.
+    /// Terabox "play in app" bypass: on Terabox share pages only, the
+    /// script removes the smallest element carrying the
+    /// "Putar di dalam App" / "Unduh TeraBox" nag (the pill button and
+    /// the promo banner in the user's screenshot) and gives any real
+    /// <video> the page renders native controls. It never invents a
+    /// stream: Terabox only renders a <video> for some shares, and
+    /// when it does not, playback comes from TeraboxView's Putar
+    /// button, which streams the resolved CDN link in AVPlayer.
+    /// Self-gated on the hostname, so it is a no-op everywhere else.
+    static let teraboxAppBypassScript = """
+    (function() {
+      if (window.__mdmTeraboxBypass) return;
+      window.__mdmTeraboxBypass = true;
+      var host = (location.hostname || '').toLowerCase();
+      if (host.indexOf('terabox') < 0 && host.indexOf('mirrobox') < 0 && host.indexOf('1024tera') < 0) return;
+      function hasAppNag(el) {
+        var t = (el.innerText || '');
+        return t.indexOf('Putar di dalam App') !== -1 || t.indexOf('Unduh TeraBox') !== -1 || t.indexOf('Download TeraBox') !== -1;
+      }
+      function sweep() {
+        try {
+          var cands = document.querySelectorAll('div, section, button, a');
+          var removed = [];
+          for (var i = 0; i < cands.length; i++) {
+            var el = cands[i];
+            if (!el.isConnected) continue;
+            if (!hasAppNag(el)) continue;
+            if (el.querySelector('video, form, input')) continue;
+            if ((el.innerText || '').trim().length > 120) continue;
+            var childNag = false;
+            var kids = el.querySelectorAll('div, section, button, a');
+            for (var k = 0; k < kids.length; k++) {
+              if (kids[k] !== el && hasAppNag(kids[k])) { childNag = true; break; }
+            }
+            if (childNag) continue;
+            removed.push(el);
+          }
+          for (var j = 0; j < removed.length; j++) {
+            if (removed[j].parentNode) removed[j].parentNode.removeChild(removed[j]);
+          }
+          var videos = document.querySelectorAll('video');
+          for (var v = 0; v < videos.length; v++) { videos[v].controls = true; }
+        } catch (e) {}
+      }
+      try {
+        var obs = new MutationObserver(function() { sweep(); });
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+      } catch (e) {}
+      sweep();
+      setInterval(sweep, 1000);
+    })()
+    """
+
     static let adOverlayRemoverScript = """
     (function() {
       if (window.__mdmAdRemover) return;
