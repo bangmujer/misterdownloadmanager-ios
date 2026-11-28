@@ -871,6 +871,7 @@ struct VideoGrabberView: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Fetch page & find media") { Task { await fetch() } }.disabled(busy || pageURL.isEmpty)
                     Text("Direct video/image links found in the page HTML. Sites using JS players or DRM will usually return nothing here — that is an iOS limitation without yt-dlp, not a silent failure.").font(.caption).foregroundStyle(.secondary)
+                    Text("Tips: buka Instagram, Facebook, atau sosmed lain di tab Browser — kalau ada video/gambar yang bisa diunduh, tombol film muncul otomatis di atas address bar, tanpa tempel URL di sini.").font(.caption).foregroundStyle(.secondary)
                 }
                 if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
                 Section("Found (\(results.count))") {
@@ -902,6 +903,165 @@ struct VideoGrabberView: View {
             results = VideoGrabber.extract(from: html, baseURL: url)
             message = results.isEmpty ? "No direct media links found in this page's HTML." : ""
         } catch { message = "Gagal: \(error.localizedDescription)" }
+    }
+}
+
+// MARK: - Detected media sheet (automatic page scan)
+
+/// Media the browser detected on the open page: direct files go to
+/// the normal segmented queue, blob: videos are streamed out of the
+/// page, HLS playlists are concatenated. DRM/encrypted streams never
+/// appear here — iOS cannot download those, and that is stated
+/// instead of faked.
+struct DetectedMediaView: View {
+    @EnvironmentObject var store: DownloadStore
+    @Environment(\.dismiss) var dismiss
+    @ObservedObject var session: BrowserSession
+    var pageURL: String
+    @State private var downloaded: Set<UUID> = []
+    @State private var busy: Set<UUID> = []
+    @State private var note = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Tombol film muncul otomatis kalau halaman yang dibuka memuat video atau gambar yang bisa diunduh — Instagram, Facebook, X, TikTok, dan situs lain. Login dulu di halaman itu kalau kontennya butuh login, lalu pindai ulang. Stream terenkripsi (DRM) tidak bisa diunduh di iOS dan tidak akan muncul di sini.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
+                }
+                Section("Ditemukan (\(session.detectedMedia.count))") {
+                    if session.detectedMedia.isEmpty {
+                        Text("Belum ada media terdeteksi di halaman ini.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    ForEach(session.detectedMedia) { media in
+                        HStack(spacing: 10) {
+                            thumb(for: media)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(media.label).font(.subheadline).lineLimit(1)
+                                Text(kindText(for: media)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer()
+                            if busy.contains(media.id) {
+                                if let progress = session.blobProgress[media.id.uuidString], progress > 0 {
+                                    ProgressView(value: progress).frame(width: 60)
+                                } else {
+                                    ProgressView().controlSize(.small)
+                                }
+                            } else if downloaded.contains(media.id) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                            } else {
+                                Button("Unduh") { download(media) }
+                                    .buttonStyle(.bordered).controlSize(.small)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Media di halaman ini")
+            .scrollContentBackground(.hidden)
+            .background(Color.mdmBackground)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Tutup") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Pindai ulang") { session.scanMedia() }
+                }
+            }
+        }
+    }
+
+    private func kindText(for media: GrabbedMedia) -> String {
+        let kind: String
+        switch media.kind {
+        case .video: kind = "Video"
+        case .playlist: kind = "HLS playlist"
+        case .audio: kind = "Audio"
+        case .image: kind = "Gambar"
+        }
+        if media.isBlob { return "\(kind) · dari halaman (blob)" }
+        return "\(kind) · \(URL(string: media.url)?.host ?? media.url)"
+    }
+
+    @ViewBuilder
+    private func thumb(for media: GrabbedMedia) -> some View {
+        let thumbURL: URL? = {
+            if media.kind == .image { return URL(string: media.url) }
+            if let t = media.thumbURL { return URL(string: t) }
+            return nil
+        }()
+        if let thumbURL {
+            AsyncImage(url: thumbURL) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Color(.secondarySystemBackground)
+                }
+            }
+            .frame(width: 48, height: 48)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        } else {
+            Image(systemName: media.kind == .image ? "photo" : "film")
+                .foregroundStyle(.secondary)
+                .frame(width: 48, height: 48)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private func fileName(for media: GrabbedMedia) -> String {
+        if let raw = URL(string: media.url)?.lastPathComponent,
+           !raw.isEmpty, raw != "/", raw.contains(".") {
+            let base = raw.split(separator: "?").first.map(String.init) ?? raw
+            return DownloadStore.cleanFileName(base.removingPercentEncoding ?? base)
+        }
+        switch media.kind {
+        case .video: return "video.mp4"
+        case .playlist: return "video.ts"
+        case .audio: return "audio.m4a"
+        case .image: return "gambar.jpg"
+        }
+    }
+
+    private func download(_ media: GrabbedMedia) {
+        guard !busy.contains(media.id) else { return }
+        busy.insert(media.id)
+        note = ""
+        Task {
+            var ok = false
+            var fail = ""
+            if media.isBlob {
+                if let data = await session.fetchBlobMedia(media) {
+                    let name = store.uniqueDownloadFileName(fileName(for: media))
+                    let dest = store.downloadsDir.appendingPathComponent(name)
+                    do {
+                        try data.write(to: dest)
+                        await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
+                        ok = true
+                    } catch {
+                        fail = "Gagal menyimpan file."
+                    }
+                } else {
+                    fail = "Gagal mengambil media dari halaman (mungkin tautannya sudah kedaluwarsa — muat ulang halamannya lalu pindai ulang)."
+                }
+            } else if media.kind == .playlist, let playlistURL = URL(string: media.url) {
+                let name = store.uniqueDownloadFileName(fileName(for: media))
+                let dest = store.downloadsDir.appendingPathComponent(name)
+                do {
+                    try await VideoGrabber.downloadHLS(playlistURL: playlistURL, destination: dest, settings: store.settings, onProgress: nil)
+                    await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
+                    ok = true
+                } catch {
+                    fail = error.localizedDescription
+                }
+            } else {
+                await MainActor.run { _ = store.addItem(urlString: media.url, fileName: fileName(for: media), referer: pageURL) }
+                ok = true
+            }
+            await MainActor.run {
+                busy.remove(media.id)
+                if ok { downloaded.insert(media.id) } else { note = fail }
+            }
+        }
     }
 }
 

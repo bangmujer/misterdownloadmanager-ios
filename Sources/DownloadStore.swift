@@ -315,6 +315,35 @@ final class DownloadStore: ObservableObject {
         return item
     }
 
+    /// Registers a file that is already on disk in the Downloads
+    /// folder (blob fetch, HLS concat) as a completed queue item, so
+    /// it shows in the Downloads tab like any finished download.
+    func registerCompletedFile(at fileURL: URL, sourceURL: String, fileName: String) {
+        var item = DownloadItem(url: sourceURL, fileName: fileName,
+                                category: DownloadCategory.from(fileName: fileName, mime: nil),
+                                state: .completed,
+                                totalBytes: (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0,
+                                completedAt: Date(), site: URL(string: sourceURL)?.host)
+        item.downloadedBytes = item.totalBytes ?? 0
+        items.insert(item, at: 0)
+        save()
+    }
+
+    /// File name in the Downloads folder that does not collide with an
+    /// existing file ("video (2).mp4" style).
+    func uniqueDownloadFileName(_ name: String) -> String {
+        let clean = DownloadStore.cleanFileName(name)
+        var candidate = clean
+        var n = 2
+        while FileManager.default.fileExists(atPath: downloadsDir.appendingPathComponent(candidate).path) {
+            let stem = (clean as NSString).deletingPathExtension
+            let ext = (clean as NSString).pathExtension
+            candidate = ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)"
+            n += 1
+        }
+        return candidate
+    }
+
     func filteredItems() -> [DownloadItem] {
         items.filter { item in
             let catOK = selectedCategory == .all || item.category == selectedCategory

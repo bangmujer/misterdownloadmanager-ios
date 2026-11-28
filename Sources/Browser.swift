@@ -719,7 +719,7 @@ final class BrowserSession: ObservableObject {
     var onHistoryRecord: ((String, String) -> Void)?
     private var lastHistoryURL: [UUID: String] = [:]
     var onDownloadCaptured: ((URL, String?) -> Void)?
-    var onMediaFound: (([URL]) -> Void)?
+    var onMediaFound: (([GrabbedMedia]) -> Void)?
     // Link long-press menu actions (set by the browser view).
     var onBookmarkAdd: ((String, String) -> Void)?
     var onReadingListAdd: ((String, String) -> Void)?
@@ -809,6 +809,7 @@ final class BrowserSession: ObservableObject {
         // blank screen instead of the fresh start page.
         guard tabs.contains(where: { $0.id == id }) else { return }
         selectedID = id
+        detectedMedia = []
         touchTab(id)
         saveTabs()
     }
@@ -1220,24 +1221,20 @@ final class BrowserSession: ObservableObject {
                     }
     }
 
+    /// Manual "find media" (⋯ menu): scans the live page for
+    /// video/image/audio, including blob: sources and lazy-loaded
+    /// feed media, and reports through onMediaFound.
     func findMedia() {
-        guard let webView = webViews[selectedID] else { return }
-        let js = """
-        (() => { const urls = new Set();
-          document.querySelectorAll('video, audio').forEach(el => {
-            if (el.currentSrc) urls.add(el.currentSrc);
-            el.querySelectorAll('source').forEach(s => { if (s.src) urls.add(s.src); });
-          });
-          document.querySelectorAll('a[href]').forEach(a => {
-            if (/\\.(mp4|m3u8|webm|mov|mp3|m4a|zip|pdf|apk|ipa|dmg)(\\?|#|$)/i.test(a.href)) urls.add(a.href);
-          });
-          return JSON.stringify([...urls]); })()
-        """
-        webView.evaluateJavaScript(js) { [weak self] result, _ in
-            guard let str = result as? String,
-                  let data = str.data(using: .utf8),
-                  let strings = try? JSONDecoder().decode([String].self, from: data) else { return }
-            self?.onMediaFound?(strings.compactMap(URL.init(string:)))
+        let tabID = selectedID
+        let baseURL = selectedTab?.urlString.flatMap { URL(string: $0) }
+        evaluateJS(MediaDetector.scanScript) { [weak self] result, _ in
+            guard let self else { return }
+            let found = MediaDetector.parse(result, baseURL: baseURL)
+            DispatchQueue.main.async {
+                guard self.selectedID == tabID else { return }
+                self.detectedMedia = found
+                self.onMediaFound?(found)
+            }
         }
     }
 
@@ -1270,6 +1267,132 @@ final class BrowserSession: ObservableObject {
     func evaluateJS(_ script: String, completion: ((Any?, Error?) -> Void)? = nil) {
         guard let webView = webViews[selectedID] else { completion?(nil, nil); return }
         webView.evaluateJavaScript(script, completionHandler: completion)
+    }
+
+    // MARK: - In-page media detection (Instagram, Facebook, X, TikTok…)
+
+    /// Media found by the last scan of the selected tab. Empty until
+    /// the first scan after a navigation finishes.
+    @Published var detectedMedia: [GrabbedMedia] = []
+    /// Blob-fetch progress per media id (0...1), for the sheet's rows.
+    @Published var blobProgress: [String: Double] = [:]
+    private var mediaScanGeneration = 0
+    private var blobFetches: [String: BlobFetchState] = [:]
+
+    /// One in-flight blob: fetch, chunked from the page through the
+    /// mdmMediaBlob message handler.
+    private final class BlobFetchState {
+        var chunks: [Int: Data] = [:]
+        var expectedTotal = 0
+        var error: String?
+        var continuation: CheckedContinuation<Data?, Never>?
+        var finished = false
+        let lock = NSLock()
+        func assembledData() -> Data? {
+            guard error == nil, expectedTotal > 0, chunks.count == expectedTotal else { return nil }
+            var data = Data()
+            for i in 0..<expectedTotal {
+                guard let chunk = chunks[i] else { return nil }
+                data.append(chunk)
+            }
+            return data
+        }
+        func tryFinish() {
+            lock.lock()
+            guard !finished, let cont = continuation else { lock.unlock(); return }
+            let data = assembledData()
+            guard error != nil || data != nil else { lock.unlock(); return }
+            finished = true
+            lock.unlock()
+            cont.resume(returning: data)
+        }
+        func finishNil() {
+            lock.lock()
+            guard !finished, let cont = continuation else { lock.unlock(); return }
+            finished = true
+            lock.unlock()
+            cont.resume(returning: nil)
+        }
+    }
+
+    /// Runs the DOM scan on the selected tab and adopts the result
+    /// only if the user is still on the same tab.
+    func scanMedia() {
+        let tabID = selectedID
+        let baseURL = selectedTab?.urlString.flatMap { URL(string: $0) }
+        evaluateJS(MediaDetector.scanScript) { [weak self] result, _ in
+            guard let self else { return }
+            let found = MediaDetector.parse(result, baseURL: baseURL)
+            DispatchQueue.main.async {
+                if self.selectedID == tabID { self.detectedMedia = found }
+            }
+        }
+    }
+
+    /// Called on didFinish: clears stale results, then scans twice
+    /// (1.5s and 4.5s) so lazily rendered feeds (Instagram/Facebook)
+    /// have time to mount their media. A newer navigation cancels
+    /// older generations.
+    func scheduleMediaScan() {
+        mediaScanGeneration += 1
+        let generation = mediaScanGeneration
+        let tabID = selectedID
+        detectedMedia = []
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard generation == mediaScanGeneration, tabID == selectedID else { return }
+            scanMedia()
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard generation == mediaScanGeneration, tabID == selectedID else { return }
+            scanMedia()
+        }
+    }
+
+    /// Streams a blob: URL's bytes out of the page. Returns nil on
+    /// error, oversize (>200 MB) or a 120s stall.
+    func fetchBlobMedia(_ media: GrabbedMedia) async -> Data? {
+        let id = media.id.uuidString
+        let state = BlobFetchState()
+        blobFetches[id] = state
+        defer { blobFetches[id] = nil }
+        evaluateJS(MediaDetector.blobFetchScript(url: media.url, id: id))
+        return await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+            state.lock.lock()
+            state.continuation = cont
+            state.lock.unlock()
+            state.tryFinish()
+            Task {
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                state.finishNil()
+            }
+        }
+    }
+
+    /// One chunk (or the done/error marker) of a blob fetch, posted
+    /// from the page through the mdmMediaBlob handler.
+    func onBlobMessage(_ body: [String: Any]) {
+        guard let id = body["id"] as? String, let state = blobFetches[id] else { return }
+        state.lock.lock()
+        if let error = body["error"] as? String { state.error = error }
+        if let total = body["total"] as? Int { state.expectedTotal = total }
+        if let chunk = body["chunk"] as? String,
+           let index = body["index"] as? Int,
+           let data = Data(base64Encoded: chunk) {
+            state.chunks[index] = data
+        }
+        let done = body["done"] as? Bool ?? false
+        let received = state.chunks.values.reduce(0) { $0 + $1.count }
+        let expected = state.expectedTotal
+        state.lock.unlock()
+        if expected > 0 {
+            blobProgress[id] = min(1, Double(state.chunks.count) / Double(expected))
+        } else if received > 0 {
+            blobProgress[id] = 0.05
+        }
+        if done || state.error != nil {
+            blobProgress[id] = state.error == nil ? 1 : 0
+            state.tryFinish()
+        }
     }
 
     // MARK: Background playback + Picture in Picture
@@ -2440,6 +2563,8 @@ struct BrowserWebView: UIViewRepresentable {
         // DevTools bridge: message handler + document-start script, added
         // before the first load so early console/network activity is seen.
         config.userContentController.add(context.coordinator, name: "mdmDevTools")
+        // Blob media chunks for the automatic media detector.
+        config.userContentController.add(context.coordinator, name: "mdmMediaBlob")
         // Login capture: handler + document-end script, added before the
         // first load so login forms are seen (configureContent re-adds
         // the script after every navigation).
@@ -2568,6 +2693,7 @@ struct BrowserWebView: UIViewRepresentable {
             session.refreshCompatibility(for: webView)
             session.applyZoom(to: webView)
             session.installBottomBarLift(to: webView)
+            session.scheduleMediaScan()
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -2802,6 +2928,11 @@ struct BrowserWebView: UIViewRepresentable {
         // Login-form bridge messages (save prompts, autofill offers).
         // Private tabs never save or fill logins.
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "mdmMediaBlob" {
+                guard let body = message.body as? [String: Any] else { return }
+                session.onBlobMessage(body)
+                return
+            }
             if message.name == "mdmLogin" {
                 guard let body = message.body as? [String: Any] else { return }
                 if session.tabs.first(where: { $0.id == tabID })?.isIncognito == true { return }
@@ -3152,7 +3283,6 @@ struct BrowserView: View {
         .opacity(0)
     }
     @State private var aiContext: (title: String, url: String, text: String)?
-    @State private var foundMedia: [URL] = []
     @State private var capturedNotice: String?
     @State private var showingPasswords = false
     @State private var showingAutofillPicker = false
@@ -3182,6 +3312,29 @@ struct BrowserView: View {
             // shrinking the layout viewport.
             VStack(spacing: 8) {
                 if showingFind { findBar }
+                // Floating media button: appears automatically when the
+                // page scan found downloadable media (Instagram,
+                // Facebook, X, TikTok…).
+                if !session.detectedMedia.isEmpty, session.selectedTab?.showsStartPage != true {
+                    HStack {
+                        Spacer()
+                        Button { showingMedia = true } label: {
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: "film")
+                                    .font(.body.weight(.semibold))
+                                    .frame(width: 44, height: 44)
+                                    .background(.ultraThinMaterial, in: Circle())
+                                Text("\(session.detectedMedia.count)")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5).padding(.vertical, 2)
+                                    .background(Color.red, in: Capsule())
+                                    .offset(x: 4, y: -4)
+                            }
+                        }
+                        .padding(.trailing, 4)
+                    }
+                }
                 // Floating DevTools button (DevSnoop-style): only when
                 // the setting is on and a real page is open.
                 if store.browserSettings.showDevToolsButton, session.selectedTab?.showsStartPage != true {
@@ -3243,7 +3396,6 @@ struct BrowserView: View {
                 capturedNotice = item == nil ? "Link captured, but the URL was rejected." : "Download added: \(item?.fileName ?? url.lastPathComponent)"
             }
             session.onMediaFound = { urls in
-                foundMedia = urls
                 showingMedia = urls.isEmpty ? false : true
                 if urls.isEmpty { capturedNotice = "No playable media found on this page." }
             }
@@ -3375,22 +3527,7 @@ struct BrowserView: View {
             SiteConfigView(host: currentCleanHost)
         }
         .sheet(isPresented: $showingMedia) {
-            NavigationStack {
-                List(foundMedia, id: \.self) { url in
-                    Button {
-                        _ = store.addItem(urlString: url.absoluteString)
-                        showingMedia = false
-                        dismiss()
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(url.lastPathComponent).lineLimit(1)
-                            Text(url.absoluteString).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
-                }
-                .navigationTitle("Media on this page")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMedia = false } } }
-            }
+            DetectedMediaView(session: session, pageURL: session.selectedTab?.urlString ?? "")
         }
         .fullScreenCover(isPresented: $showingOverview) {
             TabOverviewView(session: session, onAskAI: {

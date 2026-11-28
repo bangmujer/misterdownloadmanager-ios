@@ -10,6 +10,10 @@ struct GrabbedMedia: Identifiable, Hashable {
     var url: String
     var kind: Kind
     var label: String
+    /// Poster/thumbnail URL when the page supplied one (video poster).
+    /// Defaulted so HTML-extracted media still constructs unchanged.
+    var thumbURL: String? = nil
+    var isBlob: Bool { url.hasPrefix("blob:") }
     enum Kind { case video, playlist, image, audio }
 }
 
