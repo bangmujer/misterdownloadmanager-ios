@@ -165,7 +165,7 @@ final class TeraboxSession {
         let errno = Self.intValue(json["errno"])
         guard errno == 0 else { throw Self.error(for: json) }
         guard let dlink = Self.stringValue(json["dlink"]), let url = URL(string: dlink) else {
-            throw TeraboxError(errno: errno, message: "Terabox tidak mengembalikan link unduhan (errno \(errno)).")
+            throw TeraboxError(errno: Int(errno), message: "Terabox tidak mengembalikan link unduhan (errno \(errno)).")
         }
         return url
     }
@@ -327,7 +327,7 @@ final class TeraboxSession {
                 message = "Terabox: \(showMsg) (errno \(errno))."
             }
         }
-        return TeraboxError(errno: errno, message: message)
+        return TeraboxError(errno: Int(errno), message: message)
     }
 
     static func intValue(_ value: Any?) -> Int64 {
