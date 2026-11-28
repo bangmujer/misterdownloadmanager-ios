@@ -2434,10 +2434,14 @@ final class BrowserSession: ObservableObject {
     ///  - removes ad iframes / adsbygoogle slots, then hides a parent
     ///    that is left containing only the ADVERTISEMENT label;
     ///  - removes a full-screen fixed overlay only when it carries
-    ///    ad evidence (ad iframe/slot, AdChoices link, or a
-    ///    vignette/google_ads id/class) — the site's own content,
-    ///    including SnapSave's "Melanjutkan / Unduhan sudah siap"
-    ///    result area, has none of those and is never touched;
+    ///    ad evidence (ad iframe/slot, AdChoices link, a
+    ///    vignette/google_ads id/class, or the SnapSave fake-continue
+    ///    text pair "Melanjutkan / Unduhan sudah siap", which the
+    ///    user confirmed is itself an ad) — the site's real download
+    ///    form and results have none of those and are never touched;
+    ///  - removes the in-flow fake-continue block too (smallest
+    ///    container holding only that text pair, with no form, video
+    ///    or real download link inside);
     ///  - restores page scrolling if removing the overlay left the
     ///    body locked. No element is removed on text or size alone.
     static let adOverlayRemoverScript = """
@@ -2467,6 +2471,13 @@ final class BrowserSession: ObservableObject {
       }
       function hasAdEvidence(el) {
         try {
+          // SnapSave's fake-continue ad IS this text pair: a full-screen
+          // overlay whose only content is the illustration plus
+          // "Melanjutkan / Unduhan sudah siap" (user-confirmed ad, not
+          // the site's real download UI). Treat that pair as ad
+          // evidence so the overlay scan below removes it.
+          var txt = (el.innerText || '');
+          if (txt.indexOf('Unduhan sudah siap') !== -1 && txt.indexOf('Melanjutkan') !== -1) return true;
           if (isAdNode(el)) return true;
           var nodes = el.querySelectorAll('iframe, ins, [data-ad-client]');
           for (var i = 0; i < nodes.length; i++) { if (isAdNode(nodes[i])) return true; }
@@ -2509,9 +2520,28 @@ final class BrowserSession: ObservableObject {
           }
         } catch (e) {}
       }
+      function removeFakeContinue() {
+        try {
+          var cands = document.querySelectorAll('div, section, article, main');
+          var best = null, bestLen = 1000000000;
+          for (var i = 0; i < cands.length; i++) {
+            var el = cands[i];
+            if (!el.isConnected) continue;
+            var t = (el.innerText || '');
+            if (t.indexOf('Unduhan sudah siap') === -1 || t.indexOf('Melanjutkan') === -1) continue;
+            if (el.querySelector('form, input, textarea, video')) continue;
+            if (el.querySelector('a[href*="facebook"], a[href*="fbcdn"], a[download]')) continue;
+            var rest = t.replace(/Melanjutkan/g, '').replace(/Unduhan sudah siap/g, '').replace(/Tutup/g, '').trim();
+            if (rest.length > 40) continue;
+            if (t.length < bestLen) { best = el; bestLen = t.length; }
+          }
+          if (best && best.parentNode) best.parentNode.removeChild(best);
+        } catch (e) {}
+      }
       function sweep() {
         try {
           if (!document.body) return;
+          removeFakeContinue();
           var all = document.querySelectorAll('iframe, ins, [data-ad-client], [id], [class]');
           for (var i = 0; i < all.length; i++) {
             var el = all[i];
