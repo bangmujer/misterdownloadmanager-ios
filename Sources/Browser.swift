@@ -1226,7 +1226,7 @@ final class BrowserSession: ObservableObject {
     /// feed media, and reports through onMediaFound.
     func findMedia() {
         let tabID = selectedID
-        let baseURL = selectedTab?.urlString.flatMap { URL(string: $0) }
+        let baseURL = selectedTab.flatMap { URL(string: $0.urlString) }
         evaluateJS(MediaDetector.scanScript) { [weak self] result, _ in
             guard let self else { return }
             let found = MediaDetector.parse(result, baseURL: baseURL)
@@ -1319,7 +1319,7 @@ final class BrowserSession: ObservableObject {
     /// only if the user is still on the same tab.
     func scanMedia() {
         let tabID = selectedID
-        let baseURL = selectedTab?.urlString.flatMap { URL(string: $0) }
+        let baseURL = selectedTab.flatMap { URL(string: $0.urlString) }
         evaluateJS(MediaDetector.scanScript) { [weak self] result, _ in
             guard let self else { return }
             let found = MediaDetector.parse(result, baseURL: baseURL)
