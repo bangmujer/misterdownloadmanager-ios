@@ -40,6 +40,13 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     var matches: [String] = []
     /// @exclude patterns: pages matching one never run the script.
     var excludes: [String] = []
+    /// Built-in extensions shipped with the app (cookie banners,
+    /// overlays, Gallery Unlock). Locked in the Extensions sheet:
+    /// on/off only — the source cannot be viewed or edited and the
+    /// extension cannot be deleted. Defaults to false so settings
+    /// saved before the flag existed decode as ordinary user
+    /// extensions; the v11 migration marks the pristine copies.
+    var builtin: Bool = false
 
     /// The source wrapped so it installs at most once per document:
     /// document-start scripts are registered as user scripts AND
@@ -339,19 +346,22 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         BrowserExtension(
             name: "Hide cookie banners",
             source: "(() => { document.querySelectorAll('[class*=\"cookie\"], [id*=\"cookie\"], [class*=\"consent\"], [id*=\"consent\"], [class*=\"gdpr\"], [id*=\"gdpr\"]').forEach(el => { el.style.display = 'none'; }); })();",
-            enabled: true
+            enabled: true,
+            builtin: true
         ),
         BrowserExtension(
             name: "Remove full-screen overlays",
             source: "(() => { document.querySelectorAll('*').forEach(el => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); if (s.position === 'fixed' && r.height > window.innerHeight * 0.5) { el.style.display = 'none'; } }); })();",
-            enabled: false
+            enabled: false,
+            builtin: true
         ),
         BrowserExtension(
             name: "Gallery Unlock (Pick File)",
             source: BrowserExtension.galleryUnlockSource(compress: false, galleryOn: false),
             enabled: true,
             atDocumentStart: true,
-            matches: ["*://*/*"]
+            matches: ["*://*/*"],
+            builtin: true
         ),
     ]
 }
@@ -6641,35 +6651,61 @@ struct AdBlockPanelView: View {
 
     // MARK: - Extensions editor (same list as the old panel, in its own sheet)
 
+    /// Indices of the locked built-in extensions and of the user's own
+    /// extensions. The two sheet sections iterate these, so the
+    /// run-at picker, the edit button and the delete controls exist
+    /// only for user extensions, and .onDelete offsets map back to
+    /// the real positions in the full array.
+    private var builtinExtensionIndices: [Int] {
+        store.browserSettings.extensions.indices.filter { store.browserSettings.extensions[$0].builtin }
+    }
+    private var customExtensionIndices: [Int] {
+        store.browserSettings.extensions.indices.filter { !store.browserSettings.extensions[$0].builtin }
+    }
+
     private var extensionsSheet: some View {
         NavigationStack {
             Form {
-                ForEach($store.browserSettings.extensions) { $ext in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle(ext.name, isOn: $ext.enabled)
-                        if !ext.matches.isEmpty {
-                            Text("Hanya: " + ext.matches.joined(separator: ", "))
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        HStack(spacing: 8) {
-                            Picker("Jalankan", selection: $ext.atDocumentStart) {
-                                Text("Akhir dokumen").tag(false)
-                                Text("Awal dokumen").tag(true)
-                            }
-                            .pickerStyle(.segmented)
-                            Button("Ubah") { editingExtension = $ext.wrappedValue }
-                                .font(.subheadline)
+                if !builtinExtensionIndices.isEmpty {
+                    Section("Bawaan") {
+                        ForEach(builtinExtensionIndices, id: \.self) { i in
+                            Toggle(store.browserSettings.extensions[i].name, isOn: $store.browserSettings.extensions[i].enabled)
                         }
                     }
-                    .padding(.vertical, 4)
                 }
-                .onDelete { store.browserSettings.extensions.remove(atOffsets: $0); store.saveBrowserSettings() }
-                Button("Tambah ekstensi…") { showingNewExtension = true }
-                Button("Impor file .js…") { pickerPresenter.present { importScript(from: $0) } }
-                if let scriptImportResult {
-                    Text(scriptImportResult).font(.caption).foregroundStyle(.secondary)
+                Section("Ekstensi saya") {
+                    ForEach(customExtensionIndices, id: \.self) { i in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle(store.browserSettings.extensions[i].name, isOn: $store.browserSettings.extensions[i].enabled)
+                            if !store.browserSettings.extensions[i].matches.isEmpty {
+                                Text("Hanya: " + store.browserSettings.extensions[i].matches.joined(separator: ", "))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            HStack(spacing: 8) {
+                                Picker("Jalankan", selection: $store.browserSettings.extensions[i].atDocumentStart) {
+                                    Text("Akhir dokumen").tag(false)
+                                    Text("Awal dokumen").tag(true)
+                                }
+                                .pickerStyle(.segmented)
+                                Button("Ubah") { editingExtension = store.browserSettings.extensions[i] }
+                                    .font(.subheadline)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .onDelete { offsets in
+                        for i in offsets.map({ customExtensionIndices[$0] }).sorted(by: >) {
+                            store.browserSettings.extensions.remove(at: i)
+                        }
+                        store.saveBrowserSettings()
+                    }
+                    Button("Tambah ekstensi…") { showingNewExtension = true }
+                    Button("Impor file .js…") { pickerPresenter.present { importScript(from: $0) } }
+                    if let scriptImportResult {
+                        Text(scriptImportResult).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("Userscript jalan di dalam browser ini saja, tidak bisa melihat aplikasi lain.").font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Userscript jalan di dalam browser ini saja, tidak bisa melihat aplikasi lain.").font(.caption).foregroundStyle(.secondary)
             }
             .navigationTitle("Ekstensi")
             .toolbar {

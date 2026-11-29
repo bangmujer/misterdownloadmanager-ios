@@ -196,6 +196,22 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 10
             seeded = true
         }
+        // Lock builtins (v0.6.156): built-in extensions are on/off
+        // only in the Extensions sheet. Mark the pristine saved
+        // copies — old JSON has no flag. Gallery Unlock is matched
+        // by name alone (its saved source is flag-baked); the other
+        // two must still carry the pristine bundled source, so an
+        // already-edited copy stays an editable user extension.
+        if decoded.builtinSeedVersion < 11 {
+            for builtin in BrowserExtension.builtins {
+                if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }),
+                   builtin.name == "Gallery Unlock (Pick File)" || decoded.extensions[idx].source == builtin.source {
+                    decoded.extensions[idx].builtin = true
+                }
+            }
+            decoded.builtinSeedVersion = 11
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }
