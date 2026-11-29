@@ -2658,11 +2658,28 @@ final class BrowserSession: ObservableObject {
           if (text !== 'advertisement' && text !== 'iklan') return;
           if (el.querySelector('input, button, a[href], form')) return;
           el.style.display = 'none';
+          // Collapse the slot container too: SnapSave's empty Auto Ads
+          // slots are a labelled box (grey background + min-height) whose
+          // only children are the label and an empty <ins>/iframe. Hiding
+          // just the label leaves the visible empty box behind. Walk up
+          // to 3 levels, hiding each ancestor that holds only the label
+          // (or nothing) plus ad-node/empty children and no real controls.
           var p = el.parentElement;
-          if (p && p !== document.body) {
+          for (var depth = 0; depth < 3 && p && p !== document.body; depth++) {
             var ptext = (p.innerText || '').trim().toLowerCase();
-            if ((ptext === 'advertisement' || ptext === 'iklan' || ptext === '') &&
-                !p.querySelector('input, button, a[href], form')) p.style.display = 'none';
+            if (ptext !== 'advertisement' && ptext !== 'iklan' && ptext !== '') break;
+            if (p.querySelector('input, button, a[href], form')) break;
+            var kids = p.children;
+            var onlyAdOrEmpty = true;
+            for (var ci = 0; ci < kids.length; ci++) {
+              var kid = kids[ci];
+              var ktext = (kid.innerText || '').trim().toLowerCase();
+              var kidIsAd = isAdNode(kid) || kid.style.display === 'none';
+              if (!kidIsAd && ktext !== '' && ktext !== 'advertisement' && ktext !== 'iklan') { onlyAdOrEmpty = false; break; }
+            }
+            if (!onlyAdOrEmpty) break;
+            p.style.display = 'none';
+            p = p.parentElement;
           }
         } catch (e) {}
       }
