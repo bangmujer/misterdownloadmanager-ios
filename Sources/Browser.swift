@@ -936,11 +936,14 @@ struct BrowserTabState: Identifiable {
     var isIncognito: Bool = false
     var groupID: UUID? = nil
     var lastUsedAt: Date = Date()
-    /// Why the last main-frame load failed, in plain Indonesian, or
-    /// nil when the tab loaded fine. Shown as a banner over the
-    /// address pill — without it a DNS-blocked page just sits there
-    /// blank with no explanation at all.
-    var loadError: String? = nil
+    /// NSURLError code of the last main-frame load failure, or nil
+    /// when the tab loaded fine. Only the code is stored: the view
+    /// renders the message in the app's language (Indonesian when
+    /// the language setting is "id", English otherwise — the same
+    /// two languages the string catalog covers). Shown as a banner
+    /// over the address pill — without it a DNS-blocked page just
+    /// sits there blank with no explanation at all.
+    var loadErrorCode: Int? = nil
     /// HTTP error status of the last main-frame response (404, 403,
     /// 500, …), or nil when the page loaded with a success status.
     /// The browser shows its own aesthetic error page for it; the
@@ -1190,14 +1193,14 @@ final class BrowserSession: ObservableObject {
         tabs[idx].urlString = url.absoluteString
         tabs[idx].lastUsedAt = Date()
         // A fresh navigation supersedes any earlier failure of this tab.
-        tabs[idx].loadError = nil
+        tabs[idx].loadErrorCode = nil
         tabs[idx].httpErrorCode = nil
         saveTabs()
     }
 
     func clearLoadError(for id: UUID) {
-        guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].loadError != nil else { return }
-        tabs[idx].loadError = nil
+        guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].loadErrorCode != nil else { return }
+        tabs[idx].loadErrorCode = nil
     }
 
     /// The main-frame response carried an HTTP error status: show the
@@ -1207,7 +1210,7 @@ final class BrowserSession: ObservableObject {
     func setHTTPError(for id: UUID, status: Int) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[idx].httpErrorCode = status
-        tabs[idx].loadError = nil
+        tabs[idx].loadErrorCode = nil
     }
 
     func clearHTTPError(for id: UUID) {
@@ -1215,13 +1218,14 @@ final class BrowserSession: ObservableObject {
         tabs[idx].httpErrorCode = nil
     }
 
-    /// Records a main-frame load failure as a plain-Indonesian message
-    /// for the tab, so the browser can say WHY the page did not open
-    /// instead of showing a blank page with no explanation. The
-    /// wording is deliberately hedged: the app cannot prove a DNS
-    /// filter blocked the host, only that the host could not be
-    /// resolved or reached, which is also what a typo'd address or a
-    /// genuinely dead server looks like.
+    /// Records a main-frame load failure for the tab, so the
+    /// browser can say WHY the page did not open instead of showing
+    /// a blank page with no explanation. Only the error code is
+    /// kept; the view renders the wording in the app's language.
+    /// The DNS wording is deliberately hedged: the app cannot prove
+    /// a DNS filter blocked the host, only that the host could not
+    /// be resolved or reached, which is also what a typo'd address
+    /// or a genuinely dead server looks like.
     func recordLoadError(for id: UUID, error: Error) {
         let nsErr = error as NSError
         guard nsErr.domain == NSURLErrorDomain else { return }
@@ -1237,22 +1241,7 @@ final class BrowserSession: ObservableObject {
             let failingHost = bareHost(failing.host)
             if let attemptedHost, let failingHost, attemptedHost != failingHost { return }
         }
-        let message: String
-        switch nsErr.code {
-        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            message = "Host tidak ditemukan. Alamatnya mungkin salah eja, atau DNS yang aktif (mis. AdGuard) memblokir alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang."
-        case NSURLErrorCannotConnectToHost:
-            message = "Tidak dapat terhubung ke server. Server tidak menjawab, atau DNS yang aktif (mis. AdGuard) menghalangi alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang."
-        case NSURLErrorNotConnectedToInternet:
-            message = "Tidak ada koneksi internet. Periksa Wi-Fi atau data seluler, lalu muat ulang."
-        case NSURLErrorTimedOut:
-            message = "Waktu memuat habis. Server lambat atau tidak merespons — coba muat ulang."
-        case -1200, -1201, -1202, -1203, -1204, -1205, -1206:
-            message = "Koneksi tidak aman: sertifikat situs tidak dapat diverifikasi. Periksa tanggal dan waktu perangkat, atau coba jaringan lain (DNS/proxy bisa ikut campur)."
-        default:
-            message = "Halaman gagal dimuat: \(nsErr.localizedDescription)"
-        }
-        tabs[idx].loadError = message
+        tabs[idx].loadErrorCode = nsErr.code
         tabs[idx].httpErrorCode = nil
     }
 
@@ -4438,8 +4427,8 @@ struct BrowserView: View {
                 } else if let offer = session.autofillOffer {
                     autofillCard(offer)
                 }
-                if let tab = session.selectedTab, let message = tab.loadError {
-                    loadErrorBanner(tab: tab, message: message)
+                if let tab = session.selectedTab, let code = tab.loadErrorCode {
+                    loadErrorBanner(tab: tab, code: code)
                 }
                 floatingNavBar
             }
@@ -4842,7 +4831,7 @@ struct BrowserView: View {
             }
             // A load failure leaves a mark right on the URL itself, so
             // the reason is visible even after the banner is dismissed.
-            if session.selectedTab?.loadError != nil {
+            if session.selectedTab?.loadErrorCode != nil {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .font(.footnote)
@@ -5199,26 +5188,27 @@ struct BrowserView: View {
 
     /// Card shown over the address pill when the page failed to
     /// load (DNS block, dead host, no connection, bad certificate):
-    /// the reason, in plain Indonesian, plus reload and dismiss.
+    /// the reason, in the app's language, plus reload and dismiss.
     /// It stays until the next successful load, a new navigation,
     /// or the user dismisses it — a 3-second toast would vanish
     /// before anyone could read why the page is blank.
-    private func loadErrorBanner(tab: BrowserTabState, message: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+    private func loadErrorBanner(tab: BrowserTabState, code: Int) -> some View {
+        let indonesian = store.settings.language == "id"
+        return HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .font(.title3)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Halaman tidak dapat dibuka")
+                Text(indonesian ? "Halaman tidak dapat dibuka" : "This page couldn't be opened")
                     .font(.subheadline.weight(.semibold))
-                Text(message)
+                Text(loadErrorMessage(code: code, indonesian: indonesian))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button("Muat Ulang") { session.reload() }
+                    Button(indonesian ? "Muat Ulang" : "Reload") { session.reload() }
                         .buttonStyle(.borderedProminent)
-                    Button("Tutup") { session.clearLoadError(for: tab.id) }
+                    Button(indonesian ? "Tutup" : "Dismiss") { session.clearLoadError(for: tab.id) }
                         .buttonStyle(.bordered)
                 }
                 .padding(.top, 2)
@@ -5228,6 +5218,38 @@ struct BrowserView: View {
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
+    }
+
+    /// Plain-language reason for a load failure, in the app's
+    /// language. The DNS wording stays hedged in both languages:
+    /// the app cannot prove a DNS filter blocked the host.
+    private func loadErrorMessage(code: Int, indonesian: Bool) -> String {
+        switch code {
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            return indonesian
+                ? "Host tidak ditemukan. Alamatnya mungkin salah eja, atau DNS yang aktif (mis. AdGuard) memblokir alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang."
+                : "Host not found. The address may be misspelled, or the active DNS (e.g. AdGuard) may be blocking this address. Try turning off DNS/AdGuard, then reload."
+        case NSURLErrorCannotConnectToHost:
+            return indonesian
+                ? "Tidak dapat terhubung ke server. Server tidak menjawab, atau DNS yang aktif (mis. AdGuard) menghalangi alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang."
+                : "Couldn't connect to the server. The server isn't responding, or the active DNS (e.g. AdGuard) is blocking this address. Try turning off DNS/AdGuard, then reload."
+        case NSURLErrorNotConnectedToInternet:
+            return indonesian
+                ? "Tidak ada koneksi internet. Periksa Wi-Fi atau data seluler, lalu muat ulang."
+                : "No internet connection. Check Wi-Fi or mobile data, then reload."
+        case NSURLErrorTimedOut:
+            return indonesian
+                ? "Waktu memuat habis. Server lambat atau tidak merespons — coba muat ulang."
+                : "Loading timed out. The server is slow or not responding — try reloading."
+        case -1200, -1201, -1202, -1203, -1204, -1205, -1206:
+            return indonesian
+                ? "Koneksi tidak aman: sertifikat situs tidak dapat diverifikasi. Periksa tanggal dan waktu perangkat, atau coba jaringan lain (DNS/proxy bisa ikut campur)."
+                : "Connection not secure: the site's certificate couldn't be verified. Check the device date and time, or try another network (DNS/proxy can interfere)."
+        default:
+            return indonesian
+                ? "Halaman gagal dimuat. Periksa alamat dan koneksi, lalu coba muat ulang."
+                : "The page failed to load. Check the address and your connection, then try reloading."
+        }
     }
 
     /// The app's own error page for HTTP error statuses, in the
@@ -5240,7 +5262,8 @@ struct BrowserView: View {
     /// re-checks the status and brings the view back if the error
     /// persists.
     private func httpErrorView(tab: BrowserTabState, code: Int) -> some View {
-        let info = httpErrorInfo(for: code)
+        let indonesian = store.settings.language == "id"
+        let info = httpErrorInfo(for: code, indonesian: indonesian)
         return ZStack {
             Color.mdmBackground.ignoresSafeArea()
             VStack {
@@ -5293,15 +5316,15 @@ struct BrowserView: View {
                             .background(Color.mdmSurfaceMuted, in: Capsule())
                     }
                     HStack(spacing: 12) {
-                        Button("Muat Ulang") { session.reload() }
+                        Button(indonesian ? "Muat Ulang" : "Reload") { session.reload() }
                             .buttonStyle(.borderedProminent)
                         if tab.canGoBack {
-                            Button("Kembali") { session.goBack() }
+                            Button(indonesian ? "Kembali" : "Back") { session.goBack() }
                                 .buttonStyle(.bordered)
                         }
                     }
                     .padding(.top, 4)
-                    Button("Lihat halaman asli") { session.clearHTTPError(for: tab.id) }
+                    Button(indonesian ? "Lihat halaman asli" : "View original page") { session.clearHTTPError(for: tab.id) }
                         .font(.subheadline)
                         .foregroundStyle(Color.mdmAccent)
                 }
@@ -5313,37 +5336,66 @@ struct BrowserView: View {
         }
     }
 
-    private func httpErrorInfo(for code: Int) -> (title: String, message: String, icon: String) {
+    /// Title, message and icon for an HTTP error status, in the
+    /// app's language (Indonesian when the language setting is
+    /// "id", English otherwise — the two languages the string
+    /// catalog covers).
+    private func httpErrorInfo(for code: Int, indonesian: Bool) -> (title: String, message: String, icon: String) {
+        let idTexts: [Int: (String, String)] = [
+            400: ("Permintaan buruk", "Server tidak memahami permintaan ini. Coba periksa alamatnya, lalu muat ulang."),
+            401: ("Perlu masuk dulu", "Halaman ini memerlukan login. Masuk dulu di situsnya, lalu coba lagi."),
+            403: ("Akses ditolak", "Server menolak permintaan ini. Halaman ini mungkin butuh izin khusus atau diblokir untuk lokasimu."),
+            404: ("Halaman tidak ditemukan", "Alamat ini tidak ada di server — mungkin sudah dipindah, diganti nama, atau dihapus. Periksa ejaan alamatnya."),
+            405: ("Metode tidak diizinkan", "Alamat ini tidak menerima cara akses ini. Biasanya terjadi pada tautan atau formulir yang sudah kedaluwarsa."),
+            408: ("Server kehabisan waktu", "Server terlalu lama merespons. Periksa koneksimu, lalu muat ulang."),
+            410: ("Halaman sudah dihapus", "Halaman ini sudah dihapus permanen dari server dan tidak akan kembali."),
+            429: ("Terlalu banyak permintaan", "Kamu mengirim terlalu banyak permintaan dalam waktu singkat. Tunggu sebentar, lalu muat ulang."),
+            500: ("Server bermasalah", "Ini masalah di sisi server, bukan di HP-mu. Coba muat ulang sebentar lagi."),
+            502: ("Gateway buruk", "Server perantara gagal mendapatkan jawaban dari server aslinya. Coba muat ulang sebentar lagi."),
+            503: ("Layanan tidak tersedia", "Server sedang perawatan atau kewalahan. Coba lagi sebentar lagi."),
+            504: ("Gateway kehabisan waktu", "Server perantara menunggu terlalu lama. Coba muat ulang sebentar lagi."),
+        ]
+        let enTexts: [Int: (String, String)] = [
+            400: ("Bad request", "The server didn't understand this request. Check the address, then reload."),
+            401: ("Sign-in required", "This page requires you to sign in. Sign in on the site first, then try again."),
+            403: ("Access denied", "The server refused this request. This page may need special permission or be blocked for your location."),
+            404: ("Page not found", "This address doesn't exist on the server — it may have been moved, renamed, or deleted. Check the spelling of the address."),
+            405: ("Method not allowed", "This address doesn't accept this kind of access. This usually happens with expired links or forms."),
+            408: ("Server timed out", "The server took too long to respond. Check your connection, then reload."),
+            410: ("Page removed", "This page has been permanently removed from the server and won't be back."),
+            429: ("Too many requests", "You sent too many requests in a short time. Wait a moment, then reload."),
+            500: ("Server error", "This is a problem on the server's side, not your phone. Try reloading in a bit."),
+            502: ("Bad gateway", "The proxy server failed to get an answer from the origin server. Try reloading in a bit."),
+            503: ("Service unavailable", "The server is under maintenance or overloaded. Try again in a bit."),
+            504: ("Gateway timed out", "The proxy server waited too long. Try reloading in a bit."),
+        ]
+        let texts = indonesian ? idTexts : enTexts
+        if let pair = texts[code] {
+            return (pair.0, pair.1, httpErrorIcon(for: code))
+        }
+        if code >= 500 {
+            return indonesian
+                ? ("Server bermasalah", "Server mengembalikan kode galat \(code). Coba muat ulang sebentar lagi.", "server.rack")
+                : ("Server error", "The server returned error code \(code). Try reloading in a bit.", "server.rack")
+        }
+        return indonesian
+            ? ("Halaman tidak dapat ditampilkan", "Server mengembalikan kode galat \(code). Periksa alamatnya, lalu coba lagi.", "exclamationmark.triangle.fill")
+            : ("Page can't be shown", "The server returned error code \(code). Check the address, then try again.", "exclamationmark.triangle.fill")
+    }
+
+    private func httpErrorIcon(for code: Int) -> String {
         switch code {
-        case 400:
-            return ("Permintaan buruk", "Server tidak memahami permintaan ini. Coba periksa alamatnya, lalu muat ulang.", "exclamationmark.circle.fill")
-        case 401:
-            return ("Perlu masuk dulu", "Halaman ini memerlukan login. Masuk dulu di situsnya, lalu coba lagi.", "key.fill")
-        case 403:
-            return ("Akses ditolak", "Server menolak permintaan ini. Halaman ini mungkin butuh izin khusus atau diblokir untuk lokasimu.", "lock.fill")
-        case 404:
-            return ("Halaman tidak ditemukan", "Alamat ini tidak ada di server — mungkin sudah dipindah, diganti nama, atau dihapus. Periksa ejaan alamatnya.", "magnifyingglass")
-        case 405:
-            return ("Metode tidak diizinkan", "Alamat ini tidak menerima cara akses ini. Biasanya terjadi pada tautan atau formulir yang sudah kedaluwarsa.", "slash.circle.fill")
-        case 408:
-            return ("Server kehabisan waktu", "Server terlalu lama merespons. Periksa koneksimu, lalu muat ulang.", "clock.fill")
-        case 410:
-            return ("Halaman sudah dihapus", "Halaman ini sudah dihapus permanen dari server dan tidak akan kembali.", "trash.fill")
-        case 429:
-            return ("Terlalu banyak permintaan", "Kamu mengirim terlalu banyak permintaan dalam waktu singkat. Tunggu sebentar, lalu muat ulang.", "hourglass")
-        case 500:
-            return ("Server bermasalah", "Ini masalah di sisi server, bukan di HP-mu. Coba muat ulang sebentar lagi.", "server.rack")
-        case 502:
-            return ("Gateway buruk", "Server perantara gagal mendapatkan jawaban dari server aslinya. Coba muat ulang sebentar lagi.", "server.rack")
-        case 503:
-            return ("Layanan tidak tersedia", "Server sedang perawatan atau kewalahan. Coba lagi sebentar lagi.", "wrench.and.screwdriver")
-        case 504:
-            return ("Gateway kehabisan waktu", "Server perantara menunggu terlalu lama. Coba muat ulang sebentar lagi.", "clock.fill")
-        default:
-            if code >= 500 {
-                return ("Server bermasalah", "Server mengembalikan kode galat \(code). Coba muat ulang sebentar lagi.", "server.rack")
-            }
-            return ("Halaman tidak dapat ditampilkan", "Server mengembalikan kode galat \(code). Periksa alamatnya, lalu coba lagi.", "exclamationmark.triangle.fill")
+        case 400: return "exclamationmark.circle.fill"
+        case 401: return "key.fill"
+        case 403: return "lock.fill"
+        case 404: return "magnifyingglass"
+        case 405: return "slash.circle.fill"
+        case 408, 504: return "clock.fill"
+        case 410: return "trash.fill"
+        case 429: return "hourglass"
+        case 503: return "wrench.and.screwdriver"
+        case 500, 502: return "server.rack"
+        default: return code >= 500 ? "server.rack" : "exclamationmark.triangle.fill"
         }
     }
 
