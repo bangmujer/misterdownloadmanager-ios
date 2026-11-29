@@ -42,7 +42,7 @@ struct FileSharingView: View {
                         Text("\(fileCount) berkas dibagikan dari folder Unduhan.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
-                        Text("Catatan: agar transfer tidak terputus, jangan tutup aplikasi atau mengaktifkan mode tidur di perangkat ini. URL ini memakai token pairing — siapa pun yang memindainya bisa mengunduh berkas.")
+                        Text("Catatan: agar transfer tidak terputus, jangan tutup aplikasi atau mengaktifkan mode tidur di perangkat ini. URL ini memakai token pairing — siapa pun yang memindainya bisa mengunduh dan menghapus berkas.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)

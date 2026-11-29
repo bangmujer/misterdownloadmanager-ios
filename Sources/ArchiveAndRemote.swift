@@ -46,6 +46,17 @@ extension String {
         out = out.replacingOccurrences(of: "'", with: "&#39;")
         return out
     }
+
+    /// Escape for interpolation into a single-quoted JavaScript string
+    /// literal in the remote pages (file names can contain quotes).
+    var mdmJSEscaped: String {
+        var out = self
+        out = out.replacingOccurrences(of: "\\", with: "\\\\")
+        out = out.replacingOccurrences(of: "'", with: "\\'")
+        out = out.replacingOccurrences(of: "\r", with: "")
+        out = out.replacingOccurrences(of: "\n", with: "")
+        return out
+    }
 }
 
 /// Minimal LAN remote control, mirroring MDM's mdm-remote idea: while the app
@@ -59,7 +70,10 @@ extension String {
 /// File sharing rides on the same listener and the same token: `GET /files`
 /// lists the Downloads folder and `GET /files/<name>` streams the file down,
 /// so a PC or another phone on the same Wi-Fi can fetch downloads by
-/// scanning the QR code in the sharing sheet.
+/// scanning the QR code in the sharing sheet. The listing page is
+/// read-write like My Files: `POST /files/delete` removes a file or
+/// folder (token + path guards, JS confirm in the page, backed up
+/// first when automatic backups are on).
 final class RemoteServer {
     private var listener: NWListener?
     private weak var store: DownloadStore?
@@ -110,6 +124,7 @@ final class RemoteServer {
             let lines = request.components(separatedBy: "\r\n")
             let firstLine = lines.first ?? ""
             let parts = firstLine.components(separatedBy: " ")
+            let method = parts.first ?? "GET"
             let rawPath = parts.count > 1 ? parts[1] : "/"
             var headers: [String: String] = [:]
             for line in lines.dropFirst() {
@@ -119,8 +134,10 @@ final class RemoteServer {
                     headers[String(kv[0]).lowercased()] = kv[1].trimmingCharacters(in: .whitespaces)
                 }
             }
-            if self.serveFileDownloadIfNeeded(rawPath: rawPath, headers: headers, connection: connection) { return }
-            let (status, body) = self.response(statusAndBodyFor: rawPath, headers: headers)
+            // Downloads stream only on GET: a POST to a /files/... path
+            // must reach the responder (delete) instead of downloading.
+            if method == "GET", self.serveFileDownloadIfNeeded(rawPath: rawPath, headers: headers, connection: connection) { return }
+            let (status, body) = self.response(statusAndBodyFor: rawPath, headers: headers, method: method)
             let response = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
             connection.send(content: response.data(using: .utf8), completion: .contentProcessed { _ in connection.cancel() })
             _ = isComplete; _ = error
@@ -137,7 +154,7 @@ final class RemoteServer {
         return (queryToken == token || headerToken == token) ? token : nil
     }
 
-    private func response(statusAndBodyFor rawPath: String, headers: [String: String]) -> (String, String) {
+    private func response(statusAndBodyFor rawPath: String, headers: [String: String], method: String) -> (String, String) {
         // S1: the pairing token is read fresh on every request, so
         // regenerating it in Settings takes effect immediately.
         guard let token = authorizedToken(rawPath: rawPath, headers: headers) else {
@@ -163,6 +180,20 @@ final class RemoteServer {
             let idStr = String(path.dropFirst("/resume/".count))
             if let id = UUID(uuidString: idStr) { Task { @MainActor in store.start(id: id) } }
         }
+        if path == "/files/delete" {
+            // Delete from the shared folder: POST only (this minimal
+            // server reads no request body, so the target rides in the
+            // query like the other actions), token already checked
+            // above, and the listing page asks confirm() first. Same
+            // backup-first rule as deleting in My Files (WQFiles).
+            guard method == "POST" else {
+                return ("405 Method Not Allowed", "<html><head><meta name='viewport' content='width=device-width'></head><body><h1>405 — hapus harus lewat POST</h1></body></html>")
+            }
+            guard let file = comps?.queryItems?.first(where: { $0.name == "file" })?.value, !file.isEmpty else {
+                return ("400 Bad Request", "<html><head><meta name='viewport' content='width=device-width'></head><body><h1>400 — nama berkas tidak ada</h1></body></html>")
+            }
+            return deleteSharedFile(relativePath: file, token: token)
+        }
         if path == "/files" || path.hasPrefix("/files/") {
             let rel = String(path.dropFirst("/files".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             return filesListingResponse(relativePath: rel, token: token)
@@ -180,7 +211,7 @@ final class RemoteServer {
     /// that do not exist). File downloads themselves are intercepted in
     /// `handle` and streamed by `serveFileDownloadIfNeeded`.
     private func filesListingResponse(relativePath: String, token: String) -> (String, String) {
-        let pageHead = "<html><head><meta name='viewport' content='width=device-width'></head><body>"
+        let pageHead = "<html><head><meta name='viewport' content='width=device-width'><style>button{margin-left:8px}</style><script>function mdmDelete(rel,name){if(!confirm('Hapus '+JSON.stringify(name)+'? Salinannya dicadangkan dulu bila cadangan otomatis aktif.'))return;fetch('/files/delete?token=\(token.mdmHTMLEscaped)&file='+encodeURIComponent(rel),{method:'POST'}).then(function(r){if(r.ok){location.reload();}else{alert('Gagal menghapus ('+r.status+').');}}).catch(function(){alert('Gagal menghapus.');});}</script></head><body>"
         guard let base = shareBaseDir else {
             return ("200 OK", "\(pageHead)<h1>Berbagi berkas belum siap</h1></body></html>")
         }
@@ -206,12 +237,13 @@ final class RemoteServer {
             let rel = relativePath.isEmpty ? entry.lastPathComponent : relativePath + "/" + entry.lastPathComponent
             let href = "/files/" + (rel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rel) + "?token=\(token.mdmHTMLEscaped)"
             let name = entry.lastPathComponent.mdmHTMLEscaped
+            let deleteButton = "<button onclick=\"mdmDelete('\(rel.mdmJSEscaped)','\(entry.lastPathComponent.mdmJSEscaped)')\">Hapus</button>"
             if isDirectory {
-                return "<li>📁 <a href='\(href)'>\(name)/</a></li>"
+                return "<li>📁 <a href='\(href)'>\(name)/</a>\(deleteButton)</li>"
             }
             let size = (try? entry.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             let sizeText = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
-            return "<li>📄 <a href='\(href)'>\(name)</a> (\(sizeText.mdmHTMLEscaped))</li>"
+            return "<li>📄 <a href='\(href)'>\(name)</a> (\(sizeText.mdmHTMLEscaped))\(deleteButton)</li>"
         }.joined()
         let parentLink: String
         if relativePath.isEmpty {
@@ -222,7 +254,38 @@ final class RemoteServer {
             parentLink = "<p><a href='\(parentHref)'>← Kembali</a></p>"
         }
         let title = relativePath.isEmpty ? "Berkas unduhan" : "Berkas unduhan — \(relativePath.mdmHTMLEscaped)"
-        return ("200 OK", "\(pageHead)<h1>\(title)</h1><p><a href='/?token=\(token.mdmHTMLEscaped)'>← Remote control</a></p>\(parentLink)<ul>\(rows)</ul><p>Unduhan langsung dari folder Unduhan di perangkat ini, selama aplikasi terbuka.</p></body></html>")
+        return ("200 OK", "\(pageHead)<h1>\(title)</h1><p><a href='/?token=\(token.mdmHTMLEscaped)'>← Remote control</a></p>\(parentLink)<ul>\(rows)</ul><p>Unduhan langsung dari folder Unduhan di perangkat ini, selama aplikasi terbuka. Berkas bisa dihapus dari halaman ini — salinannya dicadangkan dulu bila cadangan otomatis aktif (File Saya → Cadangan & Baru dihapus).</p></body></html>")
+    }
+
+    /// Removes one file or folder from the shared Downloads folder.
+    /// Path handling mirrors the listing/download routes: the target is
+    /// standardized and symlink-resolved and must stay inside the shared
+    /// folder, so `..` and symlinks out of it are refused. Backs up
+    /// first exactly like My Files (a no-op when the automatic-backup
+    /// switch is off), then removes.
+    private func deleteSharedFile(relativePath: String, token: String) -> (String, String) {
+        let pageHead = "<html><head><meta name='viewport' content='width=device-width'></head><body>"
+        guard let base = shareBaseDir else {
+            return ("503 Service Unavailable", "\(pageHead)<h1>503 — berbagi berkas belum siap</h1></body></html>")
+        }
+        let basePath = base.standardized.resolvingSymlinksInPath().path
+        let target = base.appendingPathComponent(relativePath).standardized.resolvingSymlinksInPath()
+        guard target.path != basePath, target.path.hasPrefix(basePath + "/") else {
+            return ("404 Not Found", "\(pageHead)<h1>404 — di luar folder berbagi</h1></body></html>")
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDir) else {
+            return ("404 Not Found", "\(pageHead)<h1>404 — berkas tidak ditemukan</h1></body></html>")
+        }
+        WQBackups.backup(target)
+        do {
+            try FileManager.default.removeItem(at: target)
+        } catch {
+            return ("500 Internal Server Error", "\(pageHead)<h1>500 — gagal menghapus</h1><p>\(error.localizedDescription.mdmHTMLEscaped)</p></body></html>")
+        }
+        let parent = (relativePath as NSString).deletingLastPathComponent
+        let backHref = parent.isEmpty ? "/files?token=\(token.mdmHTMLEscaped)" : "/files/\(parent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? parent)?token=\(token.mdmHTMLEscaped)"
+        return ("200 OK", "\(pageHead)<h1>Terhapus</h1><p>\(target.lastPathComponent.mdmHTMLEscaped) sudah dihapus.</p><p><a href='\(backHref)'>← Kembali ke daftar berkas</a></p></body></html>")
     }
 
     /// Streams one shared file in 64 KB chunks so a large download never
