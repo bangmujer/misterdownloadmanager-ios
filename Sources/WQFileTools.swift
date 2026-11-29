@@ -150,7 +150,15 @@ enum WQBackups {
     @discardableResult
     static func backup(_ url: URL) -> URL? {
         guard isEnabled else { return nil }
-        if url.path.hasPrefix(dir.path) { return nil }
+        // Compare symlink-resolved paths: on device the container path
+        // can appear as /private/var/... in one place and /var/... in
+        // another, and a plain hasPrefix then misses that the target IS
+        // the backups store (or inside it) — that bypass let a backup
+        // copy the store into itself, nesting it ~20 levels deep until
+        // paths exceeded the filesystem limit (Nov 2026 monster tree).
+        let resolvedTarget = url.resolvingSymlinksInPath().path
+        let resolvedStore = dir.resolvingSymlinksInPath().path
+        if resolvedTarget == resolvedStore || resolvedTarget.hasPrefix(resolvedStore + "/") { return nil }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let folder = dir.appendingPathComponent("\(stamp)_\(url.lastPathComponent)", isDirectory: true)
         do {
@@ -178,7 +186,7 @@ enum WQBackups {
 
     /// True when the backups store is strictly inside `url`.
     private static func backupDirIsInside(_ url: URL) -> Bool {
-        dir.standardized.path.hasPrefix(url.standardized.path + "/")
+        dir.resolvingSymlinksInPath().path.hasPrefix(url.resolvingSymlinksInPath().path + "/")
     }
 
     /// Recursive copy that never descends into the backups store and
@@ -191,7 +199,7 @@ enum WQBackups {
             try FileManager.default.copyItem(at: src, to: dst)
             return
         }
-        if src.standardized.path == dir.standardized.path { return }
+        if src.resolvingSymlinksInPath().path == dir.resolvingSymlinksInPath().path { return }
         try FileManager.default.createDirectory(at: dst, withIntermediateDirectories: true)
         let children = try FileManager.default.contentsOfDirectory(at: src, includingPropertiesForKeys: nil)
         for child in children {
@@ -239,11 +247,48 @@ enum WQBackups {
 /// "invalid file name" error and nothing was removed at all. Deleting
 /// child-by-child removes everything removable and throws the first
 /// failure (with its path in the error's userInfo) instead.
+///
+/// A path-too-long tree (the nested mdm-backups monster: the store
+/// copied into itself ~20 levels deep, code 514) cannot even be
+/// addressed at its deepest levels. The retry pass renames every
+/// directory below the root to a short name, top-down, so every path
+/// stays under the limit while walking — the same end the upstream
+/// WQFiles tree delete reaches with descriptor-relative syscalls
+/// (openat/unlinkat), which is the long-term form of this remover.
 enum WQRemoval {
     static func remove(_ url: URL) throws {
+        do {
+            try removeOnce(url)
+        } catch {
+            // 513 = invalid file name, 514 = file name too long: both
+            // are the signature of the nested monster tree.
+            let code = (error as NSError).code
+            if code == 513 || code == 514 {
+                try shortenDeepTree(url)
+                try removeOnce(url)
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private static func removeOnce(_ url: URL) throws {
         let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
-        guard values != nil, FileManager.default.fileExists(atPath: url.path) else { return }
-        if values?.isSymbolicLink == true || values?.isDirectory != true {
+        guard let values else {
+            // Metadata unreadable (e.g. the path is already too long):
+            // attempt the direct removal so the real error surfaces
+            // instead of silently treating the item as gone. An item
+            // that vanished meanwhile counts as removed.
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                if (error as NSError).code == 4 { return } // NSFileNoSuchFileError
+                throw error
+            }
+            return
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        if values.isSymbolicLink == true || values.isDirectory != true {
             // Files and symlinks (a symlinked directory is removed as a
             // link — never followed into its target).
             try FileManager.default.removeItem(at: url)
@@ -254,7 +299,7 @@ enum WQRemoval {
         // must go too, or the directory itself can never be removed.
         let children = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
         for child in children {
-            do { try remove(child) } catch { if firstError == nil { firstError = error } }
+            do { try removeOnce(child) } catch { if firstError == nil { firstError = error } }
         }
         do {
             try FileManager.default.removeItem(at: url)
@@ -262,6 +307,33 @@ enum WQRemoval {
             if firstError == nil { firstError = error }
         }
         if let firstError { throw firstError }
+    }
+
+    /// Renames every directory below `root` to a short name ("d0", "d1",
+    /// ...), level by level from the top, so no path addressed later
+    /// exceeds the filesystem limit. Files keep their names; symlinked
+    /// directories are left alone (removed as links, never followed).
+    /// The tree is about to be deleted, so the renames are invisible.
+    private static func shortenDeepTree(_ root: URL) throws {
+        let values = try? root.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        guard values?.isDirectory == true, values?.isSymbolicLink != true else { return }
+        var counter = 0
+        func shorten(_ dir: URL) throws {
+            let children = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            for child in children {
+                let childValues = try? child.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+                guard childValues?.isDirectory == true, childValues?.isSymbolicLink != true else { continue }
+                var shortName: String
+                repeat {
+                    shortName = "d\(counter)"
+                    counter += 1
+                } while FileManager.default.fileExists(atPath: dir.appendingPathComponent(shortName).path)
+                let shortURL = dir.appendingPathComponent(shortName)
+                try FileManager.default.moveItem(at: child, to: shortURL)
+                try shorten(shortURL)
+            }
+        }
+        try shorten(root)
     }
 }
 
