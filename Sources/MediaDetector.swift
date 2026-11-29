@@ -325,6 +325,115 @@ enum MediaDetector {
     })()
     """
 
+    /// Live sniffer (UltimateBrowser port): hooks the page's fetch/XHR,
+    /// scans the DOM and the resource timing buffer every 3 seconds,
+    /// and reports media URLs the moment the player fetches them —
+    /// including YouTube videoplayback URLs, whose itag/mime travel
+    /// with the report so Swift can label them. Written without regex
+    /// literals or backslashes so it survives the Swift string
+    /// literal. Segment (.ts) URLs are ignored: only whole files and
+    /// manifests are useful rows.
+    static let liveSnifferScript = """
+    (function() {
+      var handler = 'mdmLiveMedia';
+      var seen = {};
+      function cleanPlayback(u) {
+        var parts = u.split('?');
+        if (parts.length < 2) return u;
+        var pairs = parts[1].split('&');
+        var keep = [];
+        for (var i = 0; i < pairs.length; i++) {
+          var k = pairs[i].split('=')[0];
+          if (k === 'sq' || k === 'range') continue;
+          keep.push(pairs[i]);
+        }
+        return parts[0] + '?' + keep.join('&');
+      }
+      function paramsOf(u) {
+        var q = u.split('?')[1] || '';
+        var out = {};
+        var pairs = q.split('&');
+        for (var i = 0; i < pairs.length; i++) {
+          var kv = pairs[i].split('=');
+          if (kv[0]) out[kv[0]] = kv[1] || '';
+        }
+        return out;
+      }
+      function pageTitle() {
+        var t = document.title || '';
+        var suf = t.indexOf(' - YouTube');
+        if (suf >= 0) t = t.slice(0, suf);
+        return t;
+      }
+      function post(url, kind, itag, mime) {
+        if (!url) return;
+        var key = url;
+        if (kind === 'videoplayback') key = (itag || '') + '|' + (mime || '');
+        if (seen[key]) return;
+        seen[key] = true;
+        try {
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[handler]) {
+            window.webkit.messageHandlers[handler].postMessage({url: url, kind: kind, itag: itag || '', mime: mime || '', title: pageTitle()});
+          }
+        } catch (e) {}
+      }
+      function isMediaExt(u) {
+        var p = u.split('?')[0].split('#')[0].toLowerCase();
+        return p.slice(-5) === '.m3u8' || p.slice(-4) === '.mpd' || p.slice(-4) === '.mp4' || p.slice(-4) === '.m4v' || p.slice(-4) === '.mkv' || p.slice(-5) === '.webm' || p.slice(-4) === '.flv' || p.slice(-4) === '.mov' || p.slice(-4) === '.m4a' || p.slice(-4) === '.mp3' || p.slice(-4) === '.ogg';
+      }
+      function report(u) {
+        if (!u || typeof u !== 'string') return;
+        if (u.indexOf('googlevideo.com/videoplayback') >= 0) {
+          var pr = paramsOf(u);
+          var mime = '';
+          try { mime = decodeURIComponent(pr.mime || ''); } catch (e2) { mime = pr.mime || ''; }
+          post(cleanPlayback(u), 'videoplayback', pr.itag || '', mime);
+          return;
+        }
+        if (isMediaExt(u)) post(u, 'media', '', '');
+      }
+      try {
+        var ofetch = window.fetch;
+        if (ofetch) {
+          window.fetch = function() {
+            try {
+              var a0 = arguments[0];
+              report(a0 instanceof Request ? a0.url : a0);
+            } catch (e3) {}
+            return ofetch.apply(this, arguments);
+          };
+        }
+      } catch (e4) {}
+      try {
+        var oopen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function(method, url) {
+          try { report(url); } catch (e5) {}
+          return oopen.apply(this, arguments);
+        };
+      } catch (e6) {}
+      function scanDOM() {
+        try {
+          var els = document.querySelectorAll('video[src],source[src],audio[src]');
+          for (var i = 0; i < els.length; i++) report(els[i].src || els[i].getAttribute('src') || '');
+        } catch (e7) {}
+      }
+      function scanPerf() {
+        try {
+          var res = performance.getEntriesByType('resource');
+          for (var i = 0; i < res.length; i++) report(res[i].name || '');
+        } catch (e8) {}
+      }
+      try {
+        document.addEventListener('DOMContentLoaded', function() { scanDOM(); scanPerf(); });
+      } catch (e9) {}
+      try {
+        var mo = new MutationObserver(function() { scanDOM(); });
+        if (document.documentElement) mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+      } catch (e10) {}
+      setInterval(function() { scanDOM(); scanPerf(); }, 3000);
+    })()
+    """
+
     /// Deep scan follow-up (Threads/Instagram/Facebook): media URLs
     /// live inside JSON responses, not in resource names. Re-fetches
     /// the page's own fetch/XHR calls (GET with credentials, exactly
@@ -511,6 +620,36 @@ enum MediaDetector {
         case .image: return "Gambar"
         case .dash: return "DASH manifest"
         case .youtube: return "Video YouTube"
+        }
+    }
+
+    /// YouTube itag tables, shared by the live sniffer's Swift side
+    /// (the deep-scan JS carries its own copy of the labels). Video
+    /// labels mirror yt-dlp's itag map; audio ranks prefer m4a, then
+    /// Opus, then the rest.
+    enum YouTubeFormat {
+        static let videoLabels: [String: String] = [
+            "18": "360p", "22": "720p", "37": "1080p", "38": "3072p",
+            "133": "240p", "134": "360p", "135": "480p", "136": "720p", "137": "1080p",
+            "160": "144p", "264": "1440p", "266": "2160p", "298": "720p", "299": "1080p",
+            "43": "360p", "44": "480p", "45": "720p", "46": "1080p",
+            "242": "240p", "243": "360p", "244": "480p", "247": "720p", "248": "1080p",
+            "271": "1440p", "272": "2160p", "278": "144p",
+            "302": "720p", "303": "1080p", "308": "1440p", "313": "2160p", "315": "2160p",
+            "330": "144p", "331": "240p", "332": "360p", "333": "480p", "334": "720p",
+            "335": "1080p", "336": "1440p", "337": "2160p",
+            "394": "144p", "395": "240p", "396": "360p", "397": "480p", "398": "720p",
+            "399": "720p", "400": "1080p", "401": "1080p", "402": "1440p", "403": "1440p",
+            "404": "2160p", "405": "2160p",
+        ]
+        static let audioRanks: [String: Int] = [
+            "141": 0, "140": 1, "251": 2, "250": 3, "172": 4,
+            "171": 5, "139": 6, "249": 7, "256": 8, "258": 9,
+        ]
+
+        static func videoLabel(itag: String, mime: String) -> String? {
+            guard mime.hasPrefix("video/") else { return nil }
+            return videoLabels[itag]
         }
     }
 

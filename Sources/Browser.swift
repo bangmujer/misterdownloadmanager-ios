@@ -48,6 +48,16 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// extensions; the v11 migration marks the pristine copies.
     var builtin: Bool = false
 
+    /// Imported from a real WebExtension (.zip/.crx/folder): the
+    /// chrome/browser shim is injected for these, their files live
+    /// under importedExtId in the extensions store, and they may
+    /// carry converted declarativeNetRequest rules.
+    var imported: Bool = false
+    var importedExtId: String = ""
+    /// Converted declarativeNetRequest rules (WKContentRuleList JSON),
+    /// compiled alongside the Ghostery lists while enabled.
+    var dnrRulesJSON: String? = nil
+
     /// The source wrapped so it installs at most once per document:
     /// document-start scripts are registered as user scripts AND
     /// evaluated directly on navigation commit/finish (user scripts
@@ -899,6 +909,45 @@ enum AdBlockRules {
             tryAttempt(0)
         }
     }
+
+    /// Compiles the declarativeNetRequest rules of enabled imported
+    /// WebExtensions into content-rule lists, independent of the
+    /// Ghostery/AdBlock switch (each extension has its own toggle).
+    /// Empty when no enabled extension carries rules.
+    static func compileExtensionRules(settings: BrowserSettings, completion: @escaping ([WKContentRuleList]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let jsons = settings.extensions
+                .filter { $0.enabled && $0.imported }
+                .compactMap(\.dnrRulesJSON)
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            guard !jsons.isEmpty else {
+                completion([])
+                return
+            }
+            let store = WKContentRuleListStore.default()!
+            var lists: [WKContentRuleList?] = Array(repeating: nil, count: jsons.count)
+            let lock = NSLock()
+            let group = DispatchGroup()
+            for (i, json) in jsons.enumerated() {
+                group.enter()
+                let identifier = "mdm-ext-\(stableHash(json))"
+                store.lookUpContentRuleList(forIdentifier: identifier) { list, _ in
+                    if let list {
+                        lock.lock(); lists[i] = list; lock.unlock()
+                        group.leave()
+                        return
+                    }
+                    store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, _ in
+                        lock.lock(); if let list { lists[i] = list }; lock.unlock()
+                        group.leave()
+                    }
+                }
+            }
+            group.notify(queue: .global(qos: .userInitiated)) {
+                completion(lists.compactMap { $0 })
+            }
+        }
+    }
 }
 
 // MARK: - Tabs, groups & session
@@ -1478,12 +1527,15 @@ final class BrowserSession: ObservableObject {
     func applyRulesAndScripts(settings: BrowserSettings) {
         latestSettings = settings
         AdBlockRules.compile(settings: settings) { [weak self] lists in
-            guard let self else { return }
-            DispatchQueue.main.async {
-                self.compiledLists = lists
-                self.blockedStatus = lists.isEmpty ? "AdBlock: off (no rules)" : "AdBlock: on"
-                for (_, webView) in self.webViews {
-                    self.configureContent(for: webView, settings: settings, lists: lists)
+            AdBlockRules.compileExtensionRules(settings: settings) { [weak self] extLists in
+                guard let self else { return }
+                let allLists = lists + extLists
+                DispatchQueue.main.async {
+                    self.compiledLists = allLists
+                    self.blockedStatus = allLists.isEmpty ? "AdBlock: off (no rules)" : "AdBlock: on"
+                    for (_, webView) in self.webViews {
+                        self.configureContent(for: webView, settings: settings, lists: allLists)
+                    }
                 }
             }
         }
@@ -1529,6 +1581,17 @@ final class BrowserSession: ObservableObject {
             source: BrowserSession.bottomBarLiftScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true))
+        // Live media sniffer (UltimateBrowser port): hooks the page's
+        // fetch/XHR and re-scans the resource buffer every few seconds
+        // so media the player fetches after load — notably YouTube
+        // videoplayback URLs — is reported live instead of only on
+        // scan. Gated on the same switch as the scheduled scans.
+        if settings.mediaDetectionEnabled {
+            ucc.addUserScript(WKUserScript(
+                source: MediaDetector.liveSnifferScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true))
+        }
         // Terabox "play in app" bypass: self-gated on the hostname
         // inside the script, so it is present on every page but only
         // acts on Terabox share pages.
@@ -1558,6 +1621,14 @@ final class BrowserSession: ObservableObject {
                     injectionTime: .atDocumentStart,
                     forMainFrameOnly: true))
             }
+                    // WebExtension shim: injected once, before any
+                    // imported content script that uses chrome/browser.
+                    if settings.extensions.contains(where: { $0.enabled && $0.imported && $0.runs(on: webView.url) }) {
+                        ucc.addUserScript(WKUserScript(
+                            source: WebExtensionShim.script,
+                            injectionTime: .atDocumentStart,
+                            forMainFrameOnly: true))
+                    }
                     for ext in settings.extensions where ext.enabled && ext.runs(on: webView.url) {
                         ucc.addUserScript(WKUserScript(
                             source: ext.guardedSource,
@@ -1692,6 +1763,12 @@ final class BrowserSession: ObservableObject {
     /// Media found by the last scan of the selected tab. Empty until
     /// the first scan after a navigation finishes.
     @Published var detectedMedia: [GrabbedMedia] = []
+
+    /// Best audio URL captured live on the selected tab (by itag
+    /// rank), paired onto YouTube video rows that arrive without one.
+    /// Reset by every fresh scan.
+    private var liveBestAudioURL: String?
+    private var liveBestAudioRank: Int = .max
     /// Blob-fetch progress per media id (0...1), for the sheet's rows.
     @Published var blobProgress: [String: Double] = [:]
     private var mediaScanGeneration = 0
@@ -1743,6 +1820,8 @@ final class BrowserSession: ObservableObject {
             let found = MediaDetector.parse(result, baseURL: baseURL)
             DispatchQueue.main.async {
                 if self.selectedID == tabID {
+                    self.liveBestAudioURL = nil
+                    self.liveBestAudioRank = .max
                     self.detectedMedia = found
                     self.scanMediaDeep(tabID: tabID, baseURL: baseURL)
                 }
@@ -1849,6 +1928,55 @@ final class BrowserSession: ObservableObject {
             blobProgress[id] = state.error == nil ? 1 : 0
             state.tryFinish()
         }
+    }
+
+    /// One live media report from the page's fetch/XHR hooks
+    /// (mdmLiveMedia handler). Only the selected tab's reports merge
+    /// into detectedMedia, mirroring the scans; the media-detection
+    /// switch gates both the script and this handler.
+    func onLiveMediaMessage(tabID: UUID, body: [String: Any]) {
+        guard latestSettings.mediaDetectionEnabled,
+              tabID == selectedID,
+              let url = body["url"] as? String, !url.isEmpty,
+              url.hasPrefix("http") else { return }
+        let kind = body["kind"] as? String ?? ""
+        let title = (body["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == "videoplayback" {
+            let itag = body["itag"] as? String ?? ""
+            let mime = body["mime"] as? String ?? ""
+            if mime.hasPrefix("audio/") {
+                if let rank = MediaDetector.YouTubeFormat.audioRanks[itag], rank < liveBestAudioRank {
+                    liveBestAudioRank = rank
+                    liveBestAudioURL = url
+                    detectedMedia = detectedMedia.map { item in
+                        guard item.kind == .youtube, item.audioURL == nil else { return item }
+                        var copy = item; copy.audioURL = url; return copy
+                    }
+                }
+                return
+            }
+            guard let label = MediaDetector.YouTubeFormat.videoLabel(itag: itag, mime: mime) else { return }
+            mergeLiveMedia(GrabbedMedia(url: url, kind: .youtube,
+                                        label: "YouTube \(label)",
+                                        audioURL: liveBestAudioURL,
+                                        videoTitle: title.isEmpty ? nil : title))
+            return
+        }
+        let lower = String(url.split(separator: "?")[0]).lowercased()
+        let mediaKind: GrabbedMedia.Kind
+        if lower.hasSuffix(".m3u8") { mediaKind = .playlist }
+        else if lower.hasSuffix(".mpd") { mediaKind = .dash }
+        else if lower.hasSuffix(".m4a") || lower.hasSuffix(".mp3") || lower.hasSuffix(".ogg") { mediaKind = .audio }
+        else { mediaKind = .video }
+        mergeLiveMedia(GrabbedMedia(url: url, kind: mediaKind,
+                                    label: mediaKind == .playlist ? "HLS playlist" : (mediaKind == .dash ? "DASH manifest" : "Video"),
+                                    videoTitle: title.isEmpty ? nil : title))
+    }
+
+    private func mergeLiveMedia(_ item: GrabbedMedia) {
+        guard !detectedMedia.contains(where: { $0.url == item.url }) else { return }
+        detectedMedia.append(item)
+        if detectedMedia.count > 50 { detectedMedia = Array(detectedMedia.prefix(50)) }
     }
 
     // MARK: Background playback + Picture in Picture
@@ -3471,6 +3599,9 @@ struct BrowserWebView: UIViewRepresentable {
         }
         let isIncognito = session.tabs.first(where: { $0.id == tabID })?.isIncognito ?? false
         let config = WKWebViewConfiguration()
+        // Imported WebExtension resources (mdmext://<extId>/<path>).
+        // Registered once per configuration, before the web view exists.
+        config.setURLSchemeHandler(MDMExtensionResourceHandler.shared, forURLScheme: "mdmext")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsPictureInPictureMediaPlayback = settings.pictureInPicture
@@ -3496,6 +3627,8 @@ struct BrowserWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "mdmDevTools")
         // Blob media chunks for the automatic media detector.
         config.userContentController.add(context.coordinator, name: "mdmMediaBlob")
+        // Live media reports from the page's own fetch/XHR hooks.
+        config.userContentController.add(context.coordinator, name: "mdmLiveMedia")
         // Login capture: handler + document-end script, added before the
         // first load so login forms are seen (configureContent re-adds
         // the script after every navigation).
@@ -3997,6 +4130,11 @@ struct BrowserWebView: UIViewRepresentable {
                 guard let body = message.body as? [String: Any] else { return }
                 if session.tabs.first(where: { $0.id == tabID })?.isIncognito == true { return }
                 session.onLoginMessage?(tabID, body)
+                return
+            }
+            if message.name == "mdmLiveMedia" {
+                guard let body = message.body as? [String: Any] else { return }
+                session.onLiveMediaMessage(tabID: tabID, body: body)
                 return
             }
             guard message.name == "mdmDevTools",
@@ -7064,6 +7202,50 @@ private final class ScriptPickerPresenter: NSObject, UIDocumentPickerDelegate {
     }
 }
 
+/// Document pickers for WebExtension import: a .zip/.crx file (copied
+/// in, like .js imports) or an unpacked folder (read in place under
+/// its security scope). SwiftUI .fileImporter drops selections from
+/// sheets, so UIKit presentation is used here too.
+private final class ExtensionImportPresenter: NSObject, UIDocumentPickerDelegate {
+    private var onPick: ((Result<[URL], Error>) -> Void)?
+
+    func presentFile(onPick: @escaping (Result<[URL], Error>) -> Void) {
+        self.onPick = onPick
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        Self.topViewController()?.present(picker, animated: true)
+    }
+
+    func presentFolder(onPick: @escaping (Result<[URL], Error>) -> Void) {
+        self.onPick = onPick
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        Self.topViewController()?.present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let pick = onPick
+        onPick = nil
+        controller.dismiss(animated: true)
+        pick?(.success(urls))
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        onPick = nil
+        controller.dismiss(animated: true)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) else { return nil }
+        var top = window.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+}
+
 /// AdBlock & extensions settings, vertical scrolling form grouped by
 /// function (like the original panel). Every change saves immediately;
 /// anything needing text opens a small editor sheet.
@@ -7076,6 +7258,7 @@ struct AdBlockPanelView: View {
     @State private var showingAIKeyEditor = false
     @State private var editingExtension: BrowserExtension?
     @State private var pickerPresenter = ScriptPickerPresenter()
+    @State private var extImportPresenter = ExtensionImportPresenter()
     @State private var scriptImportResult: String?
 
     private enum PanelEditor: Identifiable {
@@ -7350,6 +7533,10 @@ struct AdBlockPanelView: View {
                                 Text("Hanya: " + store.browserSettings.extensions[i].matches.joined(separator: ", "))
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
+                            if store.browserSettings.extensions[i].imported {
+                                Text("Diimpor dari ekstensi WebExtension (Chrome/Firefox).")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             HStack(spacing: 8) {
                                 Picker("Jalankan", selection: $store.browserSettings.extensions[i].atDocumentStart) {
                                     Text("Akhir dokumen").tag(false)
@@ -7363,17 +7550,28 @@ struct AdBlockPanelView: View {
                         .padding(.vertical, 4)
                     }
                     .onDelete { offsets in
+                        let removedIDs = offsets.map { customExtensionIndices[$0] }.compactMap { store.browserSettings.extensions[$0].imported ? store.browserSettings.extensions[$0].importedExtId : nil }
                         for i in offsets.map({ customExtensionIndices[$0] }).sorted(by: >) {
                             store.browserSettings.extensions.remove(at: i)
+                        }
+                        // An imported extension's files go away once no
+                        // record references its install folder anymore.
+                        for extId in Set(removedIDs) where !extId.isEmpty {
+                            if !store.browserSettings.extensions.contains(where: { $0.importedExtId == extId }) {
+                                WebExtensionImporter.removeInstallDir(for: extId)
+                            }
                         }
                         store.saveBrowserSettings()
                     }
                     Button("Tambah ekstensi…") { showingNewExtension = true }
                     Button("Impor file .js…") { pickerPresenter.present { importScript(from: $0) } }
+                    Button("Impor ekstensi (.zip/.crx)…") { extImportPresenter.presentFile { importWebExtensionArchive(from: $0) } }
+                    Button("Impor folder ekstensi…") { extImportPresenter.presentFolder { importWebExtensionFolder(from: $0) } }
                     if let scriptImportResult {
                         Text(scriptImportResult).font(.caption).foregroundStyle(.secondary)
                     }
                     Text("Userscript jalan di dalam browser ini saja, tidak bisa melihat aplikasi lain.").font(.caption).foregroundStyle(.secondary)
+                    Text("Ekstensi yang diimpor: content script + CSS + aturan declarativeNetRequest saja. Background/service worker, popup, dan chrome.tabs tidak didukung.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Ekstensi")
@@ -7487,6 +7685,38 @@ struct AdBlockPanelView: View {
             return
         }
         scriptImportResult = store.importUserscript(source: source, fileName: url.lastPathComponent)
+    }
+
+    private func importWebExtensionArchive(from result: Result<[URL], Error>) {
+        guard let url = try? result.get().first else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            scriptImportResult = "File kosong atau tidak bisa dibaca."
+            return
+        }
+        do {
+            let records = try WebExtensionImporter.importArchive(data: data, source: "webext")
+            store.browserSettings.extensions.append(contentsOf: records)
+            store.saveBrowserSettings()
+            scriptImportResult = "\"\(records[0].name)\" diimpor (\(records.count) entri)."
+        } catch {
+            scriptImportResult = "Gagal impor: \(error.localizedDescription)"
+        }
+    }
+
+    private func importWebExtensionFolder(from result: Result<[URL], Error>) {
+        guard let url = try? result.get().first else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let records = try WebExtensionImporter.importFolder(url, source: "webext")
+            store.browserSettings.extensions.append(contentsOf: records)
+            store.saveBrowserSettings()
+            scriptImportResult = "\"\(records[0].name)\" diimpor (\(records.count) entri)."
+        } catch {
+            scriptImportResult = "Gagal impor: \(error.localizedDescription)"
+        }
     }
 }
 
