@@ -14,7 +14,7 @@ struct GrabbedMedia: Identifiable, Hashable {
     /// Defaulted so HTML-extracted media still constructs unchanged.
     var thumbURL: String? = nil
     var isBlob: Bool { url.hasPrefix("blob:") }
-    enum Kind { case video, playlist, image, audio }
+    enum Kind { case video, playlist, image, audio, dash }
 }
 
 enum VideoGrabber {

@@ -1515,6 +1515,17 @@ final class BrowserSession: ObservableObject {
         }
     }
 
+    /// Parses a DASH manifest in-page and returns its direct media
+    /// URLs (see MediaDetector.dashManifestScript). Empty when the
+    /// manifest has no BaseURL entries or the fetch failed.
+    func fetchDashRepresentations(_ media: GrabbedMedia) async -> [MediaDetector.DashRepresentation] {
+        await withCheckedContinuation { (cont: CheckedContinuation<[MediaDetector.DashRepresentation], Never>) in
+            evaluateJS(MediaDetector.dashManifestScript(url: media.url)) { result, _ in
+                cont.resume(returning: MediaDetector.parseManifest(result))
+            }
+        }
+    }
+
     /// Streams a blob: URL's bytes out of the page. Returns nil on
     /// error, oversize (>200 MB) or a 120s stall.
     func fetchBlobMedia(_ media: GrabbedMedia) async -> Data? {

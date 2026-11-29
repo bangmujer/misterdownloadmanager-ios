@@ -978,6 +978,7 @@ struct DetectedMediaView: View {
         case .playlist: kind = "HLS playlist"
         case .audio: kind = "Audio"
         case .image: kind = "Gambar"
+        case .dash: kind = "DASH manifest"
         }
         if media.isBlob { return "\(kind) · dari halaman (blob)" }
         return "\(kind) · \(URL(string: media.url)?.host ?? media.url)"
@@ -1019,6 +1020,7 @@ struct DetectedMediaView: View {
         case .playlist: return "video.ts"
         case .audio: return "audio.m4a"
         case .image: return "gambar.jpg"
+        case .dash: return "video.mp4"
         }
     }
 
@@ -1043,6 +1045,39 @@ struct DetectedMediaView: View {
                 } else {
                     fail = "Gagal mengambil media dari halaman (mungkin tautannya sudah kedaluwarsa — muat ulang halamannya lalu pindai ulang)."
                 }
+            } else if media.kind == .dash {
+                // Facebook DASH: video and audio are separate
+                // Representations. Queue the best of each as its own
+                // download — iOS has no muxer to combine them into one
+                // file, and the sheet says so instead of faking it.
+                let reps = await session.fetchDashRepresentations(media)
+                let videos = reps.filter { $0.isVideo }.sorted { ($0.height, $0.bandwidth) > ($1.height, $1.bandwidth) }
+                let audios = reps.filter { $0.isAudio }.sorted { $0.bandwidth > $1.bandwidth }
+                guard !reps.isEmpty else {
+                    fail = "Manifest DASH tidak berisi link video langsung (BaseURL). Coba putar videonya dulu lalu pindai ulang."
+                    await MainActor.run { busy.remove(media.id); note = fail }
+                    return
+                }
+                await MainActor.run {
+                    if let v = videos.first {
+                        _ = store.addItem(urlString: v.url, fileName: store.uniqueDownloadFileName("fb_reel_video.mp4"), referer: pageURL)
+                    }
+                    if let a = audios.first {
+                        _ = store.addItem(urlString: a.url, fileName: store.uniqueDownloadFileName("fb_reel_audio.m4a"), referer: pageURL)
+                    }
+                    if videos.first == nil, let only = reps.first {
+                        _ = store.addItem(urlString: only.url, fileName: store.uniqueDownloadFileName(fileName(for: media)), referer: pageURL)
+                    }
+                }
+                ok = true
+                await MainActor.run {
+                    busy.remove(media.id)
+                    downloaded.insert(media.id)
+                    note = videos.first != nil && audios.first != nil
+                        ? "Video & audio DASH masuk antrean terpisah — belum tergabung dalam satu file."
+                        : ""
+                }
+                return
             } else if media.kind == .playlist, let playlistURL = URL(string: media.url) {
                 let name = store.uniqueDownloadFileName(fileName(for: media))
                 let dest = store.downloadsDir.appendingPathComponent(name)

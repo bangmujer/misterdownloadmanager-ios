@@ -26,10 +26,12 @@ enum MediaDetector {
         var i = c.lastIndexOf('.');
         return i < 0 ? '' : c.slice(i + 1).toLowerCase();
       }
+      var hasBlobVideo = false;
       var videos = document.querySelectorAll('video');
       for (var i = 0; i < videos.length; i++) {
         var v = videos[i];
         var src = v.currentSrc || v.getAttribute('src') || '';
+        if (src.indexOf('blob:') === 0) hasBlobVideo = true;
         var poster = v.getAttribute('poster') || '';
         if (src) push('video', src, v.getAttribute('aria-label') || 'Video', poster);
         var ss = v.querySelectorAll('source');
@@ -119,6 +121,25 @@ enum MediaDetector {
           else if (e === 'jpg' || e === 'jpeg' || e === 'png' || e === 'webp') push('image', u, 'Gambar', '');
         }
       } catch (err) {}
+      // Facebook (and other MSE players) hide the stream behind a
+      // blob: URL: the playable file comes from a DASH manifest
+      // (.mpd) fetched by the player. When a blob: video is on the
+      // page, surface the manifest itself as a detectable item, the
+      // way the console fbReelDownloader script reads it from the
+      // performance log (entries matching mpd/dash/manifest).
+      if (hasBlobVideo) {
+        try {
+          var res2 = performance.getEntriesByType('resource');
+          for (var d = 0; d < res2.length; d++) {
+            var du = res2[d].name || '';
+            var dl = du.toLowerCase();
+            var isManifest = dl.indexOf('.mpd') >= 0 ||
+              (dl.indexOf('dash') >= 0 && dl.indexOf('.js') < 0 && dl.indexOf('.json') < 0 && dl.indexOf('.css') < 0) ||
+              (dl.indexOf('manifest') >= 0 && dl.indexOf('.json') < 0 && dl.indexOf('webmanifest') < 0);
+            if (isManifest) push('dash', du, 'DASH manifest', '');
+          }
+        } catch (err3) {}
+      }
       return JSON.stringify(out.slice(0, 50));
     })()
     """
@@ -150,6 +171,7 @@ enum MediaDetector {
             case "video": kind = .video
             case "playlist": kind = .playlist
             case "audio": kind = .audio
+            case "dash": kind = .dash
             default: kind = .image
             }
             let label = (item["label"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -167,6 +189,71 @@ enum MediaDetector {
         case .playlist: return "HLS playlist"
         case .audio: return "Audio"
         case .image: return "Gambar"
+        case .dash: return "DASH manifest"
+        }
+    }
+
+    /// One DASH Representation from a manifest: a direct (usually
+    /// signed) media URL plus its type. Video and audio arrive as
+    /// separate Representations on Facebook DASH — there is no muxed
+    /// single file to offer, so the sheet queues both.
+    struct DashRepresentation {
+        var url: String
+        var mimeType: String
+        var codecs: String
+        var bandwidth: Int
+        var width: Int
+        var height: Int
+        var contentType: String
+        var isVideo: Bool { contentType == "video" || mimeType.hasPrefix("video") }
+        var isAudio: Bool { contentType == "audio" || mimeType.hasPrefix("audio") }
+    }
+
+    /// Fetches a DASH manifest INSIDE the page (so the page's own
+    /// cookies/credentials travel with the request, like the console
+    /// script's fetch with credentials:include) and parses its
+    /// Representations' BaseURL entries. Synchronous XHR on purpose:
+    /// the manifest is a few KB and evaluateJavaScript must return a
+    /// plain string, not a pending promise.
+    static func dashManifestScript(url: String) -> String {
+        let safeURL = url.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        return """
+        (function() {
+          var url = '\(safeURL)';
+          try {
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', url, false);
+            xhr.timeout = 15000;
+            xhr.send(null);
+            if (xhr.status < 200 || xhr.status >= 300) return JSON.stringify({error: 'HTTP ' + xhr.status});
+            var xml = new DOMParser().parseFromString(xhr.responseText, 'application/xml');
+            var reps = xml.getElementsByTagName('Representation');
+            var out = [];
+            for (var i = 0; i < reps.length; i++) {
+              var rep = reps[i];
+              var parent = rep.parentNode;
+              var base = rep.getElementsByTagName('BaseURL');
+              var u = base.length ? (base[0].textContent || '').trim() : '';
+              if (!u) continue;
+              try { u = new URL(u, url).href; } catch (e) {}
+              var mime = rep.getAttribute('mimeType') || (parent && parent.getAttribute('mimeType')) || '';
+              var ctype = (parent && parent.getAttribute('contentType')) || '';
+              if (!ctype) ctype = mime.indexOf('video') === 0 ? 'video' : (mime.indexOf('audio') === 0 ? 'audio' : '');
+              out.push({url: u, mimeType: mime, codecs: rep.getAttribute('codecs') || (parent && parent.getAttribute('codecs')) || '', bandwidth: parseInt(rep.getAttribute('bandwidth') || '0', 10) || 0, width: parseInt(rep.getAttribute('width') || '0', 10) || 0, height: parseInt(rep.getAttribute('height') || '0', 10) || 0, contentType: ctype});
+            }
+            return JSON.stringify(out);
+          } catch (e) { return JSON.stringify({error: String((e && e.message) || e)}); }
+        })()
+        """
+    }
+
+    static func parseManifest(_ result: Any?) -> [DashRepresentation] {
+        guard let text = result as? String,
+              let data = text.data(using: .utf8),
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        return raw.compactMap { item in
+            guard let url = item["url"] as? String, url.hasPrefix("http") else { return nil }
+            return DashRepresentation(url: url, mimeType: item["mimeType"] as? String ?? "", codecs: item["codecs"] as? String ?? "", bandwidth: item["bandwidth"] as? Int ?? 0, width: item["width"] as? Int ?? 0, height: item["height"] as? Int ?? 0, contentType: item["contentType"] as? String ?? "")
         }
     }
 
