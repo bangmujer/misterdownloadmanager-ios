@@ -921,21 +921,44 @@ struct DetectedMediaView: View {
     @State private var downloaded: Set<UUID> = []
     @State private var busy: Set<UUID> = []
     @State private var note = ""
+    @State private var filter: Filter = .all
+
+    private enum Filter: Hashable {
+        case all, video, image, audio
+    }
+
+    private var filteredMedia: [GrabbedMedia] {
+        switch filter {
+        case .all: return session.detectedMedia
+        case .video: return session.detectedMedia.filter { $0.kind == .video || $0.kind == .playlist || $0.kind == .dash }
+        case .image: return session.detectedMedia.filter { $0.kind == .image }
+        case .audio: return session.detectedMedia.filter { $0.kind == .audio }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
+                    Picker("Jenis media", selection: $filter) {
+                        Text("Semua").tag(Filter.all)
+                        Text("Video").tag(Filter.video)
+                        Text("Gambar").tag(Filter.image)
+                        Text("Musik").tag(Filter.audio)
+                    }
+                    .pickerStyle(.segmented)
                     Text("Tombol film muncul otomatis kalau halaman yang dibuka memuat video atau gambar yang bisa diunduh — Instagram, Facebook, X, TikTok, dan situs lain. Login dulu di halaman itu kalau kontennya butuh login, lalu pindai ulang. Stream terenkripsi (DRM) tidak bisa diunduh di iOS dan tidak akan muncul di sini.")
                         .font(.caption).foregroundStyle(.secondary)
                     if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
                 }
-                Section("Ditemukan (\(session.detectedMedia.count))") {
-                    if session.detectedMedia.isEmpty {
-                        Text("Belum ada media terdeteksi di halaman ini.")
+                Section("Ditemukan (\(filteredMedia.count))") {
+                    if filteredMedia.isEmpty {
+                        Text(session.detectedMedia.isEmpty
+                            ? "Belum ada media terdeteksi di halaman ini."
+                            : "Tidak ada media jenis ini di halaman ini.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ForEach(session.detectedMedia) { media in
+                    ForEach(filteredMedia) { media in
                         HStack(spacing: 10) {
                             thumb(for: media)
                             VStack(alignment: .leading, spacing: 2) {

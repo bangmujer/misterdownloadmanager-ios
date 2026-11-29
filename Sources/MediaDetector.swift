@@ -9,10 +9,14 @@ import Foundation
 enum MediaDetector {
 
     /// Scans the live DOM + the resource timing buffer and returns a
-    /// JSON array of {kind, url, label, thumb}. Written without regex
-    /// literals or backslashes so it survives the Swift string literal.
+    /// JSON array of {kind, url, label, thumb}. Async: after the
+    /// synchronous DOM scan it re-fetches the page's GraphQL
+    /// responses (Threads/Instagram) and extracts media URLs from
+    /// their bodies, the way the console debugThreads script does.
+    /// Written without regex literals or backslashes so it survives
+    /// the Swift string literal.
     static let scanScript = """
-    (function() {
+    (async function() {
       var out = [];
       var seen = {};
       function push(kind, url, label, thumb) {
@@ -213,6 +217,58 @@ enum MediaDetector {
           }
         }
       } catch (err6) {}
+      // Threads/Instagram deep scan: media URLs live inside
+      // GraphQL JSON responses, not in resource names. Re-fetch the
+      // page's own fetch/XHR calls to graphql endpoints (GET with
+      // credentials, exactly like the debugThreads console script)
+      // and pull media URLs out of the response text. Bounded: at
+      // most 6 endpoints, 8s each, 25s total, responses sliced to
+      // 2 MB — a slow endpoint must never stall the whole scan.
+      try {
+        var deadline = Date.now() + 25000;
+        var entries = performance.getEntriesByType('resource');
+        var gql = [];
+        for (var g = 0; g < entries.length && gql.length < 6; g++) {
+          var en = entries[g];
+          if (en.initiatorType !== 'fetch' && en.initiatorType !== 'xmlhttprequest') continue;
+          var nm = en.name || '';
+          if (nm.indexOf('graphql') < 0) continue;
+          gql.push(nm);
+        }
+        for (var gi = 0; gi < gql.length; gi++) {
+          if (Date.now() > deadline) break;
+          try {
+            var ctrl = new AbortController();
+            var to = setTimeout(function() { ctrl.abort(); }, 8000);
+            var resp = await fetch(gql[gi], { credentials: 'include', signal: ctrl.signal });
+            clearTimeout(to);
+            if (!resp.ok) continue;
+            var txt = await resp.text();
+            var gbody = txt.slice(0, 2000000);
+            var gpos = 0;
+            var gfound = 0;
+            while (gfound < 30) {
+              var gh = gbody.indexOf('https://', gpos);
+              if (gh < 0) break;
+              var gend = gh;
+              while (gend < gbody.length) {
+                var gc = gbody.charAt(gend);
+                if (gc === '"' || gc === "'" || gc === ' ' || gc === '<' || gc === '\\\\') break;
+                gend++;
+              }
+              var graw = gbody.slice(gh, gend);
+              gpos = gend + 1;
+              var gclean = graw.split('\\\\/').join('/').split('\\\\u0026').join('&');
+              var glp = gclean.split('?')[0].toLowerCase();
+              if (glp.slice(-4) === '.mp4' || glp.slice(-4) === '.jpg' || glp.slice(-5) === '.jpeg' || glp.slice(-4) === '.png' || glp.slice(-5) === '.m3u8' || glp.slice(-4) === '.mpd') {
+                gfound++;
+                var gkind = glp.slice(-5) === '.m3u8' ? 'playlist' : (glp.slice(-4) === '.mpd' ? 'dash' : (glp.slice(-4) === '.mp4' ? 'video' : 'image'));
+                push(gkind, gclean, 'Threads', '');
+              }
+            }
+          } catch (ge) {}
+        }
+      } catch (gerr) {}
       return JSON.stringify(out.slice(0, 50));
     })()
     """
