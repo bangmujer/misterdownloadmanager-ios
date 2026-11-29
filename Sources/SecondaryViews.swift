@@ -540,7 +540,13 @@ final class WQBrowserState: ObservableObject {
 
     func delete(_ url: URL) {
         WQBackups.backup(url)
-        try? FileManager.default.removeItem(at: url)
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            // Deleting used to fail silently (try?): the row stayed and
+            // the Library view looked read-only. Surface the failure.
+            notice = "Gagal menghapus \(url.lastPathComponent): \(error.localizedDescription)"
+        }
         bump()
     }
 

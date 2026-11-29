@@ -155,10 +155,48 @@ enum WQBackups {
         let folder = dir.appendingPathComponent("\(stamp)_\(url.lastPathComponent)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(url.lastPathComponent))
+            let dest = folder.appendingPathComponent(url.lastPathComponent)
+            if backupDirIsInside(url) {
+                // The target IS an ancestor of the backups store
+                // (Application Support, Library, …): a plain copyItem
+                // would copy the store into itself, which is exactly
+                // why deleting those folders used to fail silently and
+                // the Library view looked read-only. Copy the children
+                // instead, skipping the backups subtree.
+                try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+                let children = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+                for child in children {
+                    try copyExcludingBackups(from: child, to: dest.appendingPathComponent(child.lastPathComponent))
+                }
+            } else {
+                try FileManager.default.copyItem(at: url, to: dest)
+            }
             try url.path.write(to: folder.appendingPathComponent(".wq-original-path"), atomically: true, encoding: .utf8)
             return folder
         } catch { return nil }
+    }
+
+    /// True when the backups store is strictly inside `url`.
+    private static func backupDirIsInside(_ url: URL) -> Bool {
+        dir.standardized.path.hasPrefix(url.standardized.path + "/")
+    }
+
+    /// Recursive copy that never descends into the backups store and
+    /// copies symlinks as links instead of following them (a symlinked
+    /// directory must not pull an outside tree — or a loop — into a
+    /// backup).
+    private static func copyExcludingBackups(from src: URL, to dst: URL) throws {
+        let values = try src.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        if values.isSymbolicLink == true || values.isDirectory != true {
+            try FileManager.default.copyItem(at: src, to: dst)
+            return
+        }
+        if src.standardized.path == dir.standardized.path { return }
+        try FileManager.default.createDirectory(at: dst, withIntermediateDirectories: true)
+        let children = try FileManager.default.contentsOfDirectory(at: src, includingPropertiesForKeys: nil)
+        for child in children {
+            try copyExcludingBackups(from: child, to: dst.appendingPathComponent(child.lastPathComponent))
+        }
     }
 
     static func entries() -> [Entry] {
