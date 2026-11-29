@@ -145,6 +145,21 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 4
             seeded = true
         }
+        // Live-input fix (v0.6.148): camera captures take long enough
+        // for the page to re-render and replace the file input, so
+        // the handoff must re-resolve the live node at change time.
+        // Push the fixed bundle to the saved copy, keeping the toggle.
+        if decoded.builtinSeedVersion < 5,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
+                decoded.extensions[idx].source = builtin.source
+                decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
+                decoded.extensions[idx].matches = builtin.matches
+                decoded.extensions[idx].excludes = builtin.excludes
+            }
+            decoded.builtinSeedVersion = 5
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }

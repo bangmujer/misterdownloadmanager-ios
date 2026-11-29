@@ -184,7 +184,34 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                 cleanInput.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
 
                 const originalInput = this;
+                // Camera captures take far longer than gallery picks
+                // (open camera, frame, confirm), and in that gap the
+                // page can re-render and REPLACE this input: handing
+                // the photo to the captured node then lands on a
+                // detached element the page never reads — the photo
+                // never loads, while fast gallery picks beat the
+                // re-render and work. Mark the node and re-resolve
+                // the LIVE input at handoff time.
+                var marker = 'mdm' + Date.now() + Math.floor(Math.random() * 100000);
+                try { originalInput.setAttribute('data-mdm-gallery', marker); } catch (eM) {}
+                function findLiveInput() {
+                    try {
+                        var byMarker = document.querySelector('input[data-mdm-gallery="' + marker + '"]');
+                        if (byMarker) return byMarker;
+                    } catch (eQ) {}
+                    if (document.contains(originalInput)) return originalInput;
+                    try {
+                        var all = document.querySelectorAll('input[type="file"]');
+                        if (all.length === 1) return all[0];
+                        for (var i = 0; i < all.length; i++) {
+                            var c = all[i];
+                            if (c.name === originalInput.name && c.accept === originalInput.accept) return c;
+                        }
+                    } catch (eR) {}
+                    return originalInput;
+                }
                 cleanInput.addEventListener('change', function() {
+                    var target = findLiveInput();
                     try {
                         // configurable: true is the repeat-pick fix:
                         // without it the own 'files' property defined
@@ -192,18 +219,31 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                         // redefining it on the second pick throws and
                         // the page keeps the FIRST photo's FileList —
                         // the new photo never loads.
-                        Object.defineProperty(originalInput, 'files', {
+                        Object.defineProperty(target, 'files', {
                             value: cleanInput.files,
                             writable: true,
                             configurable: true
                         });
                     } catch (err) {}
+                    // Also set the captured node, in case the page
+                    // still holds a reference to it. Events fire only
+                    // on the live node, so handlers never run twice.
+                    if (target !== originalInput) {
+                        try {
+                            Object.defineProperty(originalInput, 'files', {
+                                value: cleanInput.files,
+                                writable: true,
+                                configurable: true
+                            });
+                        } catch (err2) {}
+                    }
+                    try { target.removeAttribute('data-mdm-gallery'); } catch (eC) {}
 
                     // Teruskan event ke handler Vue/React web aslinya
-                    originalInput.dispatchEvent(new Event('change', { bubbles: true }));
-                    originalInput.dispatchEvent(new Event('input', { bubbles: true }));
-                    if (typeof originalInput.onchange === 'function') {
-                        originalInput.onchange({ target: originalInput });
+                    target.dispatchEvent(new Event('change', { bubbles: true }));
+                    target.dispatchEvent(new Event('input', { bubbles: true }));
+                    if (typeof target.onchange === 'function') {
+                        target.onchange({ target: target });
                     }
                     cleanInput.remove();
                 });
