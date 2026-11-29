@@ -134,12 +134,14 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// import: it hijacks .click() on file inputs, strips the
     /// `capture` attribute, and swaps in a clean input so iOS Safari
     /// opens the photo gallery instead of the camera. Since v0.6.150
-    /// it runs on EVERY site. Compression: the inspection LAN page
-    /// always compresses automatically; the switch (default off)
-    /// extends compression to every other site.
+    /// it can run on EVERY site, but only the inspection LAN page
+    /// gets it automatically; other sites need the switch on.
+    /// Compression: the inspection LAN page always compresses
+    /// automatically; the compress switch (default off) extends
+    /// compression to every other site.
     /// and it can be switched off in AdBlock & Ekstensi like any
     /// other extension. Kept verbatim, header included.
-    static func galleryUnlockSource(compress: Bool) -> String { return """
+    static func galleryUnlockSource(compress: Bool, galleryOn: Bool) -> String { return """
     // ==UserScript==
     // @name         iOS Safari Gallery Unlock v5 (Click Hijack)
     // @namespace    http://tampermonkey.net/
@@ -159,6 +161,14 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         // the switch.
         var MDN_GALLERY_COMPRESS = \(compress);
         var MDN_SHOULD_COMPRESS = MDN_GALLERY_COMPRESS || location.hostname === '10.128.4.218';
+
+        // Baked in by the app from the gallery switch. The switch
+        // defaults OFF; the inspection LAN page always gets the
+        // gallery hijack automatically. Other sites follow the switch.
+        // When this page is not covered, install nothing at all.
+        var MDN_GALLERY_ON = \(galleryOn);
+        var MDN_GALLERY_HERE = MDN_GALLERY_ON || location.hostname === '10.128.4.218';
+        if (!MDN_GALLERY_HERE) return;
 
         // 1. Blokir properti .capture di semua level
         const blockCaptureProp = (proto) => {
@@ -338,7 +348,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         ),
         BrowserExtension(
             name: "Gallery Unlock (Pick File)",
-            source: BrowserExtension.galleryUnlockSource(compress: true),
+            source: BrowserExtension.galleryUnlockSource(compress: false, galleryOn: false),
             enabled: true,
             atDocumentStart: true,
             matches: ["*://*/*"]
@@ -377,6 +387,10 @@ struct BrowserSettings: Codable {
     /// page (10.128.4.218) always compresses automatically. The
     /// switch extends compression to every other site.
     var galleryUnlockCompress: Bool = false
+    /// Gallery Unlock on every site except the inspection LAN page
+    /// (which is always on). Defaults OFF; the switch extends the
+    /// gallery hijack to all other sites.
+    var galleryUnlockAllSites: Bool = false
     var homePage: String = "https://www.google.com"
     var desktopMode: Bool = false
     // Kept only so saved settings from the old "Desktop site" switch still
@@ -6412,7 +6426,7 @@ struct AdBlockPanelView: View {
                     // a reload; it takes effect on the next page load.
                     if store.browserSettings.extensions.contains(where: { $0.name == "Gallery Unlock (Pick File)" }) {
                         Toggle("Buka galeri saat pilih foto", isOn: galleryUnlockBinding)
-                        Text("Berlaku di semua web, saat halaman dimuat ulang. Halaman yang sedang dibuka tidak dimuat ulang otomatis, jadi isian form aman.")
+                        Text("Halaman inspection (10.128.4.218) selalu aktif otomatis. Switch ini mengaktifkan pilih dari galeri di web lain. Berlaku saat halaman dimuat ulang; halaman yang sedang dibuka tidak dimuat ulang otomatis, jadi isian form aman.")
                             .font(.caption).foregroundStyle(.secondary)
                         Toggle("Kompres foto sebelum dikirim", isOn: galleryCompressBinding)
                         Text("Halaman inspection (10.128.4.218) selalu dikompres otomatis. Di web lain, foto diperkecil jadi JPEG (±1600px) hanya kalau switch ini nyala. Data lokasi di foto ikut hilang saat dikompres.")
@@ -6527,12 +6541,10 @@ struct AdBlockPanelView: View {
     /// applies on the next load — the hint under the toggle says so.
     private var galleryUnlockBinding: Binding<Bool> {
         Binding(
-            get: { store.browserSettings.extensions.first(where: { $0.name == "Gallery Unlock (Pick File)" })?.enabled ?? false },
+            get: { store.browserSettings.galleryUnlockAllSites },
             set: { newValue in
-                guard let idx = store.browserSettings.extensions.firstIndex(where: { $0.name == "Gallery Unlock (Pick File)" }) else { return }
                 store.browserSession?.skipNextReload = true
-                store.browserSettings.extensions[idx].enabled = newValue
-                store.saveBrowserSettings()
+                store.setGalleryUnlockAllSites(newValue)
                 if let session = store.browserSession {
                     session.applyRulesAndScripts(settings: store.browserSettings)
                 }

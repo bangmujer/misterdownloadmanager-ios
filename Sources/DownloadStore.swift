@@ -95,7 +95,7 @@ final class DownloadStore: ObservableObject {
             for builtin in BrowserExtension.builtins where !decoded.extensions.contains(where: { $0.name == builtin.name }) {
                 var toAppend = builtin
                 if toAppend.name == "Gallery Unlock (Pick File)" {
-                    toAppend.source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
+                    toAppend.source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress, galleryOn: decoded.galleryUnlockAllSites)
                 }
                 decoded.extensions.append(toAppend)
             }
@@ -156,7 +156,7 @@ final class DownloadStore: ObservableObject {
         if decoded.builtinSeedVersion < 5,
            let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
             if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
-                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
+                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress, galleryOn: decoded.galleryUnlockAllSites)
                 decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
                 decoded.extensions[idx].matches = builtin.matches
                 decoded.extensions[idx].excludes = builtin.excludes
@@ -170,7 +170,7 @@ final class DownloadStore: ObservableObject {
         if decoded.builtinSeedVersion < 6,
            let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
             if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
-                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
+                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress, galleryOn: decoded.galleryUnlockAllSites)
                 decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
                 decoded.extensions[idx].matches = builtin.matches
                 decoded.extensions[idx].excludes = builtin.excludes
@@ -178,19 +178,22 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 6
             seeded = true
         }
-        // Inspection auto-compress (v0.6.152): the switch now
-        // defaults off, and the LAN page compresses automatically
-        // regardless of it. Push the bundle to the saved copy,
-        // keeping the toggles. (Subsumes the v8 block.)
-        if decoded.builtinSeedVersion < 9,
+        // Inspection auto-on for gallery too (v0.6.153): the gallery
+        // switch now defaults off and only extends the hijack to
+        // other sites — the LAN page always gets it. The saved
+        // copy's `enabled` is forced back on, because the old
+        // toggle semantics stored off there. Push the bundle to the
+        // saved copy, keeping the toggles. (Subsumes the v9 block.)
+        if decoded.builtinSeedVersion < 10,
            let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
             if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
-                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
+                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress, galleryOn: decoded.galleryUnlockAllSites)
+                decoded.extensions[idx].enabled = true
                 decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
                 decoded.extensions[idx].matches = builtin.matches
                 decoded.extensions[idx].excludes = builtin.excludes
             }
-            decoded.builtinSeedVersion = 9
+            decoded.builtinSeedVersion = 10
             seeded = true
         }
         browserSettings = decoded
@@ -198,13 +201,24 @@ final class DownloadStore: ObservableObject {
     }
 
     /// Gallery Unlock compression switch: stores the flag and rewrites
-    /// the saved Gallery Unlock bundle with the flag baked in, so both
+    /// the saved Gallery Unlock bundle with the flags baked in, so both
     /// injection paths (user script + document-start evaluation) see
     /// the same source. Takes effect on the next page load.
     func setGalleryUnlockCompress(_ on: Bool) {
         browserSettings.galleryUnlockCompress = on
         if let idx = browserSettings.extensions.firstIndex(where: { $0.name == "Gallery Unlock (Pick File)" }) {
-            browserSettings.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: on)
+            browserSettings.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: on, galleryOn: browserSettings.galleryUnlockAllSites)
+        }
+        saveBrowserSettings()
+    }
+
+    /// Gallery Unlock all-sites switch: same bundle rewrite as above.
+    /// The inspection LAN page is unaffected — it always gets the
+    /// hijack automatically.
+    func setGalleryUnlockAllSites(_ on: Bool) {
+        browserSettings.galleryUnlockAllSites = on
+        if let idx = browserSettings.extensions.firstIndex(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+            browserSettings.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: browserSettings.galleryUnlockCompress, galleryOn: on)
         }
         saveBrowserSettings()
     }
