@@ -2575,9 +2575,14 @@ final class BrowserSession: ObservableObject {
             var node = top, isAncestor = false;
             while (node) { if (node === el) { isAncestor = true; break; } node = node.parentElement; }
             if (isAncestor) continue;
-            var topText = (top.innerText || '').trim();
             var cls = (top.id || '') + ' ' + (top.className || '');
-            if (topText.length === 0 || /ad|ads|promo|banner|overlay|popup|affiliate/i.test(cls)) {
+            // Only kill the covering element when it actually looks
+            // like an ad overlay. The old textless-element branch
+            // permanently disabled taps on ANY transparent layer
+            // covering a button (loading veils, thumbnail frames,
+            // sticky layers) — taps that randomly stopped working
+            // depending on scroll position.
+            if (/ad|ads|promo|banner|overlay|popup|affiliate/i.test(cls)) {
               top.style.pointerEvents = 'none';
             }
           }
@@ -5696,50 +5701,60 @@ struct TabCardView: View {
     var onSelect: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .topTrailing) {
-                Group {
-                    if let img = session.thumbnails[tab.id] {
-                        Image(uiImage: img).resizable().scaledToFill()
-                    } else {
-                        ZStack {
-                            LinearGradient(colors: [Color(.secondarySystemBackground), Color(.systemBackground)], startPoint: .top, endPoint: .bottom)
-                            Image(systemName: "globe").font(.largeTitle).foregroundStyle(.secondary)
+        // A real Button, not onTapGesture: the card also carries
+        // onDrag/onDrop (from the grid) and a context menu, and in
+        // that gesture arena taps only landed sometimes — the user
+        // had to tap level with the close button. Buttons win their
+        // own area reliably; the close button inside keeps priority
+        // in its own frame.
+        Button(action: onSelect) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    Group {
+                        if let img = session.thumbnails[tab.id] {
+                            Image(uiImage: img).resizable().scaledToFill()
+                        } else {
+                            ZStack {
+                                LinearGradient(colors: [Color(.secondarySystemBackground), Color(.systemBackground)], startPoint: .top, endPoint: .bottom)
+                                Image(systemName: "globe").font(.largeTitle).foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    .frame(height: 118)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    Button {
+                        let wasLast = session.tabs.count <= 1
+                        session.closeTab(tab.id)
+                        if wasLast { onSelect() }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                            .frame(width: 24, height: 24)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .padding(6)
                 }
-                .frame(height: 118)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                Button {
-                    let wasLast = session.tabs.count <= 1
-                    session.closeTab(tab.id)
-                    if wasLast { onSelect() }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption2.weight(.bold))
-                        .frame(width: 24, height: 24)
-                        .background(.ultraThinMaterial, in: Circle())
+                HStack(spacing: 6) {
+                    FaviconView(host: tab.host, size: 18)
+                    Text(tab.displayTitle).font(.subheadline).lineLimit(1)
+                    if let g = session.group(of: tab) {
+                        Circle().fill(g.color).frame(width: 8, height: 8)
+                    }
+                    if tab.isIncognito {
+                        Image(systemName: "theatermasks.fill").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                .padding(6)
+                Text(tab.host.isEmpty ? "Tab baru" : tab.host)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            HStack(spacing: 6) {
-                FaviconView(host: tab.host, size: 18)
-                Text(tab.displayTitle).font(.subheadline).lineLimit(1)
-                if let g = session.group(of: tab) {
-                    Circle().fill(g.color).frame(width: 8, height: 8)
-                }
-                if tab.isIncognito {
-                    Image(systemName: "theatermasks.fill").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Text(tab.host.isEmpty ? "Tab baru" : tab.host)
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .padding(10)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor, lineWidth: highlighted ? 2.5 : 0))
         }
-        .padding(10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor, lineWidth: highlighted ? 2.5 : 0))
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
         .contextMenu {
             Button { onSelect() } label: { Label("Buka tab", systemImage: "arrow.up.forward.app") }
             if !session.groups.isEmpty {
@@ -5765,7 +5780,6 @@ struct TabCardView: View {
                 if wasLast { onSelect() }
             } label: { Label("Tutup tab", systemImage: "xmark") }
         }
-        .onTapGesture { onSelect() }
     }
 }
 
@@ -6207,6 +6221,16 @@ struct AdBlockPanelView: View {
                     editorRow(title: "Filter kustom", detail: countDetail(store.browserSettings.customBlockFilters.count, "filter")) { editor = .block }
                 }
                 Section("Ekstensi") {
+                    // Gallery Unlock on/off, front and centre: the
+                    // toggle used to live only inside the extensions
+                    // sheet, and flipping it reloaded the page (wiping
+                    // the inspection form). This one applies without
+                    // a reload; it takes effect on the next page load.
+                    if store.browserSettings.extensions.contains(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+                        Toggle("Buka galeri saat pilih foto", isOn: galleryUnlockBinding)
+                        Text("Berlaku saat halaman dimuat ulang. Halaman yang sedang dibuka tidak dimuat ulang otomatis, jadi isian form aman.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Button { showingExtensions = true } label: {
                         HStack { Text("Ekstensi"); Spacer(); Text(extensionsDetail).foregroundStyle(.secondary) }
                     }
@@ -6305,6 +6329,27 @@ struct AdBlockPanelView: View {
         Binding(
             get: { store.browserSettings[keyPath: keyPath] },
             set: { store.browserSettings[keyPath: keyPath] = $0; store.saveBrowserSettings() }
+        )
+    }
+
+    /// On/off for the Gallery Unlock builtin without reloading the
+    /// open page: the BrowserView settings watcher reloads on every
+    /// change, so set skipNextReload first (the zoom buttons use the
+    /// same flag) and re-apply the scripts manually. The prototype
+    /// patch cannot be removed from a loaded page, so the new state
+    /// applies on the next load — the hint under the toggle says so.
+    private var galleryUnlockBinding: Binding<Bool> {
+        Binding(
+            get: { store.browserSettings.extensions.first(where: { $0.name == "Gallery Unlock (Pick File)" })?.enabled ?? false },
+            set: { newValue in
+                guard let idx = store.browserSettings.extensions.firstIndex(where: { $0.name == "Gallery Unlock (Pick File)" }) else { return }
+                store.browserSession?.skipNextReload = true
+                store.browserSettings.extensions[idx].enabled = newValue
+                store.saveBrowserSettings()
+                if let session = store.browserSession {
+                    session.applyRulesAndScripts(settings: store.browserSettings)
+                }
+            }
         )
     }
 
