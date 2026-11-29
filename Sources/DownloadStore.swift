@@ -178,10 +178,10 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 6
             seeded = true
         }
-        // All-sites scope (v0.6.150): the bundle now runs on every
-        // site (@match *://*/*). Push the bundle + matches to the
-        // saved copy, keeping the toggles.
-        if decoded.builtinSeedVersion < 7,
+        // Global compression (v0.6.151): the hostname gate is gone —
+        // the one compress switch now applies on every site. Push
+        // the bundle to the saved copy, keeping the toggles.
+        if decoded.builtinSeedVersion < 8,
            let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
             if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
                 decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
@@ -189,7 +189,7 @@ final class DownloadStore: ObservableObject {
                 decoded.extensions[idx].matches = builtin.matches
                 decoded.extensions[idx].excludes = builtin.excludes
             }
-            decoded.builtinSeedVersion = 7
+            decoded.builtinSeedVersion = 8
             seeded = true
         }
         browserSettings = decoded

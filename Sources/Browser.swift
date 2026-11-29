@@ -134,8 +134,9 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// import: it hijacks .click() on file inputs, strips the
     /// `capture` attribute, and swaps in a clean input so iOS Safari
     /// opens the photo gallery instead of the camera. Since v0.6.150
-    /// it runs on EVERY site; photo compression (when the switch is
-    /// on) still applies only on the inspection LAN page.
+    /// it runs on EVERY site, and since v0.6.151 the photo
+    /// compression (when the switch is on) applies on every site too,
+    /// governed by the one switch in AdBlock & Ekstensi.
     /// and it can be switched off in AdBlock & Ekstensi like any
     /// other extension. Kept verbatim, header included.
     static func galleryUnlockSource(compress: Bool) -> String { return """
@@ -154,11 +155,9 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
 
         // Baked in by the app from the "Kompres foto" switch: when
         // true, picked photos are shrunk to a ~1600px JPEG before the
-        // page sees them — but ONLY on the inspection LAN page
-        // (10.128.4.218). The gallery hijack itself runs on every
-        // site; compression never leaves the LAN page.
+        // page sees them, on EVERY site where the gallery hijack runs.
+        // The one switch controls all sites.
         var MDN_GALLERY_COMPRESS = \(compress);
-        var MDN_COMPRESS_HERE = MDN_GALLERY_COMPRESS && location.hostname === '10.128.4.218';
 
         // 1. Blokir properti .capture di semua level
         const blockCaptureProp = (proto) => {
@@ -257,7 +256,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                         }
                         cleanInput.remove();
                     }
-                    if (!MDN_COMPRESS_HERE || !picked || !picked.length) { handOff(picked); return; }
+                    if (!MDN_GALLERY_COMPRESS || !picked || !picked.length) { handOff(picked); return; }
                     var jobs = [];
                     for (var fi = 0; fi < picked.length; fi++) jobs.push(compressOne(picked[fi]));
                     Promise.all(jobs).then(function(results) {
@@ -6414,7 +6413,7 @@ struct AdBlockPanelView: View {
                         Text("Berlaku di semua web, saat halaman dimuat ulang. Halaman yang sedang dibuka tidak dimuat ulang otomatis, jadi isian form aman.")
                             .font(.caption).foregroundStyle(.secondary)
                         Toggle("Kompres foto sebelum dikirim", isOn: galleryCompressBinding)
-                        Text("Foto diperkecil jadi JPEG (±1600px) supaya cepat dimuat dan diunggah. Hanya di halaman ini (10.128.4.218); data lokasi di foto ikut hilang.")
+                        Text("Foto diperkecil jadi JPEG (±1600px) supaya cepat dimuat dan diunggah di semua web. Data lokasi di foto ikut hilang.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Button { showingExtensions = true } label: {
