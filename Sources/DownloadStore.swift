@@ -178,10 +178,11 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 6
             seeded = true
         }
-        // Global compression (v0.6.151): the hostname gate is gone —
-        // the one compress switch now applies on every site. Push
-        // the bundle to the saved copy, keeping the toggles.
-        if decoded.builtinSeedVersion < 8,
+        // Inspection auto-compress (v0.6.152): the switch now
+        // defaults off, and the LAN page compresses automatically
+        // regardless of it. Push the bundle to the saved copy,
+        // keeping the toggles. (Subsumes the v8 block.)
+        if decoded.builtinSeedVersion < 9,
            let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
             if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
                 decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
@@ -189,7 +190,7 @@ final class DownloadStore: ObservableObject {
                 decoded.extensions[idx].matches = builtin.matches
                 decoded.extensions[idx].excludes = builtin.excludes
             }
-            decoded.builtinSeedVersion = 8
+            decoded.builtinSeedVersion = 9
             seeded = true
         }
         browserSettings = decoded

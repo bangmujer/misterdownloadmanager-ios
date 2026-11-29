@@ -134,9 +134,9 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// import: it hijacks .click() on file inputs, strips the
     /// `capture` attribute, and swaps in a clean input so iOS Safari
     /// opens the photo gallery instead of the camera. Since v0.6.150
-    /// it runs on EVERY site, and since v0.6.151 the photo
-    /// compression (when the switch is on) applies on every site too,
-    /// governed by the one switch in AdBlock & Ekstensi.
+    /// it runs on EVERY site. Compression: the inspection LAN page
+    /// always compresses automatically; the switch (default off)
+    /// extends compression to every other site.
     /// and it can be switched off in AdBlock & Ekstensi like any
     /// other extension. Kept verbatim, header included.
     static func galleryUnlockSource(compress: Bool) -> String { return """
@@ -153,11 +153,12 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     (function() {
         'use strict';
 
-        // Baked in by the app from the "Kompres foto" switch: when
-        // true, picked photos are shrunk to a ~1600px JPEG before the
-        // page sees them, on EVERY site where the gallery hijack runs.
-        // The one switch controls all sites.
+        // Baked in by the app from the "Kompres foto" switch. The
+        // switch defaults OFF; the inspection LAN page compresses
+        // automatically regardless of the switch. Other sites follow
+        // the switch.
         var MDN_GALLERY_COMPRESS = \(compress);
+        var MDN_SHOULD_COMPRESS = MDN_GALLERY_COMPRESS || location.hostname === '10.128.4.218';
 
         // 1. Blokir properti .capture di semua level
         const blockCaptureProp = (proto) => {
@@ -256,7 +257,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                         }
                         cleanInput.remove();
                     }
-                    if (!MDN_GALLERY_COMPRESS || !picked || !picked.length) { handOff(picked); return; }
+                    if (!MDN_SHOULD_COMPRESS || !picked || !picked.length) { handOff(picked); return; }
                     var jobs = [];
                     for (var fi = 0; fi < picked.length; fi++) jobs.push(compressOne(picked[fi]));
                     Promise.all(jobs).then(function(results) {
@@ -372,9 +373,10 @@ struct BrowserSettings: Codable {
     /// deletes stays deleted instead of resurrecting every launch.
     var builtinSeedVersion: Int = 0
     /// Gallery Unlock: shrink picked photos to a ~1600px JPEG before
-    /// handing them to the page, so previews/uploads stay fast. Only
-    /// affects the Gallery Unlock script's own pages (10.128.4.218).
-    var galleryUnlockCompress: Bool = true
+    /// handing them to the page. Defaults OFF; the inspection LAN
+    /// page (10.128.4.218) always compresses automatically. The
+    /// switch extends compression to every other site.
+    var galleryUnlockCompress: Bool = false
     var homePage: String = "https://www.google.com"
     var desktopMode: Bool = false
     // Kept only so saved settings from the old "Desktop site" switch still
@@ -6413,7 +6415,7 @@ struct AdBlockPanelView: View {
                         Text("Berlaku di semua web, saat halaman dimuat ulang. Halaman yang sedang dibuka tidak dimuat ulang otomatis, jadi isian form aman.")
                             .font(.caption).foregroundStyle(.secondary)
                         Toggle("Kompres foto sebelum dikirim", isOn: galleryCompressBinding)
-                        Text("Foto diperkecil jadi JPEG (±1600px) supaya cepat dimuat dan diunggah di semua web. Data lokasi di foto ikut hilang.")
+                        Text("Halaman inspection (10.128.4.218) selalu dikompres otomatis. Di web lain, foto diperkecil jadi JPEG (±1600px) hanya kalau switch ini nyala. Data lokasi di foto ikut hilang saat dikompres.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Button { showingExtensions = true } label: {
