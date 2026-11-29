@@ -2889,7 +2889,11 @@ final class BrowserSession: ObservableObject {
     /// static row, so it no longer overlaps the text. The tap still
     /// expands the summary in place: the element is only moved
     /// inside the same document. The summary fade itself is
-    /// Google's collapsed-state design and is left alone.
+    /// Google's collapsed-state design and is left alone. Google
+    /// re-renders the card on scroll and can put the pill back or
+    /// restyle it, so the script keeps re-asserting the moved pill
+    /// (priority styles, plus a cheap scroll-path position check)
+    /// instead of touching it once and never again.
     static let googleAIOverviewScript = """
     (function() {
       if (window.__mdmGoogleAiFix) return;
@@ -2900,6 +2904,9 @@ final class BrowserSession: ObservableObject {
       if (g !== 0 && host.charAt(g - 1) !== '.') return;
       var MARK = 'data-mdm-ai-tidy';
       var LABELS = ['Tampilkan lainnya', 'Show more', 'Tampilkan lebih banyak', 'Lihat lainnya', 'Show less', 'Tampilkan lebih sedikit'];
+      var savedCard = null;
+      var savedPill = null;
+      var lastScrollFix = 0;
       function labelOf(el) {
         var t = (el.textContent || '').trim();
         if (t.length === 0 || t.length > 30) return false;
@@ -2921,13 +2928,54 @@ final class BrowserSession: ObservableObject {
         }
         return null;
       }
+      // Styles with priority, so Google re-applying its own overlay
+      // styles on scroll does not win the cascade back.
+      function stylePill(node) {
+        var s = node.style;
+        s.setProperty('position', 'static', 'important');
+        s.setProperty('display', 'block', 'important');
+        s.setProperty('width', 'max-content', 'important');
+        s.setProperty('margin', '12px auto 4px auto', 'important');
+        s.setProperty('top', 'auto', 'important');
+        s.setProperty('left', 'auto', 'important');
+        s.setProperty('right', 'auto', 'important');
+        s.setProperty('bottom', 'auto', 'important');
+        s.setProperty('transform', 'none', 'important');
+        s.setProperty('z-index', 'auto', 'important');
+        s.setProperty('text-align', 'center', 'important');
+      }
+      function placeAfterCard(node, card) {
+        if (!card.parentNode) return false;
+        if (card.nextSibling === node) return false;
+        card.parentNode.insertBefore(node, card.nextSibling);
+        return true;
+      }
+      // Cheap scroll-path check: only the saved pill's position, no
+      // full page scan, so scrolling stays smooth.
+      function reaffirm() {
+        try {
+          if (!savedPill || !savedPill.isConnected) return false;
+          if (!savedCard || !savedCard.isConnected) return false;
+          var moved = placeAfterCard(savedPill, savedCard);
+          if (moved) stylePill(savedPill);
+          return moved;
+        } catch (e) {}
+        return false;
+      }
       function tidy() {
         try {
+          // Google re-renders the card on scroll and can put the pill
+          // back inside it or restyle it, so re-assert the moved pill
+          // on every pass instead of skipping marked nodes once.
+          if (savedPill && savedPill.isConnected && savedCard && savedCard.isConnected) {
+            placeAfterCard(savedPill, savedCard);
+            stylePill(savedPill);
+          }
           var cands = document.querySelectorAll('button, a, div, span, [role="button"]');
           for (var i = 0; i < cands.length; i++) {
             var el = cands[i];
             if (!el.isConnected) continue;
-            if (el.hasAttribute(MARK)) continue;
+            if (el === savedPill) continue;
             if (!labelOf(el)) continue;
             if (el.querySelectorAll('*').length > 4) continue;
             var card = overviewCard(el);
@@ -2939,29 +2987,28 @@ final class BrowserSession: ObservableObject {
               var et = (el.textContent || '').trim();
               if (pt === et) node = parent;
             }
-            if (node.hasAttribute(MARK)) continue;
+            if (node === savedPill) continue;
             node.setAttribute(MARK, '1');
-            if (card.parentNode) card.parentNode.insertBefore(node, card.nextSibling);
-            node.style.position = 'static';
-            node.style.display = 'block';
-            node.style.width = 'max-content';
-            node.style.margin = '12px auto 4px auto';
-            node.style.top = '';
-            node.style.left = '';
-            node.style.right = '';
-            node.style.bottom = '';
-            node.style.transform = '';
-            node.style.zIndex = '';
-            node.style.textAlign = 'center';
+            placeAfterCard(node, card);
+            stylePill(node);
+            savedCard = card;
+            savedPill = node;
           }
         } catch (e) {}
+      }
+      function onScroll() {
+        var now = Date.now();
+        if (now - lastScrollFix < 200) return;
+        lastScrollFix = now;
+        reaffirm();
       }
       try {
         var obs = new MutationObserver(function() { tidy(); });
         obs.observe(document.documentElement, { childList: true, subtree: true });
       } catch (e) {}
+      try { window.addEventListener('scroll', onScroll, true); } catch (e2) {}
       tidy();
-      setInterval(tidy, 1500);
+      setInterval(tidy, 1000);
     })()
     """
 
