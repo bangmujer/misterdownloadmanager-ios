@@ -152,8 +152,7 @@ enum MediaDetector {
       // console igMasterDownloader script reads from _sharedData /
       // __additionalData). Scan those scripts, bounded, and pull
       // out direct fbcdn/cdninstagram file URLs. Escaped sequences
-      // (\/ and \u0026) are unescaped the same way as the Facebook
-      // HTML scan above.
+      // are unescaped the same way as in the Facebook HTML scan above.
       try {
         var scripts = document.querySelectorAll('script');
         var scanned = 0;

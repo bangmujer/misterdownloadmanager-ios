@@ -1036,16 +1036,50 @@ struct DetectedMediaView: View {
         if let raw = URL(string: media.url)?.lastPathComponent,
            !raw.isEmpty, raw != "/", raw.contains(".") {
             let base = raw.split(separator: "?").first.map(String.init) ?? raw
-            return DownloadStore.cleanFileName(base.removingPercentEncoding ?? base)
+            let cleaned = DownloadStore.cleanFileName(base.removingPercentEncoding ?? base)
+            // Keep a readable server file name, but never the opaque
+            // CDN id: Facebook/Instagram serve files under a 100-char
+            // base64-ish token (AQP9sW7txvxVR9D...) that tells the
+            // user nothing in Downloads. Those get a friendly name.
+            if !isOpaqueFileName(cleaned) { return cleaned }
         }
-        switch media.kind {
-        case .video: return "video.mp4"
-        case .playlist: return "video.ts"
-        case .audio: return "audio.m4a"
-        case .image: return "gambar.jpg"
-        case .dash: return "video.mp4"
-        }
+        return friendlyName(kind: media.kind, urlString: media.url)
     }
+
+    /// A stem of 32+ characters made only of letters, digits, "-" and
+    /// "_" with no readable word in it — a hash or CDN id, not a name.
+    private func isOpaqueFileName(_ name: String) -> Bool {
+        let stem = (name as NSString).deletingPathExtension
+        guard stem.count >= 32 else { return false }
+        return stem.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+    }
+
+    /// Human-readable name: "<site>-<jenis>-<waktu>.<ext>", e.g.
+    /// "facebook-video-20261129-100530.mp4". The extension comes
+    /// from the URL when it carries a real one.
+    private func friendlyName(kind: GrabbedMedia.Kind, urlString: String) -> String {
+        let urlExt = URL(string: urlString)?.pathExtension.lowercased() ?? ""
+        let knownExts = ["mp4", "webm", "mov", "m4v", "mp3", "m4a", "jpg", "jpeg", "png", "webp", "ogg"]
+        let fallbackExt: String
+        let kindWord: String
+        switch kind {
+        case .video, .playlist, .dash: fallbackExt = kind == .playlist ? "ts" : "mp4"; kindWord = "video"
+        case .audio: fallbackExt = "m4a"; kindWord = "musik"
+        case .image: fallbackExt = "jpg"; kindWord = "gambar"
+        }
+        let ext = knownExts.contains(urlExt) ? (urlExt == "jpeg" ? "jpg" : urlExt) : fallbackExt
+        let host = URL(string: pageURL)?.host ?? ""
+        let site = host.replacingOccurrences(of: "www.", with: "").split(separator: ".").first.map(String.init) ?? "media"
+        let stamp = Self.fileNameTimestamp.string(from: Date())
+        return "\(site)-\(kindWord)-\(stamp).\(ext)"
+    }
+
+    private static let fileNameTimestamp: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return f
+    }()
 
     private func download(_ media: GrabbedMedia) {
         guard !busy.contains(media.id) else { return }
@@ -1090,7 +1124,7 @@ struct DetectedMediaView: View {
                     do {
                         let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent)
                         let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent)
-                        let name = store.uniqueDownloadFileName("instagram_reel.mp4")
+                        let name = store.uniqueDownloadFileName(friendlyName(kind: .dash, urlString: media.url))
                         let dest = store.downloadsDir.appendingPathComponent(name)
                         try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
                         try? FileManager.default.removeItem(at: vFile)
@@ -1112,10 +1146,10 @@ struct DetectedMediaView: View {
                 }
                 await MainActor.run {
                     if let v = videos.first {
-                        _ = store.addItem(urlString: v.url, fileName: store.uniqueDownloadFileName("fb_reel_video.mp4"), referer: pageURL)
+                        _ = store.addItem(urlString: v.url, fileName: store.uniqueDownloadFileName(friendlyName(kind: .video, urlString: v.url)), referer: pageURL)
                     }
                     if let a = audios.first {
-                        _ = store.addItem(urlString: a.url, fileName: store.uniqueDownloadFileName("fb_reel_audio.m4a"), referer: pageURL)
+                        _ = store.addItem(urlString: a.url, fileName: store.uniqueDownloadFileName(friendlyName(kind: .audio, urlString: a.url)), referer: pageURL)
                     }
                     if videos.first == nil, let only = reps.first {
                         _ = store.addItem(urlString: only.url, fileName: store.uniqueDownloadFileName(fileName(for: media)), referer: pageURL)
