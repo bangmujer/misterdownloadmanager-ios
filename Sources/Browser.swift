@@ -3381,6 +3381,63 @@ struct BrowserWebView: UIViewRepresentable {
             return nil
         }
 
+        // JavaScript dialogs: without these WKUIDelegate methods
+        // WebKit silently drops alert()/confirm()/prompt() — confirm()
+        // returns false and prompt() returns null with no dialog ever
+        // shown. That made confirm-gated page buttons (Delete Draft,
+        // the photo remove button on the inspection app) look dead:
+        // the tap ran, the page asked "are you sure?", got an instant
+        // "no", and did nothing. Browsers show native dialogs, so
+        // this app does the same, and always calls the completion
+        // handler exactly once.
+        func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+            presentJSDialog(on: webView, title: nil, message: message, actions: [
+                UIAlertAction(title: "OK", style: .default) { _ in completionHandler() }
+            ], onNoPresenter: completionHandler)
+        }
+
+        func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+            presentJSDialog(on: webView, title: nil, message: message, actions: [
+                UIAlertAction(title: "Batal", style: .cancel) { _ in completionHandler(false) },
+                UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) }
+            ], onNoPresenter: { completionHandler(false) })
+        }
+
+        func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+            let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+            alert.addTextField { $0.text = defaultText }
+            alert.addAction(UIAlertAction(title: "Batal", style: .cancel) { _ in completionHandler(nil) })
+            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
+            guard let presenter = topViewController(for: webView) else {
+                completionHandler(nil)
+                return
+            }
+            presenter.present(alert, animated: true)
+        }
+
+        private func presentJSDialog(on webView: WKWebView, title: String?, message: String, actions: [UIAlertAction], onNoPresenter: @escaping () -> Void) {
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            actions.forEach(alert.addAction)
+            guard let presenter = topViewController(for: webView) else {
+                onNoPresenter()
+                return
+            }
+            presenter.present(alert, animated: true)
+        }
+
+        private func topViewController(for webView: WKWebView) -> UIViewController? {
+            var root = webView.window?.rootViewController
+            if root == nil {
+                root = UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap { $0.windows }
+                    .first { $0.isKeyWindow }?.rootViewController
+            }
+            var top = root
+            while let presented = top?.presentedViewController { top = presented }
+            return top
+        }
+
         // Media capture (getUserMedia): without this delegate method
         // WebKit denies every camera/microphone request from a page.
         // The system authorization prompt appears on first use; a
