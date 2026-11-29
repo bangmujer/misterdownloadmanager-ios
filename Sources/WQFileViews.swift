@@ -563,7 +563,7 @@ struct WQSQLiteViewerView: View {
                         }
                         if db.modified {
                             Section {
-                                Text("Salinan sudah diubah. Simpan untuk menulis kembali ke file asli (cek integritas dulu, file asli dicadangkan).")
+                                Text(WQBackups.isEnabled ? "Salinan sudah diubah. Simpan untuk menulis kembali ke file asli (cek integritas dulu, file asli dicadangkan)." : "Salinan sudah diubah. Simpan untuk menulis kembali ke file asli (cek integritas dulu; cadangan otomatis mati, file asli langsung ditimpa).")
                                     .font(.caption).foregroundStyle(.secondary)
                                 Button("Simpan kembali ke file asli") {
                                     saveMessage = db.saveBack() ? "Tersimpan dan lolos integrity check." : "Gagal: integrity check tidak lolos atau file berubah."
@@ -670,7 +670,7 @@ struct WQBackupsView: View {
     @State private var entries: [WQBackups.Entry] = []
     @State private var restoreTarget: WQBackups.Entry?
     @State private var showOverwriteConfirm = false
-    @AppStorage("mdm-wq-backups-enabled") private var backupsEnabled = true
+    @AppStorage("mdm-wq-backups-enabled") private var backupsEnabled = false
 
     var body: some View {
         NavigationStack {

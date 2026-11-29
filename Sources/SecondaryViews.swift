@@ -622,14 +622,14 @@ struct DownloadedFilesView: View {
             }
             Button("Batal", role: .cancel) { browser.newFolderName = "" }
         }
-        .confirmationDialog("Hapus file ini? Salinannya dicadangkan dulu.", isPresented: Binding(get: { browser.pendingDelete != nil }, set: { if !$0 { browser.pendingDelete = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(WQBackups.isEnabled ? "Hapus file ini? Salinannya dicadangkan dulu." : "Hapus file ini? File langsung dihapus permanen.", isPresented: Binding(get: { browser.pendingDelete != nil }, set: { if !$0 { browser.pendingDelete = nil } }), titleVisibility: .visible) {
             Button("Hapus", role: .destructive) {
                 if let u = browser.pendingDelete { browser.delete(u) }
                 browser.pendingDelete = nil
             }
             Button("Batal", role: .cancel) { browser.pendingDelete = nil }
         }
-        .confirmationDialog("Hapus \(browser.pendingDeleteMany?.count ?? 0) item? Salinannya dicadangkan dulu.", isPresented: Binding(get: { browser.pendingDeleteMany != nil }, set: { if !$0 { browser.pendingDeleteMany = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(WQBackups.isEnabled ? "Hapus \(browser.pendingDeleteMany?.count ?? 0) item? Salinannya dicadangkan dulu." : "Hapus \(browser.pendingDeleteMany?.count ?? 0) item? File langsung dihapus permanen.", isPresented: Binding(get: { browser.pendingDeleteMany != nil }, set: { if !$0 { browser.pendingDeleteMany = nil } }), titleVisibility: .visible) {
             Button("Hapus semua", role: .destructive) {
                 browser.pendingDeleteMany?.forEach { browser.delete($0) }
                 browser.pendingDeleteMany = nil

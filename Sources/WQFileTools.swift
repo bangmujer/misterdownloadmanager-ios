@@ -122,18 +122,21 @@ enum WQFavorites {
 enum WQBackups {
     private static let enabledKey = "mdm-wq-backups-enabled"
 
-    /// Automatic backups before delete/overwrite. On by default; the
-    /// switch in the Backups view turns it off so mdm-backups stops
-    /// growing. Absent key (fresh install) means on.
+    /// Automatic backups before delete/overwrite. OFF by default since
+    /// 2026-11-30 (user choice): deleting removes directly and no
+    /// mdm-backups folder is created. The switch in the Backups view
+    /// turns it back on; absent key means off.
     static var isEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
+    /// The backups store location. Reading it never creates the folder:
+    /// with backups off, merely opening the Backups view must not bring
+    /// an empty mdm-backups folder back into existence. `backup()` creates
+    /// its own folder (with intermediates) when it actually writes one.
     static var dir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("mdm-backups", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        return base.appendingPathComponent("mdm-backups", isDirectory: true)
     }
 
     struct Entry: Identifiable, Hashable {
