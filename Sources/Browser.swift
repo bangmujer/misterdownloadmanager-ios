@@ -2256,31 +2256,46 @@ final class BrowserSession: ObservableObject {
             if (!cs || (cs.display !== 'none' && cs.visibility !== 'hidden')) return g;
           }
         }
-        var scope = null;
-        var px = r.right - 24, py = r.top + 24;
-        if (px < 0 || py < 0 || px > window.innerWidth || py > window.innerHeight) return null;
+        // Sweep the top-right strip instead of probing one point: the
+        // old single point (right-24, top+24) often landed in a gap
+        // between the small top controls, found no button, and the
+        // pill fell back to the video's top-right corner — right on
+        // top of the gear. Probe a grid, keep every button in the top
+        // strip, and use the rightmost one: the corner control.
         var wasHidden = false;
         if (btn) { wasHidden = (btn.style.display === 'none'); btn.style.display = 'none'; }
-        var hit = null;
-        try { hit = document.elementFromPoint(px, py); } catch (e2) {}
-        while (hit && hit.shadowRoot) {
-          var inner = null;
-          try { inner = hit.shadowRoot.elementFromPoint(px, py); } catch (e3) {}
-          if (!inner || inner === hit) break;
-          hit = inner;
+        var candidates = [];
+        for (var yy = 0; yy < 3; yy++) {
+          var py = r.top + 20 + yy * 16;
+          if (py < 0 || py > window.innerHeight) continue;
+          for (var dx = 12; dx <= 180; dx += 16) {
+            var px = r.right - dx;
+            if (px < 0 || px > window.innerWidth) continue;
+            var hit = null;
+            try { hit = document.elementFromPoint(px, py); } catch (e2) {}
+            while (hit && hit.shadowRoot) {
+              var inner = null;
+              try { inner = hit.shadowRoot.elementFromPoint(px, py); } catch (e3) {}
+              if (!inner || inner === hit) break;
+              hit = inner;
+            }
+            for (var d = 0; d < 6 && hit; d++) {
+              if (hit === btn) break;
+              var tag = hit.tagName;
+              if (tag === 'BUTTON' || (hit.getAttribute && hit.getAttribute('role') === 'button')) {
+                var q = hit.getBoundingClientRect();
+                if (q.width > 0 && q.height > 0 && q.top >= r.top - 4 && q.top <= r.top + 90) candidates.push(q);
+                break;
+              }
+              hit = hit.parentElement;
+            }
+          }
         }
         if (btn && !wasHidden) btn.style.display = '';
-        for (var d = 0; d < 6 && hit; d++) {
-          if (hit === btn) return null;
-          var tag = hit.tagName;
-          if (tag === 'BUTTON' || (hit.getAttribute && hit.getAttribute('role') === 'button')) {
-            var q = hit.getBoundingClientRect();
-            if (q.width > 0 && q.height > 0) return q;
-            return null;
-          }
-          hit = hit.parentElement;
-        }
-        return null;
+        if (!candidates.length) return null;
+        var best = candidates[0];
+        for (var i = 1; i < candidates.length; i++) { if (candidates[i].right > best.right) best = candidates[i]; }
+        return best;
       }
       function refresh() {
         var v = bestVideo();
