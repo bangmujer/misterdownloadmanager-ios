@@ -186,9 +186,16 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                 const originalInput = this;
                 cleanInput.addEventListener('change', function() {
                     try {
+                        // configurable: true is the repeat-pick fix:
+                        // without it the own 'files' property defined
+                        // on the first pick is non-configurable, so
+                        // redefining it on the second pick throws and
+                        // the page keeps the FIRST photo's FileList —
+                        // the new photo never loads.
                         Object.defineProperty(originalInput, 'files', {
                             value: cleanInput.files,
-                            writable: true
+                            writable: true,
+                            configurable: true
                         });
                     } catch (err) {}
 

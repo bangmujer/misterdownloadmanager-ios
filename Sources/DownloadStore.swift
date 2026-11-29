@@ -130,6 +130,21 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 3
             seeded = true
         }
+        // Repeat-pick fix (v0.6.147): the bundled v5 script's 'files'
+        // handoff lacked configurable: true, so the second pick on
+        // the same input threw and the page kept the first photo.
+        // Push the fixed bundle to the saved copy, keeping the toggle.
+        if decoded.builtinSeedVersion < 4,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
+                decoded.extensions[idx].source = builtin.source
+                decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
+                decoded.extensions[idx].matches = builtin.matches
+                decoded.extensions[idx].excludes = builtin.excludes
+            }
+            decoded.builtinSeedVersion = 4
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }
