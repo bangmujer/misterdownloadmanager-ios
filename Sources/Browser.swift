@@ -41,6 +41,16 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// @exclude patterns: pages matching one never run the script.
     var excludes: [String] = []
 
+    /// The source wrapped so it installs at most once per document:
+    /// document-start scripts are registered as user scripts AND
+    /// evaluated directly on navigation commit/finish (user scripts
+    /// registered that late do not reliably run in the committing
+    /// document), and without this guard the prototype hijacks in a
+    /// script like Gallery Unlock would install twice.
+    var guardedSource: String {
+        "(function(){if(window['__mdmExtInstalled_\(id.uuidString)'])return;window['__mdmExtInstalled_\(id.uuidString)']=true;\n" + source + "\n})();"
+    }
+
     /// Tampermonkey-style @match glob: scheme/host/path with `*`
     /// wildcards; `*.host` matches the host and its subdomains.
     static func patternMatches(_ pattern: String, url: URL) -> Bool {
@@ -119,24 +129,20 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         return (name, atStart, hasRunAt, matches, excludes)
     }
 
-    /// The user's own "iOS Safari Gallery Unlock v6" userscript
-    /// (pickfile-gallery-v6.js), bundled so it never needs a manual
-    /// import: it hijacks .click() on file inputs, swaps in a clean
-    /// input so iOS Safari opens the photo gallery instead of the
-    /// camera, AND sweeps the `capture` attribute out of the DOM
-    /// (with a MutationObserver, since Vue re-renders the input) —
-    /// WebKit reads the attribute from the HTML directly, so the
-    /// click hijack alone misses label/direct taps, which is why
-    /// v5 did not work on the inspection page. It only ever runs on
-    /// the user's LAN inspection app (see the @match lines), and it
-    /// can be switched off in AdBlock & Ekstensi like any other
-    /// extension. Kept verbatim, header included.
+    /// The user's own "iOS Safari Gallery Unlock v5" userscript
+    /// (pickfile.js), bundled verbatim so it never needs a manual
+    /// import: it hijacks .click() on file inputs, strips the
+    /// `capture` attribute, and swaps in a clean input so iOS Safari
+    /// opens the photo gallery instead of the camera. It only ever
+    /// runs on the user's LAN inspection app (see the @match lines),
+    /// and it can be switched off in AdBlock & Ekstensi like any
+    /// other extension. Kept verbatim, header included.
     static let galleryUnlockSource = """
     // ==UserScript==
-    // @name         iOS Safari Gallery Unlock v6 (Click Hijack + Capture Sweep)
+    // @name         iOS Safari Gallery Unlock v5 (Click Hijack)
     // @namespace    http://tampermonkey.net/
-    // @version      6.0
-    // @description  Mencegat .click() pada input file dan menghapus atribut capture dari DOM agar Safari iOS membuka galeri, bukan kamera
+    // @version      5.0
+    // @description  Mencegat .click() pada input file di memori dan menggantinya di Safari iOS
     // @match        *://10.128.4.218/*
     // @match        http://10.128.4.218:5000/inspection/*
     // @grant        none
@@ -164,53 +170,18 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
             return origSetAttr.apply(this, arguments);
         };
 
-        // 1b. Sapu atribut capture dari DOM: WebKit membaca atribut capture
-        // dari HTML-nya langsung, BUKAN dari properti JS di atas. Kalau
-        // halaman memakai <label> atau input ditekan langsung (bukan lewat
-        // .click() dari JS), penangkal di atas tidak jalan dan kamera
-        // langsung terbuka. Menghapus atributnya dari DOM menutup jalur itu.
-        // Vue me-render ulang input, jadi awasi juga perubahan DOM.
-        const sweepCapture = (root) => {
-            try {
-                const scope = root || document;
-                const inputs = scope.querySelectorAll ? scope.querySelectorAll('input[type="file"][capture]') : [];
-                for (const input of inputs) input.removeAttribute('capture');
-                if (root && root.tagName === 'INPUT' && root.type === 'file') root.removeAttribute('capture');
-            } catch (e) {}
-        };
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', () => sweepCapture(document));
-        } else {
-            sweepCapture(document);
-        }
-        if (window.MutationObserver && document.documentElement) {
-            const mo = new MutationObserver((mutations) => {
-                for (const m of mutations) {
-                    if (m.type === 'attributes' && m.target) sweepCapture(m.target);
-                    if (m.type === 'childList') {
-                        for (const node of m.addedNodes) {
-                            if (node.nodeType === 1) sweepCapture(node);
-                        }
-                    }
-                }
-            });
-            mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['capture'] });
-        }
-
         // 2. Bajak method .click() tepat saat JS web mencoba membuka kamera
         const origClick = HTMLElement.prototype.click;
         HTMLElement.prototype.click = function() {
             if (this.tagName === 'INPUT' && this.type === 'file') {
                 this.removeAttribute('capture');
 
-                // Buat elemen input baru yang 100% bersih & tempel sementara ke body.
-                // Tetap di dalam viewport (1x1px, tak terlihat) agar panel
-                // pilih file WebKit selalu punya anchor yang valid.
+                // Buat elemen input baru yang 100% bersih & tempel sementara ke body
                 const cleanInput = document.createElement('input');
                 cleanInput.type = 'file';
                 cleanInput.accept = this.accept || 'image/*';
                 if (this.multiple) cleanInput.multiple = true;
-                cleanInput.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+                cleanInput.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
 
                 const originalInput = this;
                 cleanInput.addEventListener('change', function() {
@@ -239,7 +210,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         // 3. Indikator aktif
         window.addEventListener('DOMContentLoaded', () => {
             const badge = document.createElement('div');
-            badge.textContent = 'Gallery v6 Ready';
+            badge.textContent = 'Gallery v5 Ready';
             badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(255,149,0,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
             document.body.appendChild(badge);
             setTimeout(() => badge.remove(), 3000);
@@ -1349,7 +1320,7 @@ final class BrowserSession: ObservableObject {
             }
                     for ext in settings.extensions where ext.enabled && ext.runs(on: webView.url) {
                         ucc.addUserScript(WKUserScript(
-                            source: ext.source,
+                            source: ext.guardedSource,
                             injectionTime: ext.atDocumentStart ? .atDocumentStart : .atDocumentEnd,
                             forMainFrameOnly: true))
                     }
@@ -3225,11 +3196,28 @@ struct BrowserWebView: UIViewRepresentable {
             session.autofillOffer = nil
             session.autofillSilenced = false
             session.refreshCompatibility(for: webView)
+            installDocumentStartExtensions(into: webView)
+        }
+
+        /// Evaluates document-start extensions directly in the new
+        /// document. User scripts registered during didCommit do not
+        /// reliably run in the committing document, so without this
+        /// a document-start script (Gallery Unlock) never ran at all
+        /// on single-page apps — no badge, camera straight away. The
+        /// guarded source makes a second run (user script, or the
+        /// didFinish call below) a no-op. Runs before any page script
+        /// can open the picker, which is all the hijack needs.
+        private func installDocumentStartExtensions(into webView: WKWebView) {
+            let settings = session.latestSettings
+            for ext in settings.extensions where ext.enabled && ext.atDocumentStart && ext.runs(on: webView.url) {
+                webView.evaluateJavaScript(ext.guardedSource, completionHandler: nil)
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             session.clearPending(for: tabID)
             session.refreshCompatibility(for: webView)
+            installDocumentStartExtensions(into: webView)
             session.applyZoom(to: webView)
             session.installBottomBarLift(to: webView)
             session.scheduleMediaScan()

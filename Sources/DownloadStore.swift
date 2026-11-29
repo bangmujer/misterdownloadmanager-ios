@@ -98,11 +98,11 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 1
             seeded = true
         }
-        // v6 upgrade (v0.6.138): the saved copy of Gallery Unlock
-        // still carries the v5 source, which missed label/direct
-        // taps — the bundled source alone would never reach existing
-        // installs. Replace the saved source (and its match/start
-        // flags) with v6, keeping the user's own on/off toggle.
+        // Saved-copy upgrade (v0.6.138): the saved copy of Gallery
+        // Unlock still carries an older bundled source — the bundled
+        // source alone would never reach existing installs. Replace
+        // the saved source (and its match/start flags) with the
+        // current bundle, keeping the user's own on/off toggle.
         if decoded.builtinSeedVersion < 2,
            let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
             if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
@@ -113,6 +113,21 @@ final class DownloadStore: ObservableObject {
             }
             // Absent on purpose (user deleted it): do not re-add.
             decoded.builtinSeedVersion = 2
+            seeded = true
+        }
+        // v5 restore (v0.6.140): the user re-sent pickfile.js (v5) as
+        // the reference script — the bundled v6 was never his script
+        // and its failure was injection, not logic. Restore the saved
+        // copy to the v5 bundle, keeping the on/off toggle.
+        if decoded.builtinSeedVersion < 3,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
+                decoded.extensions[idx].source = builtin.source
+                decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
+                decoded.extensions[idx].matches = builtin.matches
+                decoded.extensions[idx].excludes = builtin.excludes
+            }
+            decoded.builtinSeedVersion = 3
             seeded = true
         }
         browserSettings = decoded
