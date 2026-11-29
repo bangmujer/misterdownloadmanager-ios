@@ -39,6 +39,8 @@ struct AIChatView: View {
     @State private var isLoading = false
     @State private var errorText: String?
     @State private var showingSettings = false
+    @State private var showingModelPicker = false
+    @State private var openSettingsAfterPicker = false
     @State private var attachment: AIAttachment?
     @State private var attachmentPicker = AIAttachmentPicker()
     @State private var failedIDs: Set<UUID> = []
@@ -76,8 +78,9 @@ struct AIChatView: View {
             NavigationStack {
             VStack(spacing: 0) {
                 // AI Studio header pill: provider + model + key status.
-                // Tapping opens the same settings sheet as the gear.
-                Button { showingSettings = true } label: {
+                // Tapping opens the quick model picker sheet; the gear
+                // in the toolbar still opens the full settings.
+                Button { showingModelPicker = true } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
                         Text(providerPillText).font(.subheadline).fontWeight(.medium).lineLimit(1)
@@ -275,6 +278,20 @@ struct AIChatView: View {
             }
             .sheet(isPresented: $showingSettings) {
                 AIChatSettingsView(provider: $provider, model: $model, endpoint: $endpoint, apiKey: $apiKey, keySaved: $keySaved)
+            }
+            .sheet(isPresented: $showingModelPicker) {
+                ModelPickerSheet(provider: $provider, model: $model, endpoint: $endpoint, apiKey: $apiKey, keySaved: $keySaved) {
+                    openSettingsAfterPicker = true
+                    showingModelPicker = false
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .onChange(of: showingModelPicker) { showing in
+                if !showing, openSettingsAfterPicker {
+                    openSettingsAfterPicker = false
+                    showingSettings = true
+                }
             }
             .sheet(isPresented: $showingImageGen) {
                 ImageGenerationView(provider: provider, apiKey: apiKey) { data, prompt in
@@ -1259,6 +1276,202 @@ private struct AIChatSettingsView: View {
     /// saved key, and cache the ids for the picker. A gateway that
     /// answers with an error keeps the catalog + custom lists; the
     /// error is shown plainly instead of failing silently.
+    private func fetchModelsFromServer() {
+        fetchingModels = true
+        fetchStatus = nil
+        let key = apiKey.isEmpty ? (KeychainHelper.load(account: provider.rawValue) ?? "") : apiKey
+        ModelDiscovery.fetch(provider: provider, endpoint: endpoint, apiKey: key) { result in
+            DispatchQueue.main.async {
+                fetchingModels = false
+                switch result {
+                case .success(let ids):
+                    store.browserSettings.aiDiscoveredModels[provider.rawValue] = ids
+                    store.browserSettings.aiModelsFetchedAt[provider.rawValue] = Date().timeIntervalSince1970
+                    store.saveBrowserSettings()
+                    fetchStatus = ids.isEmpty
+                        ? "Server tidak mengembalikan model apa pun."
+                        : "\(ids.count) model dimuat dari server."
+                case .failure(let error):
+                    fetchStatus = error.message
+                }
+            }
+        }
+    }
+
+    private func addCustomModel() {
+        let id = newCustomModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        var list = store.browserSettings.aiCustomModels[provider.rawValue] ?? []
+        if !list.contains(id) {
+            list.append(id)
+            store.browserSettings.aiCustomModels[provider.rawValue] = list
+            store.saveBrowserSettings()
+        }
+        model = id
+        newCustomModel = ""
+    }
+
+    private func removeCustomModel(_ id: String) {
+        var list = store.browserSettings.aiCustomModels[provider.rawValue] ?? []
+        list.removeAll { $0 == id }
+        store.browserSettings.aiCustomModels[provider.rawValue] = list
+        store.saveBrowserSettings()
+    }
+}
+
+// MARK: - Message usage (token statistics)
+
+/// Quick model picker, opened by tapping the provider pill above the
+/// chat: provider + the model list in one bottom sheet, no trip to
+/// full Settings. Tapping a model selects it and closes the sheet.
+/// The provider/model persistence mirrors AIChatSettingsView's
+/// onChange handlers — the two must stay in sync: switching provider
+/// loads that provider's saved model, and picking a model saves it
+/// per provider. Providers without a list endpoint keep their
+/// built-in catalog + custom ids, so the list shows whatever exists.
+private struct ModelPickerSheet: View {
+    @EnvironmentObject var store: DownloadStore
+    @Environment(\.dismiss) var dismiss
+    @Binding var provider: AIProvider
+    @Binding var model: String
+    @Binding var endpoint: String
+    @Binding var apiKey: String
+    @Binding var keySaved: Bool
+    var onOpenSettings: () -> Void
+    @State private var fetchingModels = false
+    @State private var fetchStatus: String?
+    @State private var newCustomModel = ""
+
+    /// API providers only: Meta has no public API, so it cannot chat
+    /// from inside the app and is not offered here.
+    private var providers: [AIProvider] { [.gemini, .chatgpt, .claude, .balitech, .custom] }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("Provider", selection: $provider) {
+                        ForEach(providers) { Text($0.displayName).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Text(provider.keyInfo).font(.caption).foregroundStyle(.secondary)
+                }
+                let known = AIProvider.knownModelIDs(for: provider, settings: store.browserSettings)
+                let discovered = (store.browserSettings.aiDiscoveredModels[provider.rawValue] ?? []).filter { !provider.catalogIDs.contains($0) }
+                let customs = store.browserSettings.aiCustomModels[provider.rawValue] ?? []
+                if !provider.catalogEntries.isEmpty {
+                    Section("Model") {
+                        ForEach(provider.catalogEntries, id: \.id) { entry in
+                            modelRow(id: entry.id, name: entry.name)
+                        }
+                    }
+                }
+                if !discovered.isEmpty {
+                    Section("Dari server") {
+                        ForEach(discovered, id: \.self) { id in
+                            modelRow(id: id, name: id)
+                        }
+                    }
+                }
+                if !customs.isEmpty {
+                    Section("Kustom") {
+                        ForEach(customs, id: \.self) { id in
+                            HStack {
+                                modelRow(id: id, name: id)
+                                Button(role: .destructive) { removeCustomModel(id) } label: {
+                                    Image(systemName: "trash").font(.subheadline)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    if !known.contains(model) {
+                        TextField("ID model", text: $model)
+                            .autocapitalization(.none).autocorrectionDisabled()
+                    }
+                    if provider.catalogEntries.isEmpty && discovered.isEmpty && customs.isEmpty {
+                        Text("Belum ada daftar model untuk provider ini. Muat dari server, tambahkan ID kustom, atau ketik langsung di atas.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 10) {
+                        Button("Muat model dari server") { fetchModelsFromServer() }
+                            .disabled(fetchingModels)
+                        if fetchingModels { ProgressView() }
+                        Spacer()
+                        if let fetchedAt = store.browserSettings.aiModelsFetchedAt[provider.rawValue] {
+                            Text("Diperbarui \(RelativeTime.ago(Date(timeIntervalSince1970: fetchedAt)))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.subheadline)
+                    if let fetchStatus {
+                        Text(fetchStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 8) {
+                        TextField("ID model kustom, mis. bt/model-baru", text: $newCustomModel)
+                            .autocapitalization(.none).autocorrectionDisabled()
+                        Button("Tambah") { addCustomModel() }
+                            .disabled(newCustomModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .font(.subheadline)
+                }
+                Section {
+                    Button { onOpenSettings() } label: {
+                        Label("Pengaturan AI lengkap", systemImage: "gearshape")
+                    }
+                }
+            }
+            .navigationTitle("Ganti model")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Selesai") { dismiss() } } }
+            .onChange(of: provider) { newValue in
+                store.browserSettings.aiChatProvider = newValue.rawValue
+                store.saveBrowserSettings()
+                model = store.browserSettings.aiModels[newValue.rawValue] ?? newValue.defaultModel
+                if newValue == .balitech, model == "deepseek-v4.1-flash" {
+                    model = "bt/deepseek-v4.1-flash"
+                }
+                if newValue == .gemini, model == "gemini-2.0-flash" {
+                    model = "gemini-3.8-flash"
+                }
+                if newValue == .chatgpt, model == "gpt-4o-mini" {
+                    model = "gpt-6-luna"
+                }
+                if newValue == .claude, model == "claude-3-5-haiku-20241022" {
+                    model = "claude-haiku-4-5"
+                }
+                endpoint = store.browserSettings.aiCustomEndpoint
+                let saved = KeychainHelper.load(account: newValue.rawValue) ?? ""
+                apiKey = saved
+                keySaved = !saved.isEmpty
+            }
+            .onChange(of: model) { newValue in
+                store.browserSettings.aiModels[provider.rawValue] = newValue
+                store.saveBrowserSettings()
+            }
+        }
+    }
+
+    private func modelRow(id: String, name: String) -> some View {
+        Button {
+            model = id
+            dismiss()
+        } label: {
+            HStack {
+                Text(name).foregroundStyle(.primary)
+                Spacer()
+                if model == id {
+                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                }
+            }
+        }
+    }
+
+    /// Same fetch as AIChatSettingsView: GET {base}/models with the
+    /// saved key, cache the ids; a gateway error keeps the catalog +
+    /// custom lists and shows the error plainly.
     private func fetchModelsFromServer() {
         fetchingModels = true
         fetchStatus = nil
