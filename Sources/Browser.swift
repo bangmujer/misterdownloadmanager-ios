@@ -4250,6 +4250,7 @@ struct BrowserView: View {
                                     .offset(x: 4, y: -4)
                             }
                         }
+                        .foregroundStyle(.primary)
                         .padding(.trailing, 4)
                     }
                 }
@@ -4264,6 +4265,7 @@ struct BrowserView: View {
                                 .frame(width: 44, height: 44)
                                 .background(.ultraThinMaterial, in: Circle())
                         }
+                        .foregroundStyle(.primary)
                         .padding(.trailing, 4)
                     }
                 }
@@ -4512,8 +4514,10 @@ struct BrowserView: View {
         .ignoresSafeArea(isEditingAddress || showingFind ? [] : .keyboard)
     }
 
-    // MARK: Floating transparent navbar (Safari-style: back / address pill / tabs / menu) — no background fill, the page shows through
-
+    // MARK: Floating transparent navbar (Safari-style: back / address pill / tabs / menu) — no background fill, the page shows through.
+    // The chrome icons use .primary, not the accent tint: they must
+    // read on both dark and light backgrounds (white on dark, black
+    // on light) instead of staying fixed blue in every theme.
     private var floatingNavBar: some View {
         HStack(spacing: 10) {
             Button { session.goBack() } label: {
@@ -4522,6 +4526,7 @@ struct BrowserView: View {
                     .frame(width: 44, height: 44)
                     .background(.ultraThinMaterial, in: Circle())
             }
+            .foregroundStyle(.primary)
             .keyboardShortcut("[", modifiers: .command)
             .disabled(session.selectedTab?.canGoBack != true)
             .opacity(session.selectedTab?.canGoBack == true ? 1 : 0.4)
@@ -4542,6 +4547,7 @@ struct BrowserView: View {
                         .offset(x: 4, y: -4)
                 }
             }
+            .foregroundStyle(.primary)
 
             Button { showingMenuSheet = true } label: {
                 Image(systemName: "ellipsis")
@@ -4549,6 +4555,7 @@ struct BrowserView: View {
                     .frame(width: 44, height: 44)
                     .background(.ultraThinMaterial, in: Circle())
             }
+            .foregroundStyle(.primary)
             .sheet(isPresented: $showingMenuSheet) {
                 menuSheet
                     .presentationDetents([.height(240)])
@@ -4578,7 +4585,7 @@ struct BrowserView: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled ? "shield.fill" : "shield")
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(.primary)
                 Text(title)
                     .font(.headline)
                     .lineLimit(1)
@@ -4664,7 +4671,7 @@ struct BrowserView: View {
         HStack(spacing: 8) {
             Button { showingSiteInfo.toggle() } label: {
                 Image(systemName: store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled ? "shield.fill" : "shield")
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(.primary)
             }
             TextField("Cari atau masukkan alamat", text: $addressDraft, onEditingChanged: { editing in
                 isEditingAddress = editing
@@ -4700,8 +4707,10 @@ struct BrowserView: View {
             .submitLabel(.go)
             if session.selectedTab?.isLoading == true {
                 Button { session.stop() } label: { Image(systemName: "xmark") }
+                    .foregroundStyle(.primary)
             } else {
                 Button { session.reload() } label: { Image(systemName: "arrow.clockwise") }
+                    .foregroundStyle(.primary)
                     .onLongPressGesture {
                         // Reynard-style hard reload (long-press reload).
                         if store.browserSettings.gestureHardReload { session.hardReload() }
@@ -4852,10 +4861,13 @@ struct BrowserView: View {
                     .lineLimit(1)
             }
             Button { findStep(backwards: true) } label: { Image(systemName: "chevron.up") }
+                .foregroundStyle(.primary)
                 .disabled(findQuery.isEmpty)
             Button { findStep(backwards: false) } label: { Image(systemName: "chevron.down") }
+                .foregroundStyle(.primary)
                 .disabled(findQuery.isEmpty)
             Button("Selesai") { closeFind() }
+                .foregroundStyle(.primary)
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
