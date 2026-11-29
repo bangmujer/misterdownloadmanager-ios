@@ -66,6 +66,48 @@ enum MediaDetector {
         if (prop.indexOf('video') >= 0 || prop.indexOf('player') >= 0) push('video', content, 'Video', '');
         else push('image', content, 'Gambar', '');
       }
+      var anchors = document.querySelectorAll('a[href]');
+      for (var a = 0; a < anchors.length; a++) {
+        var an = anchors[a];
+        var href = an.getAttribute('href') || '';
+        if (!href) continue;
+        var ae = extOf(href);
+        var hasDl = an.hasAttribute('download');
+        if (ae === 'mp4' || ae === 'webm' || ae === 'mov' || ae === 'm4v' || ae === 'm3u8' || ae === 'mp3' || ae === 'm4a' || ae === 'ogg' || hasDl) {
+          var akind = (ae === 'm3u8') ? 'playlist' : ((ae === 'mp3' || ae === 'm4a' || ae === 'ogg') ? 'audio' : 'video');
+          push(akind, href, (an.innerText || '').trim() || 'Tautan unduhan', '');
+        }
+      }
+      try {
+        var html = document.documentElement ? document.documentElement.innerHTML : '';
+        var idx = 0;
+        var foundCount = 0;
+        while (foundCount < 20) {
+          var pos = html.indexOf('fbcdn.net', idx);
+          if (pos < 0) break;
+          var start = pos;
+          while (start > 0) {
+            var ch = html.charAt(start - 1);
+            if (ch === '"' || ch === "'" || ch === ' ' || ch === '<' || ch === '(' || ch === '=') break;
+            start--;
+          }
+          var end = pos;
+          while (end < html.length) {
+            var ch2 = html.charAt(end);
+            if (ch2 === '"' || ch2 === "'" || ch2 === ' ' || ch2 === '<' || ch2 === ')') break;
+            end++;
+          }
+          var raw = html.slice(start, end);
+          idx = end + 1;
+          if (raw.indexOf('http') !== 0) continue;
+          var cleaned = raw.split('\\\\/').join('/').split('\\\\u0026').join('&');
+          var pathPart = cleaned.split('?')[0];
+          if (pathPart.slice(-4).toLowerCase() !== '.mp4') continue;
+          if (cleaned.indexOf('bytestart') >= 0 || cleaned.indexOf('byteend') >= 0) continue;
+          foundCount++;
+          push('video', cleaned, 'Video Facebook', '');
+        }
+      } catch (err2) {}
       try {
         var res = performance.getEntriesByType('resource');
         for (var n = 0; n < res.length; n++) {

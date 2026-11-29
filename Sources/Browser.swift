@@ -541,6 +541,20 @@ enum AdBlockRules {
         "div[id^=\"google_ads\"]",
     ]
 
+    /// Host-level ad-domain test for navigation policy: a tap or a
+    /// script-opened window whose destination host is a known ad host
+    /// is dropped outright, whatever navigationType WebKit reports.
+    /// Only extraAdDomains (bare ad hosts) is used here — the builtin
+    /// substring patterns include paths like "facebook.com/tr" whose
+    /// bare domain must never be blocked as a navigation destination.
+    static func isAdHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased(), !host.isEmpty else { return false }
+        for domain in extraAdDomains {
+            if host == domain || host.hasSuffix("." + domain) { return true }
+        }
+        return false
+    }
+
     static func escapeRegex(_ s: String) -> String {
         let specials = "\\.^$|?*+()[]{}"
         return s.map { specials.contains($0) ? "\\\($0)" : String($0) }.joined()
@@ -2613,6 +2627,20 @@ final class BrowserSession: ObservableObject {
         if (!window.adsbygoogle) window.adsbygoogle = [];
         window.adsbygoogle.push = function() {};
       } catch (e) {}
+      try {
+        // Neuter click-driven popups at the source: pages (SnapSave
+        // included) arm a global click listener that calls window.open()
+        // to an ad host. The stub drops ad-host opens and delegates
+        // everything else to the real window.open, so legit popups
+        // (OAuth, help windows) keep working.
+        var _mdmOpen = window.open;
+        window.open = function(url) {
+          try {
+            if (AD_SRC.test(String(url || ''))) return null;
+          } catch (e2) {}
+          return _mdmOpen.apply(window, arguments);
+        };
+      } catch (e) {}
       var AD_SRC = /(doubleclick|googlesyndication|googleadservices|adservice\\.google|googletagservices|pagead|adsbygoogle|adsterra|monetag|propellerads|popads|exoclick|adcash)/i;
       function srcOf(el) {
         return (el.getAttribute && (el.getAttribute('src') || '')) + ' ' +
@@ -2720,6 +2748,12 @@ final class BrowserSession: ObservableObject {
         try {
           if (!document.body) return;
           removeFakeContinue();
+          var scripts = document.querySelectorAll('script[src]');
+          for (var si = 0; si < scripts.length; si++) {
+            var sc = scripts[si];
+            var ssrc = sc.getAttribute('src') || '';
+            if (AD_SRC.test(ssrc) && sc.parentNode) sc.parentNode.removeChild(sc);
+          }
           var all = document.querySelectorAll('iframe, ins, [data-ad-client], [id], [class]');
           for (var i = 0; i < all.length; i++) {
             var el = all[i];
@@ -3158,6 +3192,19 @@ struct BrowserWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            // Ad-host navigation block: SnapSave-style pages arm a global
+            // click listener (or a disguised link) that opens an ad host
+            // in a new window / takes over the tab. WebKit reports those
+            // as linkActivated, so the popup blocker alone never sees
+            // them. Any navigation whose destination host is a known ad
+            // host is cancelled here, in every frame and for every
+            // navigation type, while AdBlock is on.
+            if session.latestSettings.adBlockEnabled,
+               let destHost = navigationAction.request.url?.host,
+               AdBlockRules.isAdHost(destHost) {
+                decisionHandler(.cancel)
+                return
+            }
             // HTTPS-Only mode (Firefox): upgrade http:// main-frame
             // navigations to https://; local/LAN hosts are exempt.
             if session.latestSettings.httpsOnly,
@@ -3196,6 +3243,14 @@ struct BrowserWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            // Ad-host windows are dropped before any other popup logic:
+            // a click-driven window.open() to an ad host reports as
+            // linkActivated and would otherwise load in this tab.
+            if session.latestSettings.adBlockEnabled,
+               let destHost = navigationAction.request.url?.host,
+               AdBlockRules.isAdHost(destHost) {
+                return nil
+            }
             // No-redirect mode drops cross-host script-opened windows
             // outright (the in-page script covers tapped links).
             if session.latestSettings.noRedirects,
