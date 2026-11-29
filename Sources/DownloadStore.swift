@@ -93,7 +93,11 @@ final class DownloadStore: ObservableObject {
         var seeded = false
         if decoded.builtinSeedVersion < 1 {
             for builtin in BrowserExtension.builtins where !decoded.extensions.contains(where: { $0.name == builtin.name }) {
-                decoded.extensions.append(builtin)
+                var toAppend = builtin
+                if toAppend.name == "Gallery Unlock (Pick File)" {
+                    toAppend.source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
+                }
+                decoded.extensions.append(toAppend)
             }
             decoded.builtinSeedVersion = 1
             seeded = true
@@ -152,7 +156,7 @@ final class DownloadStore: ObservableObject {
         if decoded.builtinSeedVersion < 5,
            let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
             if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
-                decoded.extensions[idx].source = builtin.source
+                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
                 decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
                 decoded.extensions[idx].matches = builtin.matches
                 decoded.extensions[idx].excludes = builtin.excludes
@@ -160,8 +164,34 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 5
             seeded = true
         }
+        // Compression flag (v0.6.149): the bundle is built with the
+        // compress switch baked in. Push the bundle matching the
+        // saved switch, keeping the on/off toggle.
+        if decoded.builtinSeedVersion < 6,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
+                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
+                decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
+                decoded.extensions[idx].matches = builtin.matches
+                decoded.extensions[idx].excludes = builtin.excludes
+            }
+            decoded.builtinSeedVersion = 6
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
+    }
+
+    /// Gallery Unlock compression switch: stores the flag and rewrites
+    /// the saved Gallery Unlock bundle with the flag baked in, so both
+    /// injection paths (user script + document-start evaluation) see
+    /// the same source. Takes effect on the next page load.
+    func setGalleryUnlockCompress(_ on: Bool) {
+        browserSettings.galleryUnlockCompress = on
+        if let idx = browserSettings.extensions.firstIndex(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+            browserSettings.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: on)
+        }
+        saveBrowserSettings()
     }
 
     /// Adds pasted/imported JS source as an extension, honouring the

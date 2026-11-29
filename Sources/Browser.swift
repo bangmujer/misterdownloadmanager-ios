@@ -137,7 +137,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// runs on the user's LAN inspection app (see the @match lines),
     /// and it can be switched off in AdBlock & Ekstensi like any
     /// other extension. Kept verbatim, header included.
-    static let galleryUnlockSource = """
+    static func galleryUnlockSource(compress: Bool) -> String { return """
     // ==UserScript==
     // @name         iOS Safari Gallery Unlock v5 (Click Hijack)
     // @namespace    http://tampermonkey.net/
@@ -151,6 +151,12 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
 
     (function() {
         'use strict';
+
+        // Baked in by the app from the "Kompres foto" switch: when
+        // true, picked photos are shrunk to a ~1600px JPEG before the
+        // page sees them. The script only runs on its @match pages
+        // (10.128.4.218), so no other site is ever affected.
+        var MDN_GALLERY_COMPRESS = \(compress);
 
         // 1. Blokir properti .capture di semua level
         const blockCaptureProp = (proto) => {
@@ -211,41 +217,54 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                     return originalInput;
                 }
                 cleanInput.addEventListener('change', function() {
-                    var target = findLiveInput();
-                    try {
-                        // configurable: true is the repeat-pick fix:
-                        // without it the own 'files' property defined
-                        // on the first pick is non-configurable, so
-                        // redefining it on the second pick throws and
-                        // the page keeps the FIRST photo's FileList —
-                        // the new photo never loads.
-                        Object.defineProperty(target, 'files', {
-                            value: cleanInput.files,
-                            writable: true,
-                            configurable: true
-                        });
-                    } catch (err) {}
-                    // Also set the captured node, in case the page
-                    // still holds a reference to it. Events fire only
-                    // on the live node, so handlers never run twice.
-                    if (target !== originalInput) {
+                    var picked = cleanInput.files;
+                    function handOff(fileList) {
+                        var target = findLiveInput();
                         try {
-                            Object.defineProperty(originalInput, 'files', {
-                                value: cleanInput.files,
+                            // configurable: true is the repeat-pick fix:
+                            // without it the own 'files' property defined
+                            // on the first pick is non-configurable, so
+                            // redefining it on the second pick throws and
+                            // the page keeps the FIRST photo's FileList —
+                            // the new photo never loads.
+                            Object.defineProperty(target, 'files', {
+                                value: fileList,
                                 writable: true,
                                 configurable: true
                             });
-                        } catch (err2) {}
-                    }
-                    try { target.removeAttribute('data-mdm-gallery'); } catch (eC) {}
+                        } catch (err) {}
+                        // Also set the captured node, in case the page
+                        // still holds a reference to it. Events fire only
+                        // on the live node, so handlers never run twice.
+                        if (target !== originalInput) {
+                            try {
+                                Object.defineProperty(originalInput, 'files', {
+                                    value: fileList,
+                                    writable: true,
+                                    configurable: true
+                                });
+                            } catch (err2) {}
+                        }
+                        try { target.removeAttribute('data-mdm-gallery'); } catch (eC) {}
 
-                    // Teruskan event ke handler Vue/React web aslinya
-                    target.dispatchEvent(new Event('change', { bubbles: true }));
-                    target.dispatchEvent(new Event('input', { bubbles: true }));
-                    if (typeof target.onchange === 'function') {
-                        target.onchange({ target: target });
+                        // Teruskan event ke handler Vue/React web aslinya
+                        target.dispatchEvent(new Event('change', { bubbles: true }));
+                        target.dispatchEvent(new Event('input', { bubbles: true }));
+                        if (typeof target.onchange === 'function') {
+                            target.onchange({ target: target });
+                        }
+                        cleanInput.remove();
                     }
-                    cleanInput.remove();
+                    if (!MDN_GALLERY_COMPRESS || !picked || !picked.length) { handOff(picked); return; }
+                    var jobs = [];
+                    for (var fi = 0; fi < picked.length; fi++) jobs.push(compressOne(picked[fi]));
+                    Promise.all(jobs).then(function(results) {
+                        try {
+                            var dt = new DataTransfer();
+                            for (var ri = 0; ri < results.length; ri++) dt.items.add(results[ri]);
+                            handOff(dt.files);
+                        } catch (eDT) { handOff(picked); }
+                    }).catch(function() { handOff(picked); });
                 });
 
                 document.body.appendChild(cleanInput);
@@ -253,6 +272,42 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
             }
             return origClick.apply(this, arguments);
         };
+
+        // Shrink a picked photo to a ~1600px JPEG so the page's
+        // preview and upload stay fast. Anything that fails to decode
+        // or re-encode falls back to the original file untouched, and
+        // non-images pass through as-is. The re-encode drops the
+        // original EXIF (including location) — the price of the speed,
+        // and the switch in the extension panel turns it off.
+        function compressOne(file) {
+            return new Promise(function(resolve) {
+                try {
+                    var t = file.type || '';
+                    if (t.indexOf('image/') !== 0) { resolve(file); return; }
+                    if (typeof createImageBitmap !== 'function') { resolve(file); return; }
+                    createImageBitmap(file, { imageOrientation: 'from-image' }).then(function(bmp) {
+                        try {
+                            var maxSide = 1600;
+                            var scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+                            var cw = Math.max(1, Math.round(bmp.width * scale));
+                            var ch = Math.max(1, Math.round(bmp.height * scale));
+                            var cv = document.createElement('canvas');
+                            cv.width = cw; cv.height = ch;
+                            cv.getContext('2d').drawImage(bmp, 0, 0, cw, ch);
+                            try { bmp.close(); } catch (eB) {}
+                            cv.toBlob(function(blob) {
+                                if (!blob) { resolve(file); return; }
+                                var nm = file.name || 'foto.jpg';
+                                var dot = nm.lastIndexOf('.');
+                                var base = dot > 0 ? nm.slice(0, dot) : nm;
+                                try { resolve(new File([blob], base + '.jpg', { type: 'image/jpeg' })); }
+                                catch (eF) { resolve(file); }
+                            }, 'image/jpeg', 0.85);
+                        } catch (eD) { resolve(file); }
+                    }).catch(function() { resolve(file); });
+                } catch (eO) { resolve(file); }
+            });
+        }
 
         // 3. Indikator aktif
         window.addEventListener('DOMContentLoaded', () => {
@@ -263,7 +318,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
             setTimeout(() => badge.remove(), 3000);
         });
     })();
-    """
+    """ }
 
     static let builtins: [BrowserExtension] = [
         BrowserExtension(
@@ -278,7 +333,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         ),
         BrowserExtension(
             name: "Gallery Unlock (Pick File)",
-            source: BrowserExtension.galleryUnlockSource,
+            source: BrowserExtension.galleryUnlockSource(compress: true),
             enabled: true,
             atDocumentStart: true,
             matches: ["*://10.128.4.218/*", "http://10.128.4.218:5000/inspection/*"]
@@ -312,6 +367,10 @@ struct BrowserSettings: Codable {
     /// missing by name once, then stores 1, so a builtin the user
     /// deletes stays deleted instead of resurrecting every launch.
     var builtinSeedVersion: Int = 0
+    /// Gallery Unlock: shrink picked photos to a ~1600px JPEG before
+    /// handing them to the page, so previews/uploads stay fast. Only
+    /// affects the Gallery Unlock script's own pages (10.128.4.218).
+    var galleryUnlockCompress: Bool = true
     var homePage: String = "https://www.google.com"
     var desktopMode: Bool = false
     // Kept only so saved settings from the old "Desktop site" switch still
@@ -6349,6 +6408,9 @@ struct AdBlockPanelView: View {
                         Toggle("Buka galeri saat pilih foto", isOn: galleryUnlockBinding)
                         Text("Berlaku saat halaman dimuat ulang. Halaman yang sedang dibuka tidak dimuat ulang otomatis, jadi isian form aman.")
                             .font(.caption).foregroundStyle(.secondary)
+                        Toggle("Kompres foto sebelum dikirim", isOn: galleryCompressBinding)
+                        Text("Foto diperkecil jadi JPEG (±1600px) supaya cepat dimuat dan diunggah. Hanya di halaman ini (10.128.4.218); data lokasi di foto ikut hilang.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Button { showingExtensions = true } label: {
                         HStack { Text("Ekstensi"); Spacer(); Text(extensionsDetail).foregroundStyle(.secondary) }
@@ -6465,6 +6527,21 @@ struct AdBlockPanelView: View {
                 store.browserSession?.skipNextReload = true
                 store.browserSettings.extensions[idx].enabled = newValue
                 store.saveBrowserSettings()
+                if let session = store.browserSession {
+                    session.applyRulesAndScripts(settings: store.browserSettings)
+                }
+            }
+        )
+    }
+
+    /// Same no-reload pattern as the Gallery Unlock toggle: the new
+    /// bundle applies on the next page load, so the open form is safe.
+    private var galleryCompressBinding: Binding<Bool> {
+        Binding(
+            get: { store.browserSettings.galleryUnlockCompress },
+            set: { newValue in
+                store.browserSession?.skipNextReload = true
+                store.setGalleryUnlockCompress(newValue)
                 if let session = store.browserSession {
                     session.applyRulesAndScripts(settings: store.browserSettings)
                 }
