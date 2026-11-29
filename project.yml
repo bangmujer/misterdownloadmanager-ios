@@ -10,7 +10,14 @@ packages:
     from: 0.9.19
   YouTubeKit:
     url: https://github.com/b5i/YouTubeKit.git
-    from: 2.8.0
+    # Pinned to the exact commit whose API the app was written
+    # against (6532af39). The v2.8.0 TAG is OLDER: its
+    # VideoInfosResponse has no .player, there is no
+    # deciphersURLs(player:), and the format protocol is still
+    # called DownloadFormat — the .173 build failed to compile
+    # against the tag for exactly those three errors. The
+    # deciphering API landed on main after the tag.
+    revision: 6532af39da4c1612b0a1af603792419d8fb0e67f
 targets:
   MDM:
     type: application
@@ -89,7 +96,7 @@ targets:
       base:
         PRODUCT_NAME: "Mister Download Manager"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager
-        MARKETING_VERSION: "0.6.173"
+        MARKETING_VERSION: "0.6.174"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
