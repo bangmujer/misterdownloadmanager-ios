@@ -1002,6 +1002,25 @@ final class BrowserSession: ObservableObject {
             pushBottomBarLift(to: webView)
         }
     }
+    /// The web page's color scheme must follow the app theme, not
+    /// whatever the WKWebView inherited when it was created: without
+    /// an explicit override, a page loaded under Premium Dark keeps
+    /// reporting prefers-color-scheme: dark after the theme is
+    /// switched, so Google stays dark. System (.unspecified) follows
+    /// the iPhone's own appearance.
+    static func webInterfaceStyle(for themeName: String) -> UIUserInterfaceStyle {
+        switch themeName {
+        case "dark", "metro", "breeze", "highContrast", "premiumDark": return .dark
+        case "light", "classic", "luna", "aero", "aqua", "adwaita", "premiumLight": return .light
+        default: return .unspecified
+        }
+    }
+
+    func applyWebInterfaceStyle(_ style: UIUserInterfaceStyle) {
+        for webView in webViews.values {
+            webView.overrideUserInterfaceStyle = style
+        }
+    }
     // History recording (set by the browser view; skipped for private tabs).
     var onHistoryRecord: ((String, String) -> Void)?
     private var lastHistoryURL: [UUID: String] = [:]
@@ -1444,6 +1463,13 @@ final class BrowserSession: ObservableObject {
             source: BrowserSession.teraboxAppBypassScript,
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true))
+        // Google AI Overview pill: self-gated on the hostname
+        // inside the script, so it is present on every page but
+        // only acts on Google search results.
+        ucc.addUserScript(WKUserScript(
+            source: BrowserSession.googleAIOverviewScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true))
         let compat = isCompatHost(webView.url?.host)
         if !compat {
             for list in lists { ucc.add(list) }
@@ -1879,11 +1905,37 @@ final class BrowserSession: ObservableObject {
     }
     return false;
   }
+  // Dialogs and notice bars are NOT site navigation: a signed-out
+  // notice, cookie consent bar or modal sheet pinned to the viewport
+  // bottom must keep its own background and position. Lifting one
+  // and clearing its background (as a nav bar) leaves it
+  // transparent, with page text showing through. Real nav bars
+  // have short labels; notices carry a sentence, so the text
+  // check needs a sentence-length message plus a notice marker,
+  // and stays inside notice-sized elements only.
+  function isDialogOrNotice(el) {
+    try {
+      var role = (el.getAttribute('role') || '').toLowerCase();
+      if (role === 'dialog' || role === 'alertdialog' || role === 'alert') return true;
+      if (el.getAttribute('aria-modal') === 'true') return true;
+      var txt = (el.innerText || '').trim();
+      if (txt.length < 40 || txt.length > 800) return false;
+      var lower = txt.toLowerCase();
+      if (lower.indexOf('telah logout') >= 0) return true;
+      if (lower.indexOf('signed out') >= 0) return true;
+      if (lower.indexOf('you have been logged out') >= 0) return true;
+      if (lower.indexOf('cookie') >= 0) return true;
+      if (lower.indexOf('consent') >= 0) return true;
+      if (lower.indexOf('persetujuan') >= 0) return true;
+    } catch (e) {}
+    return false;
+  }
   function isBottomBar(el, px, slack, z) {
     if (!(el instanceof HTMLElement)) return false;
     var cs = window.getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
     if (!rectIsBar(cssRect(el, z), window.innerHeight, px, slack)) return false;
+    if (isDialogOrNotice(el)) return false;
     var pos = cs.position;
     if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') return true;
     return isShellBar(el, z);
@@ -2829,6 +2881,90 @@ final class BrowserSession: ObservableObject {
     })()
     """
 
+    /// Google search AI Overview: the "Tampilkan lainnya" expander
+    /// pill is Google's own control, positioned by Google over the
+    /// collapsed summary, so it can cover the summary text. This
+    /// self-gated script moves the pill (or its label-only wrapper)
+    /// to just below the overview card and restyles it as a centred
+    /// static row, so it no longer overlaps the text. The tap still
+    /// expands the summary in place: the element is only moved
+    /// inside the same document. The summary fade itself is
+    /// Google's collapsed-state design and is left alone.
+    static let googleAIOverviewScript = """
+    (function() {
+      if (window.__mdmGoogleAiFix) return;
+      window.__mdmGoogleAiFix = true;
+      var host = (location.hostname || '').toLowerCase();
+      var g = host.indexOf('google.');
+      if (g < 0) return;
+      if (g !== 0 && host.charAt(g - 1) !== '.') return;
+      var MARK = 'data-mdm-ai-tidy';
+      var LABELS = ['Tampilkan lainnya', 'Show more', 'Tampilkan lebih banyak', 'Lihat lainnya', 'Show less', 'Tampilkan lebih sedikit'];
+      function labelOf(el) {
+        var t = (el.textContent || '').trim();
+        if (t.length === 0 || t.length > 30) return false;
+        for (var i = 0; i < LABELS.length; i++) {
+          var lab = LABELS[i];
+          if (t === lab) return true;
+          if (t.indexOf(lab) === 0 && t.length <= lab.length + 3) return true;
+        }
+        return false;
+      }
+      function overviewCard(el) {
+        var node = el.parentElement;
+        var hops = 0;
+        while (node && hops < 10) {
+          var t = node.textContent || '';
+          if (t.length < 8000 && (t.indexOf('Ringkasan AI') >= 0 || t.indexOf('AI Overview') >= 0)) return node;
+          node = node.parentElement;
+          hops++;
+        }
+        return null;
+      }
+      function tidy() {
+        try {
+          var cands = document.querySelectorAll('button, a, div, span, [role="button"]');
+          for (var i = 0; i < cands.length; i++) {
+            var el = cands[i];
+            if (!el.isConnected) continue;
+            if (el.hasAttribute(MARK)) continue;
+            if (!labelOf(el)) continue;
+            if (el.querySelectorAll('*').length > 4) continue;
+            var card = overviewCard(el);
+            if (!card) continue;
+            var node = el;
+            var parent = el.parentElement;
+            if (parent && parent !== card && parent.querySelectorAll('*').length <= 2) {
+              var pt = (parent.textContent || '').trim();
+              var et = (el.textContent || '').trim();
+              if (pt === et) node = parent;
+            }
+            if (node.hasAttribute(MARK)) continue;
+            node.setAttribute(MARK, '1');
+            if (card.parentNode) card.parentNode.insertBefore(node, card.nextSibling);
+            node.style.position = 'static';
+            node.style.display = 'block';
+            node.style.width = 'max-content';
+            node.style.margin = '12px auto 4px auto';
+            node.style.top = '';
+            node.style.left = '';
+            node.style.right = '';
+            node.style.bottom = '';
+            node.style.transform = '';
+            node.style.zIndex = '';
+            node.style.textAlign = 'center';
+          }
+        } catch (e) {}
+      }
+      try {
+        var obs = new MutationObserver(function() { tidy(); });
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+      } catch (e) {}
+      tidy();
+      setInterval(tidy, 1500);
+    })()
+    """
+
     static let adOverlayRemoverScript = """
     (function() {
       if (window.__mdmAdRemover) return;
@@ -3198,6 +3334,7 @@ struct BrowserWebView: UIViewRepresentable {
     @ObservedObject var session: BrowserSession
     var tabID: UUID
     var settings: BrowserSettings
+    var interfaceStyle: UIUserInterfaceStyle = .unspecified
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session, tabID: tabID) }
 
@@ -3208,6 +3345,7 @@ struct BrowserWebView: UIViewRepresentable {
             // hierarchy): re-attach the state observations, or progress /
             // loading / title / URL stop updating and the stop button
             // freezes on the X icon.
+            existing.overrideUserInterfaceStyle = interfaceStyle
             context.coordinator.observe(webView: existing)
             return existing
         }
@@ -3223,6 +3361,7 @@ struct BrowserWebView: UIViewRepresentable {
             config.processPool = WKProcessPool()
         }
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.overrideUserInterfaceStyle = interfaceStyle
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = settings.gestureEdgeSwipe
@@ -3276,6 +3415,12 @@ struct BrowserWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         session.applyScrollInsets()
+        // Theme changes reach the page through the web view's own
+        // interface style (see BrowserView's theme onChange, which
+        // also reloads so the page re-evaluates its color scheme).
+        if webView.overrideUserInterfaceStyle != interfaceStyle {
+            webView.overrideUserInterfaceStyle = interfaceStyle
+        }
         // Gesture toggles apply live (Reynard-style individual toggles).
         webView.allowsBackForwardNavigationGestures = settings.gestureEdgeSwipe
         if settings.gesturePullRefresh {
@@ -4070,7 +4215,7 @@ struct BrowserView: View {
                 Color.clear.ignoresSafeArea()
             ZStack {
                 if let tab = session.selectedTab {
-                    BrowserWebView(session: session, tabID: tab.id, settings: store.browserSettings)
+                    BrowserWebView(session: session, tabID: tab.id, settings: store.browserSettings, interfaceStyle: BrowserSession.webInterfaceStyle(for: store.settings.themeName))
                         .id(tab.id)
                 }
                 if session.selectedTab?.showsStartPage == true {
@@ -4239,6 +4384,13 @@ struct BrowserView: View {
             session.applyRulesAndScripts(settings: settings)
             session.applyMediaPlaybackSettings(settings)
             session.reload()
+        }
+        // Theme change: push the new color scheme to every web view
+        // and reload the open page so sites like Google re-evaluate
+        // prefers-color-scheme instead of keeping the old theme.
+        .onChange(of: store.settings.themeName) { _ in
+            session.applyWebInterfaceStyle(BrowserSession.webInterfaceStyle(for: store.settings.themeName))
+            if session.selectedTab?.showsStartPage != true { session.reload() }
         }
         // Save open tabs when the app backgrounds or the browser
         // closes, so a swipe-out-of-recents restart restores them.
