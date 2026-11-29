@@ -132,119 +132,119 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// can be switched off in AdBlock & Ekstensi like any other
     /// extension. Kept verbatim, header included.
     static let galleryUnlockSource = """
-// ==UserScript==
-// @name         iOS Safari Gallery Unlock v6 (Click Hijack + Capture Sweep)
-// @namespace    http://tampermonkey.net/
-// @version      6.0
-// @description  Mencegat .click() pada input file dan menghapus atribut capture dari DOM agar Safari iOS membuka galeri, bukan kamera
-// @match        *://10.128.4.218/*
-// @match        http://10.128.4.218:5000/inspection/*
-// @grant        none
-// @run-at       document-start
-// ==/UserScript==
+    // ==UserScript==
+    // @name         iOS Safari Gallery Unlock v6 (Click Hijack + Capture Sweep)
+    // @namespace    http://tampermonkey.net/
+    // @version      6.0
+    // @description  Mencegat .click() pada input file dan menghapus atribut capture dari DOM agar Safari iOS membuka galeri, bukan kamera
+    // @match        *://10.128.4.218/*
+    // @match        http://10.128.4.218:5000/inspection/*
+    // @grant        none
+    // @run-at       document-start
+    // ==/UserScript==
 
-(function() {
-    'use strict';
+    (function() {
+        'use strict';
 
-    // 1. Blokir properti .capture di semua level
-    const blockCaptureProp = (proto) => {
-        try {
-            Object.defineProperty(proto, 'capture', {
-                get: () => '',
-                set: () => {},
-                configurable: true
-            });
-        } catch (e) {}
-    };
-    blockCaptureProp(HTMLInputElement.prototype);
+        // 1. Blokir properti .capture di semua level
+        const blockCaptureProp = (proto) => {
+            try {
+                Object.defineProperty(proto, 'capture', {
+                    get: () => '',
+                    set: () => {},
+                    configurable: true
+                });
+            } catch (e) {}
+        };
+        blockCaptureProp(HTMLInputElement.prototype);
 
-    const origSetAttr = Element.prototype.setAttribute;
-    Element.prototype.setAttribute = function(name, val) {
-        if (name && name.toLowerCase() === 'capture') return;
-        return origSetAttr.apply(this, arguments);
-    };
+        const origSetAttr = Element.prototype.setAttribute;
+        Element.prototype.setAttribute = function(name, val) {
+            if (name && name.toLowerCase() === 'capture') return;
+            return origSetAttr.apply(this, arguments);
+        };
 
-    // 1b. Sapu atribut capture dari DOM: WebKit membaca atribut capture
-    // dari HTML-nya langsung, BUKAN dari properti JS di atas. Kalau
-    // halaman memakai <label> atau input ditekan langsung (bukan lewat
-    // .click() dari JS), penangkal di atas tidak jalan dan kamera
-    // langsung terbuka. Menghapus atributnya dari DOM menutup jalur itu.
-    // Vue me-render ulang input, jadi awasi juga perubahan DOM.
-    const sweepCapture = (root) => {
-        try {
-            const scope = root || document;
-            const inputs = scope.querySelectorAll ? scope.querySelectorAll('input[type="file"][capture]') : [];
-            for (const input of inputs) input.removeAttribute('capture');
-            if (root && root.tagName === 'INPUT' && root.type === 'file') root.removeAttribute('capture');
-        } catch (e) {}
-    };
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', () => sweepCapture(document));
-    } else {
-        sweepCapture(document);
-    }
-    if (window.MutationObserver && document.documentElement) {
-        const mo = new MutationObserver((mutations) => {
-            for (const m of mutations) {
-                if (m.type === 'attributes' && m.target) sweepCapture(m.target);
-                if (m.type === 'childList') {
-                    for (const node of m.addedNodes) {
-                        if (node.nodeType === 1) sweepCapture(node);
+        // 1b. Sapu atribut capture dari DOM: WebKit membaca atribut capture
+        // dari HTML-nya langsung, BUKAN dari properti JS di atas. Kalau
+        // halaman memakai <label> atau input ditekan langsung (bukan lewat
+        // .click() dari JS), penangkal di atas tidak jalan dan kamera
+        // langsung terbuka. Menghapus atributnya dari DOM menutup jalur itu.
+        // Vue me-render ulang input, jadi awasi juga perubahan DOM.
+        const sweepCapture = (root) => {
+            try {
+                const scope = root || document;
+                const inputs = scope.querySelectorAll ? scope.querySelectorAll('input[type="file"][capture]') : [];
+                for (const input of inputs) input.removeAttribute('capture');
+                if (root && root.tagName === 'INPUT' && root.type === 'file') root.removeAttribute('capture');
+            } catch (e) {}
+        };
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => sweepCapture(document));
+        } else {
+            sweepCapture(document);
+        }
+        if (window.MutationObserver && document.documentElement) {
+            const mo = new MutationObserver((mutations) => {
+                for (const m of mutations) {
+                    if (m.type === 'attributes' && m.target) sweepCapture(m.target);
+                    if (m.type === 'childList') {
+                        for (const node of m.addedNodes) {
+                            if (node.nodeType === 1) sweepCapture(node);
+                        }
                     }
                 }
-            }
-        });
-        mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['capture'] });
-    }
-
-    // 2. Bajak method .click() tepat saat JS web mencoba membuka kamera
-    const origClick = HTMLElement.prototype.click;
-    HTMLElement.prototype.click = function() {
-        if (this.tagName === 'INPUT' && this.type === 'file') {
-            this.removeAttribute('capture');
-
-            // Buat elemen input baru yang 100% bersih & tempel sementara ke body.
-            // Tetap di dalam viewport (1x1px, tak terlihat) agar panel
-            // pilih file WebKit selalu punya anchor yang valid.
-            const cleanInput = document.createElement('input');
-            cleanInput.type = 'file';
-            cleanInput.accept = this.accept || 'image/*';
-            if (this.multiple) cleanInput.multiple = true;
-            cleanInput.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;';
-
-            const originalInput = this;
-            cleanInput.addEventListener('change', function() {
-                try {
-                    Object.defineProperty(originalInput, 'files', {
-                        value: cleanInput.files,
-                        writable: true
-                    });
-                } catch (err) {}
-
-                // Teruskan event ke handler Vue/React web aslinya
-                originalInput.dispatchEvent(new Event('change', { bubbles: true }));
-                originalInput.dispatchEvent(new Event('input', { bubbles: true }));
-                if (typeof originalInput.onchange === 'function') {
-                    originalInput.onchange({ target: originalInput });
-                }
-                cleanInput.remove();
             });
-
-            document.body.appendChild(cleanInput);
-            return origClick.call(cleanInput);
+            mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['capture'] });
         }
-        return origClick.apply(this, arguments);
-    };
 
-    // 3. Indikator aktif
-    window.addEventListener('DOMContentLoaded', () => {
-        const badge = document.createElement('div');
-        badge.textContent = 'Gallery v6 Ready';
-        badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(255,149,0,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
-        document.body.appendChild(badge);
-        setTimeout(() => badge.remove(), 3000);
-    });
-})();
+        // 2. Bajak method .click() tepat saat JS web mencoba membuka kamera
+        const origClick = HTMLElement.prototype.click;
+        HTMLElement.prototype.click = function() {
+            if (this.tagName === 'INPUT' && this.type === 'file') {
+                this.removeAttribute('capture');
+
+                // Buat elemen input baru yang 100% bersih & tempel sementara ke body.
+                // Tetap di dalam viewport (1x1px, tak terlihat) agar panel
+                // pilih file WebKit selalu punya anchor yang valid.
+                const cleanInput = document.createElement('input');
+                cleanInput.type = 'file';
+                cleanInput.accept = this.accept || 'image/*';
+                if (this.multiple) cleanInput.multiple = true;
+                cleanInput.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+
+                const originalInput = this;
+                cleanInput.addEventListener('change', function() {
+                    try {
+                        Object.defineProperty(originalInput, 'files', {
+                            value: cleanInput.files,
+                            writable: true
+                        });
+                    } catch (err) {}
+
+                    // Teruskan event ke handler Vue/React web aslinya
+                    originalInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    originalInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    if (typeof originalInput.onchange === 'function') {
+                        originalInput.onchange({ target: originalInput });
+                    }
+                    cleanInput.remove();
+                });
+
+                document.body.appendChild(cleanInput);
+                return origClick.call(cleanInput);
+            }
+            return origClick.apply(this, arguments);
+        };
+
+        // 3. Indikator aktif
+        window.addEventListener('DOMContentLoaded', () => {
+            const badge = document.createElement('div');
+            badge.textContent = 'Gallery v6 Ready';
+            badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(255,149,0,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
+            document.body.appendChild(badge);
+            setTimeout(() => badge.remove(), 3000);
+        });
+    })();
     """
 
     static let builtins: [BrowserExtension] = [
