@@ -48,6 +48,16 @@ struct TeraboxError: LocalizedError {
 }
 
 final class TeraboxSession {
+    /// Host substrings of Terabox and its mirrors (terabox.com,
+    /// terabox.app, 1024terabox/1024tera, mirrobox, nephobox, dubox
+    /// and the other *box mirrors). Anything else is not a Terabox
+    /// share link — notably not dropbox.com, which also contains
+    /// "box" but is a different service.
+    private static let teraboxHosts = [
+        "terabox", "mirrobox", "1024tera", "nephobox", "dubox",
+        "4funbox", "terashare", "memorybox", "tibibox", "gibibox",
+        "pebibox", "fancybox", "freemb", "tera1024",
+    ]
     struct ParsedShare { let surl: String; let password: String?; let apiHost: String }
 
     private let userAgent: String
@@ -79,7 +89,7 @@ final class TeraboxSession {
     static func parseShareURL(_ raw: String) -> ParsedShare? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let url = URL(string: text), let host = url.host?.lowercased() else { return nil }
-        let isTeraboxHost = host.contains("terabox") || host.contains("mirrobox") || host.contains("1024tera") || host.contains("freemb")
+        let isTeraboxHost = Self.teraboxHosts.contains { host.contains($0) }
         guard isTeraboxHost else { return nil }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func queryValue(_ name: String) -> String? {
@@ -307,7 +317,7 @@ final class TeraboxSession {
 
     static func error(for json: [String: Any]) -> TeraboxError {
         let errno = intValue(json["errno"])
-        let showMsg = stringValue(json["show_msg"]) ?? ""
+        let showMsg = stringValue(json["show_msg"]) ?? stringValue(json["errmsg"]) ?? ""
         let message: String
         switch errno {
         case 105:
@@ -316,6 +326,14 @@ final class TeraboxSession {
             message = "Terabox belum tersedia di wilayah ini (errno 9000). Coba lewat VPN atau buka linknya di Browser."
         case 4000023:
             message = "Sesi Terabox kedaluwarsa (errno 4000023). Ulangi sekali lagi."
+        case 400210:
+            // Seen live on a real public video share when shorturlinfo
+            // is called without a session: Terabox wants an extra
+            // verification step. The client always fetches the WAP
+            // page first for its cookies/jsToken; if this still
+            // comes back, only the in-browser page (with its own
+            // session) can pass it.
+            message = "Terabox meminta verifikasi tambahan untuk link ini (errno 400210, need verify_v2). Buka linknya di tab Browser — kalau videonya bisa diputar di sana, salin linknya dari halaman itu dan ulangi di sini."
         case 2, -9:
             message = "Link ini butuh kode ekstraksi atau sudah kedaluwarsa (errno \(errno)). Isi kode ekstraksinya kalau ada."
         default:

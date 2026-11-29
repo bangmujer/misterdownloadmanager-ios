@@ -87,7 +87,19 @@ final class DownloadStore: ObservableObject {
             decoded.userAgentPreset = UserAgentPreset.mac.rawValue
             decoded.desktopMode = false
         }
+        // One-time builtin seeding: saved settings from before a
+        // builtin existed gain it (Gallery Unlock, added v0.6.129);
+        // the version marker keeps a deleted builtin deleted.
+        var seeded = false
+        if decoded.builtinSeedVersion < 1 {
+            for builtin in BrowserExtension.builtins where !decoded.extensions.contains(where: { $0.name == builtin.name }) {
+                decoded.extensions.append(builtin)
+            }
+            decoded.builtinSeedVersion = 1
+            seeded = true
+        }
         browserSettings = decoded
+        if seeded { saveBrowserSettings() }
     }
 
     /// Adds pasted/imported JS source as an extension, honouring the

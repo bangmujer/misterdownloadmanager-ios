@@ -119,6 +119,95 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         return (name, atStart, hasRunAt, matches, excludes)
     }
 
+    /// The user's own "iOS Safari Gallery Unlock v5" userscript
+    /// (pickfile.js), bundled so it never needs a manual import: it
+    /// hijacks .click() on file inputs, strips the `capture`
+    /// attribute, and swaps in a clean input so iOS Safari opens the
+    /// photo gallery instead of the camera. It only ever runs on the
+    /// user's LAN inspection app (see the @match lines), and it can
+    /// be switched off in AdBlock & Ekstensi like any other
+    /// extension. Kept verbatim, header included.
+    static let galleryUnlockSource = """
+    // ==UserScript==
+    // @name         iOS Safari Gallery Unlock v5 (Click Hijack)
+    // @namespace    http://tampermonkey.net/
+    // @version      5.0
+    // @description  Mencegat .click() pada input file di memori dan menggantinya di Safari iOS
+    // @match        *://10.128.4.218/*
+    // @match        http://10.128.4.218:5000/inspection/*
+    // @grant        none
+    // @run-at       document-start
+    // ==/UserScript==
+
+    (function() {
+        'use strict';
+
+        // 1. Blokir properti .capture di semua level
+        const blockCaptureProp = (proto) => {
+            try {
+                Object.defineProperty(proto, 'capture', {
+                    get: () => '',
+                    set: () => {},
+                    configurable: true
+                });
+            } catch (e) {}
+        };
+        blockCaptureProp(HTMLInputElement.prototype);
+
+        const origSetAttr = Element.prototype.setAttribute;
+        Element.prototype.setAttribute = function(name, val) {
+            if (name && name.toLowerCase() === 'capture') return;
+            return origSetAttr.apply(this, arguments);
+        };
+
+        // 2. Bajak method .click() tepat saat JS web mencoba membuka kamera
+        const origClick = HTMLElement.prototype.click;
+        HTMLElement.prototype.click = function() {
+            if (this.tagName === 'INPUT' && this.type === 'file') {
+                this.removeAttribute('capture');
+
+                // Buat elemen input baru yang 100% bersih & tempel sementara ke body
+                const cleanInput = document.createElement('input');
+                cleanInput.type = 'file';
+                cleanInput.accept = this.accept || 'image/*';
+                if (this.multiple) cleanInput.multiple = true;
+                cleanInput.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+
+                const originalInput = this;
+                cleanInput.addEventListener('change', function() {
+                    try {
+                        Object.defineProperty(originalInput, 'files', {
+                            value: cleanInput.files,
+                            writable: true
+                        });
+                    } catch (err) {}
+
+                    // Teruskan event ke handler Vue/React web aslinya
+                    originalInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    originalInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    if (typeof originalInput.onchange === 'function') {
+                        originalInput.onchange({ target: originalInput });
+                    }
+                    cleanInput.remove();
+                });
+
+                document.body.appendChild(cleanInput);
+                return origClick.call(cleanInput);
+            }
+            return origClick.apply(this, arguments);
+        };
+
+        // 3. Indikator aktif
+        window.addEventListener('DOMContentLoaded', () => {
+            const badge = document.createElement('div');
+            badge.textContent = 'Gallery v5 Ready';
+            badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(255,149,0,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
+            document.body.appendChild(badge);
+            setTimeout(() => badge.remove(), 3000);
+        });
+    })();
+    """
+
     static let builtins: [BrowserExtension] = [
         BrowserExtension(
             name: "Hide cookie banners",
@@ -129,6 +218,13 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
             name: "Remove full-screen overlays",
             source: "(() => { document.querySelectorAll('*').forEach(el => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); if (s.position === 'fixed' && r.height > window.innerHeight * 0.5) { el.style.display = 'none'; } }); })();",
             enabled: false
+        ),
+        BrowserExtension(
+            name: "Gallery Unlock (Pick File)",
+            source: BrowserExtension.galleryUnlockSource,
+            enabled: true,
+            atDocumentStart: true,
+            matches: ["*://10.128.4.218/*", "http://10.128.4.218:5000/inspection/*"]
         ),
     ]
 }
@@ -154,6 +250,11 @@ struct BrowserSettings: Codable {
     var customBlockFilters: [String] = ["||doubleclick.net", "||googlesyndication.com", "*popunder*", "*pop-up*"]
     var customAllowFilters: [String] = []
     var extensions: [BrowserExtension] = BrowserExtension.builtins
+    /// Builtin-extension seeding marker. 0 = saved settings predate
+    /// builtin seeding: loadBrowserSettings appends any builtin
+    /// missing by name once, then stores 1, so a builtin the user
+    /// deletes stays deleted instead of resurrecting every launch.
+    var builtinSeedVersion: Int = 0
     var homePage: String = "https://www.google.com"
     var desktopMode: Bool = false
     // Kept only so saved settings from the old "Desktop site" switch still
