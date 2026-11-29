@@ -258,7 +258,7 @@ struct SettingsView: View {
                     Picker("Language", selection: $store.settings.language) {
                         Text("English").tag("en"); Text("Bahasa Indonesia").tag("id"); Text("العربية (RTL)").tag("ar"); Text("Français").tag("fr"); Text("Deutsch").tag("de"); Text("日本語").tag("ja")
                     }
-                    Text("The main UI follows the Language choice (Indonesian and English). Some deep or technical screens are still English; more strings are translated over time.").font(.caption).foregroundStyle(.secondary)
+                    Text("The main UI follows the Language choice. Some deep or technical screens are still English; more strings are translated over time.").font(.caption).foregroundStyle(.secondary)
                     HStack { Text("Interface scale"); Slider(value: $store.settings.interfaceScale, in: 0.8...2.0, step: 0.1); Text("\(Int(store.settings.interfaceScale * 100))%") }
                 }
                 Section("Notifications & Clipboard") {

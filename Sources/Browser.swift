@@ -938,10 +938,8 @@ struct BrowserTabState: Identifiable {
     var lastUsedAt: Date = Date()
     /// NSURLError code of the last main-frame load failure, or nil
     /// when the tab loaded fine. Only the code is stored: the view
-    /// renders the message in the app's language (Indonesian when
-    /// the language setting is "id", English otherwise — the same
-    /// two languages the string catalog covers). Shown as a banner
-    /// over the address pill — without it a DNS-blocked page just
+    /// renders the message in the language selected in Settings
+    /// (id/en/ar/fr/de/ja). Shown as a banner over the address pill — without it a DNS-blocked page just
     /// sits there blank with no explanation at all.
     var loadErrorCode: Int? = nil
     /// HTTP error status of the last main-frame response (404, 403,
@@ -5193,22 +5191,23 @@ struct BrowserView: View {
     /// or the user dismisses it — a 3-second toast would vanish
     /// before anyone could read why the page is blank.
     private func loadErrorBanner(tab: BrowserTabState, code: Int) -> some View {
-        let indonesian = store.settings.language == "id"
+        let language = store.settings.language
+        let labels = errorUILabels(language: language)
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .font(.title3)
             VStack(alignment: .leading, spacing: 4) {
-                Text(indonesian ? "Halaman tidak dapat dibuka" : "This page couldn't be opened")
+                Text(labels.bannerTitle)
                     .font(.subheadline.weight(.semibold))
-                Text(loadErrorMessage(code: code, indonesian: indonesian))
+                Text(loadErrorMessage(code: code, language: language))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button(indonesian ? "Muat Ulang" : "Reload") { session.reload() }
+                    Button(labels.reload) { session.reload() }
                         .buttonStyle(.borderedProminent)
-                    Button(indonesian ? "Tutup" : "Dismiss") { session.clearLoadError(for: tab.id) }
+                    Button(labels.dismiss) { session.clearLoadError(for: tab.id) }
                         .buttonStyle(.bordered)
                 }
                 .padding(.top, 2)
@@ -5220,36 +5219,92 @@ struct BrowserView: View {
         .padding(.horizontal, 12)
     }
 
-    /// Plain-language reason for a load failure, in the app's
-    /// language. The DNS wording stays hedged in both languages:
-    /// the app cannot prove a DNS filter blocked the host.
-    private func loadErrorMessage(code: Int, indonesian: Bool) -> String {
+    /// Button labels and the banner title for the error screens, in
+    /// the language selected in Settings. Unknown language codes
+    /// fall back to English — the same fallback the string catalog
+    /// gives the rest of the UI.
+    private func errorUILabels(language: String) -> (reload: String, dismiss: String, back: String, original: String, bannerTitle: String) {
+        let table: [String: (String, String, String, String, String)] = [
+            "id": ("Muat Ulang", "Tutup", "Kembali", "Lihat halaman asli", "Halaman tidak dapat dibuka"),
+            "ar": ("إعادة تحميل", "إغلاق", "رجوع", "عرض الصفحة الأصلية", "تعذّر فتح هذه الصفحة"),
+            "fr": ("Recharger", "Fermer", "Retour", "Voir la page d'origine", "Cette page n'a pas pu s'ouvrir"),
+            "de": ("Neu laden", "Schließen", "Zurück", "Originalseite anzeigen", "Diese Seite konnte nicht geöffnet werden"),
+            "ja": ("再読み込み", "閉じる", "戻る", "元のページを表示", "このページを開けませんでした"),
+        ]
+        let t = table[language] ?? ("Reload", "Dismiss", "Back", "View original page", "This page couldn't be opened")
+        return (t.0, t.1, t.2, t.3, t.4)
+    }
+
+    /// Plain-language reason for a load failure, in the language
+    /// selected in Settings. The DNS wording stays hedged in every
+    /// language: the app cannot prove a DNS filter blocked the host.
+    private func loadErrorMessage(code: Int, language: String) -> String {
+        let category: String
         switch code {
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            return indonesian
-                ? "Host tidak ditemukan. Alamatnya mungkin salah eja, atau DNS yang aktif (mis. AdGuard) memblokir alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang."
-                : "Host not found. The address may be misspelled, or the active DNS (e.g. AdGuard) may be blocking this address. Try turning off DNS/AdGuard, then reload."
+            category = "host"
         case NSURLErrorCannotConnectToHost:
-            return indonesian
-                ? "Tidak dapat terhubung ke server. Server tidak menjawab, atau DNS yang aktif (mis. AdGuard) menghalangi alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang."
-                : "Couldn't connect to the server. The server isn't responding, or the active DNS (e.g. AdGuard) is blocking this address. Try turning off DNS/AdGuard, then reload."
+            category = "connect"
         case NSURLErrorNotConnectedToInternet:
-            return indonesian
-                ? "Tidak ada koneksi internet. Periksa Wi-Fi atau data seluler, lalu muat ulang."
-                : "No internet connection. Check Wi-Fi or mobile data, then reload."
+            category = "offline"
         case NSURLErrorTimedOut:
-            return indonesian
-                ? "Waktu memuat habis. Server lambat atau tidak merespons — coba muat ulang."
-                : "Loading timed out. The server is slow or not responding — try reloading."
+            category = "timeout"
         case -1200, -1201, -1202, -1203, -1204, -1205, -1206:
-            return indonesian
-                ? "Koneksi tidak aman: sertifikat situs tidak dapat diverifikasi. Periksa tanggal dan waktu perangkat, atau coba jaringan lain (DNS/proxy bisa ikut campur)."
-                : "Connection not secure: the site's certificate couldn't be verified. Check the device date and time, or try another network (DNS/proxy can interfere)."
+            category = "ssl"
         default:
-            return indonesian
-                ? "Halaman gagal dimuat. Periksa alamat dan koneksi, lalu coba muat ulang."
-                : "The page failed to load. Check the address and your connection, then try reloading."
+            category = "default"
         }
+        let table: [String: [String: String]] = [
+            "id": [
+                "host": "Host tidak ditemukan. Alamatnya mungkin salah eja, atau DNS yang aktif (mis. AdGuard) memblokir alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang.",
+                "connect": "Tidak dapat terhubung ke server. Server tidak menjawab, atau DNS yang aktif (mis. AdGuard) menghalangi alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang.",
+                "offline": "Tidak ada koneksi internet. Periksa Wi-Fi atau data seluler, lalu muat ulang.",
+                "timeout": "Waktu memuat habis. Server lambat atau tidak merespons — coba muat ulang.",
+                "ssl": "Koneksi tidak aman: sertifikat situs tidak dapat diverifikasi. Periksa tanggal dan waktu perangkat, atau coba jaringan lain (DNS/proxy bisa ikut campur).",
+                "default": "Halaman gagal dimuat. Periksa alamat dan koneksi, lalu coba muat ulang.",
+            ],
+            "ar": [
+                "host": "تعذّر العثور على المضيف. قد يكون العنوان مكتوبًا بشكل خاطئ، أو أن DNS النشط (مثل AdGuard) يحظر هذا العنوان. جرّب إيقاف DNS/AdGuard ثم أعد التحميل.",
+                "connect": "تعذّر الاتصال بالخادم. الخادم لا يستجيب، أو أن DNS النشط (مثل AdGuard) يحظر هذا العنوان. جرّب إيقاف DNS/AdGuard ثم أعد التحميل.",
+                "offline": "لا يوجد اتصال بالإنترنت. تحقق من Wi-Fi أو بيانات الجوال ثم أعد التحميل.",
+                "timeout": "انتهت مهلة التحميل. الخادم بطيء أو لا يستجيب — جرّب إعادة التحميل.",
+                "ssl": "الاتصال غير آمن: تعذّر التحقق من شهادة الموقع. تحقق من تاريخ الجهاز ووقته، أو جرّب شبكة أخرى (قد يتدخل DNS/الوكيل).",
+                "default": "تعذّر تحميل الصفحة. تحقق من العنوان والاتصال ثم جرّب إعادة التحميل.",
+            ],
+            "fr": [
+                "host": "Hôte introuvable. L'adresse est peut-être mal orthographiée, ou le DNS actif (ex. AdGuard) bloque cette adresse. Essayez de désactiver DNS/AdGuard, puis rechargez.",
+                "connect": "Impossible de se connecter au serveur. Le serveur ne répond pas, ou le DNS actif (ex. AdGuard) bloque cette adresse. Essayez de désactiver DNS/AdGuard, puis rechargez.",
+                "offline": "Pas de connexion Internet. Vérifiez le Wi-Fi ou les données mobiles, puis rechargez.",
+                "timeout": "Délai de chargement dépassé. Le serveur est lent ou ne répond pas — essayez de recharger.",
+                "ssl": "Connexion non sécurisée : le certificat du site n'a pas pu être vérifié. Vérifiez la date et l'heure de l'appareil, ou essayez un autre réseau (DNS/proxy peut interférer).",
+                "default": "La page n'a pas pu se charger. Vérifiez l'adresse et votre connexion, puis réessayez.",
+            ],
+            "de": [
+                "host": "Host nicht gefunden. Die Adresse ist möglicherweise falsch geschrieben, oder das aktive DNS (z. B. AdGuard) blockiert diese Adresse. Versuche, DNS/AdGuard auszuschalten und dann neu zu laden.",
+                "connect": "Verbindung zum Server nicht möglich. Der Server antwortet nicht, oder das aktive DNS (z. B. AdGuard) blockiert diese Adresse. Versuche, DNS/AdGuard auszuschalten und dann neu zu laden.",
+                "offline": "Keine Internetverbindung. Prüfe WLAN oder mobile Daten und lade dann neu.",
+                "timeout": "Laden hat zu lange gedauert. Der Server ist langsam oder antwortet nicht — versuche, neu zu laden.",
+                "ssl": "Verbindung nicht sicher: Das Zertifikat der Website konnte nicht überprüft werden. Prüfe Datum und Uhrzeit des Geräts oder versuche ein anderes Netzwerk (DNS/Proxy kann stören).",
+                "default": "Die Seite konnte nicht geladen werden. Prüfe Adresse und Verbindung und versuche es dann erneut.",
+            ],
+            "ja": [
+                "host": "ホストが見つかりません。アドレスの綴りが間違っているか、有効なDNS（AdGuardなど）がこのアドレスをブロックしている可能性があります。DNS/AdGuardをオフにしてから再読み込みしてみてください。",
+                "connect": "サーバーに接続できません。サーバーが応答しないか、有効なDNS（AdGuardなど）がこのアドレスをブロックしています。DNS/AdGuardをオフにしてから再読み込みしてみてください。",
+                "offline": "インターネットに接続していません。Wi-Fiまたはモバイルデータを確認してから再読み込みしてください。",
+                "timeout": "読み込みがタイムアウトしました。サーバーが遅いか応答していません — 再読み込みしてみてください。",
+                "ssl": "接続が安全ではありません。サイトの証明書を確認できませんでした。デバイスの日付と時刻を確認するか、別のネットワークを試してください（DNS/プロキシが影響する場合があります）。",
+                "default": "ページを読み込めませんでした。アドレスと接続を確認してから、もう一度試してください。",
+            ],
+            "en": [
+                "host": "Host not found. The address may be misspelled, or the active DNS (e.g. AdGuard) may be blocking this address. Try turning off DNS/AdGuard, then reload.",
+                "connect": "Couldn't connect to the server. The server isn't responding, or the active DNS (e.g. AdGuard) is blocking this address. Try turning off DNS/AdGuard, then reload.",
+                "offline": "No internet connection. Check Wi-Fi or mobile data, then reload.",
+                "timeout": "Loading timed out. The server is slow or not responding — try reloading.",
+                "ssl": "Connection not secure: the site's certificate couldn't be verified. Check the device date and time, or try another network (DNS/proxy can interfere).",
+                "default": "The page failed to load. Check the address and your connection, then try reloading.",
+            ],
+        ]
+        return table[language]?[category] ?? table["en"]![category]!
     }
 
     /// The app's own error page for HTTP error statuses, in the
@@ -5262,8 +5317,9 @@ struct BrowserView: View {
     /// re-checks the status and brings the view back if the error
     /// persists.
     private func httpErrorView(tab: BrowserTabState, code: Int) -> some View {
-        let indonesian = store.settings.language == "id"
-        let info = httpErrorInfo(for: code, indonesian: indonesian)
+        let language = store.settings.language
+        let labels = errorUILabels(language: language)
+        let info = httpErrorInfo(for: code, language: language)
         return ZStack {
             Color.mdmBackground.ignoresSafeArea()
             VStack {
@@ -5316,15 +5372,15 @@ struct BrowserView: View {
                             .background(Color.mdmSurfaceMuted, in: Capsule())
                     }
                     HStack(spacing: 12) {
-                        Button(indonesian ? "Muat Ulang" : "Reload") { session.reload() }
+                        Button(labels.reload) { session.reload() }
                             .buttonStyle(.borderedProminent)
                         if tab.canGoBack {
-                            Button(indonesian ? "Kembali" : "Back") { session.goBack() }
+                            Button(labels.back) { session.goBack() }
                                 .buttonStyle(.bordered)
                         }
                     }
                     .padding(.top, 4)
-                    Button(indonesian ? "Lihat halaman asli" : "View original page") { session.clearHTTPError(for: tab.id) }
+                    Button(labels.original) { session.clearHTTPError(for: tab.id) }
                         .font(.subheadline)
                         .foregroundStyle(Color.mdmAccent)
                 }
@@ -5337,50 +5393,117 @@ struct BrowserView: View {
     }
 
     /// Title, message and icon for an HTTP error status, in the
-    /// app's language (Indonesian when the language setting is
-    /// "id", English otherwise — the two languages the string
-    /// catalog covers).
-    private func httpErrorInfo(for code: Int, indonesian: Bool) -> (title: String, message: String, icon: String) {
-        let idTexts: [Int: (String, String)] = [
-            400: ("Permintaan buruk", "Server tidak memahami permintaan ini. Coba periksa alamatnya, lalu muat ulang."),
-            401: ("Perlu masuk dulu", "Halaman ini memerlukan login. Masuk dulu di situsnya, lalu coba lagi."),
-            403: ("Akses ditolak", "Server menolak permintaan ini. Halaman ini mungkin butuh izin khusus atau diblokir untuk lokasimu."),
-            404: ("Halaman tidak ditemukan", "Alamat ini tidak ada di server — mungkin sudah dipindah, diganti nama, atau dihapus. Periksa ejaan alamatnya."),
-            405: ("Metode tidak diizinkan", "Alamat ini tidak menerima cara akses ini. Biasanya terjadi pada tautan atau formulir yang sudah kedaluwarsa."),
-            408: ("Server kehabisan waktu", "Server terlalu lama merespons. Periksa koneksimu, lalu muat ulang."),
-            410: ("Halaman sudah dihapus", "Halaman ini sudah dihapus permanen dari server dan tidak akan kembali."),
-            429: ("Terlalu banyak permintaan", "Kamu mengirim terlalu banyak permintaan dalam waktu singkat. Tunggu sebentar, lalu muat ulang."),
-            500: ("Server bermasalah", "Ini masalah di sisi server, bukan di HP-mu. Coba muat ulang sebentar lagi."),
-            502: ("Gateway buruk", "Server perantara gagal mendapatkan jawaban dari server aslinya. Coba muat ulang sebentar lagi."),
-            503: ("Layanan tidak tersedia", "Server sedang perawatan atau kewalahan. Coba lagi sebentar lagi."),
-            504: ("Gateway kehabisan waktu", "Server perantara menunggu terlalu lama. Coba muat ulang sebentar lagi."),
+    /// language selected in Settings (id/en/ar/fr/de/ja — the
+    /// languages in the picker; anything else falls back to English).
+    private func httpErrorInfo(for code: Int, language: String) -> (title: String, message: String, icon: String) {
+        let table: [String: [Int: (String, String)]] = [
+            "id": [
+                400: ("Permintaan buruk", "Server tidak memahami permintaan ini. Coba periksa alamatnya, lalu muat ulang."),
+                401: ("Perlu masuk dulu", "Halaman ini memerlukan login. Masuk dulu di situsnya, lalu coba lagi."),
+                403: ("Akses ditolak", "Server menolak permintaan ini. Halaman ini mungkin butuh izin khusus atau diblokir untuk lokasimu."),
+                404: ("Halaman tidak ditemukan", "Alamat ini tidak ada di server — mungkin sudah dipindah, diganti nama, atau dihapus. Periksa ejaan alamatnya."),
+                405: ("Metode tidak diizinkan", "Alamat ini tidak menerima cara akses ini. Biasanya terjadi pada tautan atau formulir yang sudah kedaluwarsa."),
+                408: ("Server kehabisan waktu", "Server terlalu lama merespons. Periksa koneksimu, lalu muat ulang."),
+                410: ("Halaman sudah dihapus", "Halaman ini sudah dihapus permanen dari server dan tidak akan kembali."),
+                429: ("Terlalu banyak permintaan", "Kamu mengirim terlalu banyak permintaan dalam waktu singkat. Tunggu sebentar, lalu muat ulang."),
+                500: ("Server bermasalah", "Ini masalah di sisi server, bukan di HP-mu. Coba muat ulang sebentar lagi."),
+                502: ("Gateway buruk", "Server perantara gagal mendapatkan jawaban dari server aslinya. Coba muat ulang sebentar lagi."),
+                503: ("Layanan tidak tersedia", "Server sedang perawatan atau kewalahan. Coba lagi sebentar lagi."),
+                504: ("Gateway kehabisan waktu", "Server perantara menunggu terlalu lama. Coba muat ulang sebentar lagi."),
+            ],
+            "ar": [
+                400: ("طلب غير صالح", "لم يفهم الخادم هذا الطلب. تحقق من العنوان ثم أعد التحميل."),
+                401: ("يلزم تسجيل الدخول", "تتطلب هذه الصفحة تسجيل الدخول. سجّل الدخول في الموقع أولًا ثم حاول مجددًا."),
+                403: ("تم رفض الوصول", "رفض الخادم هذا الطلب. قد تحتاج هذه الصفحة إلى إذن خاص أو تكون محظورة في موقعك."),
+                404: ("الصفحة غير موجودة", "هذا العنوان غير موجود على الخادم — ربما نُقل أو أعيدت تسميته أو حُذف. تحقق من كتابة العنوان."),
+                405: ("الطريقة غير مسموح بها", "هذا العنوان لا يقبل طريقة الوصول هذه. يحدث هذا عادة مع روابط أو نماذج منتهية الصلاحية."),
+                408: ("انتهت مهلة الخادم", "استغرق الخادم وقتًا طويلًا للرد. تحقق من اتصالك ثم أعد التحميل."),
+                410: ("تمت إزالة الصفحة", "أُزيلت هذه الصفحة نهائيًا من الخادم ولن تعود."),
+                429: ("طلبات كثيرة جدًا", "أرسلت طلبات كثيرة جدًا في وقت قصير. انتظر قليلًا ثم أعد التحميل."),
+                500: ("خطأ في الخادم", "هذه مشكلة من جهة الخادم وليست من هاتفك. جرّب إعادة التحميل بعد قليل."),
+                502: ("بوابة سيئة", "فشل الخادم الوسيط في الحصول على إجابة من الخادم الأصلي. جرّب إعادة التحميل بعد قليل."),
+                503: ("الخدمة غير متوفرة", "الخادم قيد الصيانة أو مثقل بالطلبات. حاول مجددًا بعد قليل."),
+                504: ("انتهت مهلة البوابة", "انتظر الخادم الوسيط وقتًا طويلًا جدًا. جرّب إعادة التحميل."),
+            ],
+            "fr": [
+                400: ("Requête incorrecte", "Le serveur n'a pas compris cette requête. Vérifiez l'adresse, puis rechargez."),
+                401: ("Connexion requise", "Cette page exige une connexion. Connectez-vous d'abord sur le site, puis réessayez."),
+                403: ("Accès refusé", "Le serveur a refusé cette requête. Cette page nécessite peut-être une autorisation spéciale ou est bloquée pour votre région."),
+                404: ("Page introuvable", "Cette adresse n'existe pas sur le serveur — elle a peut-être été déplacée, renommée ou supprimée. Vérifiez l'orthographe de l'adresse."),
+                405: ("Méthode non autorisée", "Cette adresse n'accepte pas ce type d'accès. Cela arrive en général avec des liens ou des formulaires expirés."),
+                408: ("Le serveur a expiré", "Le serveur a mis trop de temps à répondre. Vérifiez votre connexion, puis rechargez."),
+                410: ("Page supprimée", "Cette page a été définitivement supprimée du serveur et ne reviendra pas."),
+                429: ("Trop de requêtes", "Vous avez envoyé trop de requêtes en peu de temps. Attendez un moment, puis rechargez."),
+                500: ("Erreur du serveur", "C'est un problème côté serveur, pas de votre téléphone. Réessayez dans un moment."),
+                502: ("Mauvaise passerelle", "Le serveur proxy n'a pas obtenu de réponse du serveur d'origine. Réessayez dans un moment."),
+                503: ("Service indisponible", "Le serveur est en maintenance ou surchargé. Réessayez dans un moment."),
+                504: ("Délai de passerelle dépassé", "Le serveur proxy a attendu trop longtemps. Essayez de recharger."),
+            ],
+            "de": [
+                400: ("Ungültige Anfrage", "Der Server hat diese Anfrage nicht verstanden. Prüfe die Adresse und lade dann neu."),
+                401: ("Anmeldung erforderlich", "Diese Seite erfordert eine Anmeldung. Melde dich zuerst auf der Website an und versuche es dann erneut."),
+                403: ("Zugriff verweigert", "Der Server hat diese Anfrage abgelehnt. Diese Seite benötigt möglicherweise eine besondere Berechtigung oder ist für deinen Standort gesperrt."),
+                404: ("Seite nicht gefunden", "Diese Adresse existiert nicht auf dem Server — sie wurde möglicherweise verschoben, umbenannt oder gelöscht. Prüfe die Schreibweise der Adresse."),
+                405: ("Methode nicht erlaubt", "Diese Adresse akzeptiert diese Art des Zugriffs nicht. Das passiert meist bei abgelaufenen Links oder Formularen."),
+                408: ("Server-Zeitüberschreitung", "Der Server hat zu lange für eine Antwort gebraucht. Prüfe deine Verbindung und lade dann neu."),
+                410: ("Seite entfernt", "Diese Seite wurde endgültig vom Server entfernt und kommt nicht zurück."),
+                429: ("Zu viele Anfragen", "Du hast in kurzer Zeit zu viele Anfragen gesendet. Warte einen Moment und lade dann neu."),
+                500: ("Serverfehler", "Das ist ein Problem auf Serverseite, nicht an deinem Telefon. Versuche es in Kürze erneut."),
+                502: ("Fehlerhaftes Gateway", "Der Proxy-Server hat keine Antwort vom Ursprungsserver erhalten. Versuche es in Kürze erneut."),
+                503: ("Dienst nicht verfügbar", "Der Server wird gewartet oder ist überlastet. Versuche es in Kürze erneut."),
+                504: ("Gateway-Zeitüberschreitung", "Der Proxy-Server hat zu lange gewartet. Versuche, neu zu laden."),
+            ],
+            "ja": [
+                400: ("不正なリクエスト", "サーバーがこのリクエストを理解できませんでした。アドレスを確認してから再読み込みしてください。"),
+                401: ("ログインが必要です", "このページにはログインが必要です。まずサイトにログインしてから、もう一度お試しください。"),
+                403: ("アクセスが拒否されました", "サーバーがこのリクエストを拒否しました。このページには特別な権限が必要か、お住まいの地域でブロックされている可能性があります。"),
+                404: ("ページが見つかりません", "このアドレスはサーバーに存在しません — 移動・名前変更・削除された可能性があります。アドレスの綴りを確認してください。"),
+                405: ("メソッドは許可されていません", "このアドレスはこの種のアクセスを受け付けません。通常、期限切れのリンクやフォームで発生します。"),
+                408: ("サーバーがタイムアウトしました", "サーバーの応答に時間がかかりすぎました。接続を確認してから再読み込みしてください。"),
+                410: ("ページは削除されました", "このページはサーバーから完全に削除され、戻ってきません。"),
+                429: ("リクエストが多すぎます", "短時間にリクエストを送りすぎました。少し待ってから再読み込みしてください。"),
+                500: ("サーバーエラー", "これはお使いの端末ではなくサーバー側の問題です。しばらくしてから再読み込みしてみてください。"),
+                502: ("不正なゲートウェイ", "プロキシサーバーが元のサーバーから回答を得られませんでした。しばらくしてから再読み込みしてみてください。"),
+                503: ("サービスを利用できません", "サーバーはメンテナンス中か過負荷状態です。しばらくしてからもう一度お試しください。"),
+                504: ("ゲートウェイがタイムアウトしました", "プロキシサーバーの待機時間が長すぎました。再読み込みしてみてください。"),
+            ],
+            "en": [
+                400: ("Bad request", "The server didn't understand this request. Check the address, then reload."),
+                401: ("Sign-in required", "This page requires you to sign in. Sign in on the site first, then try again."),
+                403: ("Access denied", "The server refused this request. This page may need special permission or be blocked for your location."),
+                404: ("Page not found", "This address doesn't exist on the server — it may have been moved, renamed, or deleted. Check the spelling of the address."),
+                405: ("Method not allowed", "This address doesn't accept this kind of access. This usually happens with expired links or forms."),
+                408: ("Server timed out", "The server took too long to respond. Check your connection, then reload."),
+                410: ("Page removed", "This page has been permanently removed from the server and won't be back."),
+                429: ("Too many requests", "You sent too many requests in a short time. Wait a moment, then reload."),
+                500: ("Server error", "This is a problem on the server's side, not your phone. Try reloading in a bit."),
+                502: ("Bad gateway", "The proxy server failed to get an answer from the origin server. Try reloading in a bit."),
+                503: ("Service unavailable", "The server is under maintenance or overloaded. Try again in a bit."),
+                504: ("Gateway timed out", "The proxy server waited too long. Try reloading in a bit."),
+            ],
         ]
-        let enTexts: [Int: (String, String)] = [
-            400: ("Bad request", "The server didn't understand this request. Check the address, then reload."),
-            401: ("Sign-in required", "This page requires you to sign in. Sign in on the site first, then try again."),
-            403: ("Access denied", "The server refused this request. This page may need special permission or be blocked for your location."),
-            404: ("Page not found", "This address doesn't exist on the server — it may have been moved, renamed, or deleted. Check the spelling of the address."),
-            405: ("Method not allowed", "This address doesn't accept this kind of access. This usually happens with expired links or forms."),
-            408: ("Server timed out", "The server took too long to respond. Check your connection, then reload."),
-            410: ("Page removed", "This page has been permanently removed from the server and won't be back."),
-            429: ("Too many requests", "You sent too many requests in a short time. Wait a moment, then reload."),
-            500: ("Server error", "This is a problem on the server's side, not your phone. Try reloading in a bit."),
-            502: ("Bad gateway", "The proxy server failed to get an answer from the origin server. Try reloading in a bit."),
-            503: ("Service unavailable", "The server is under maintenance or overloaded. Try again in a bit."),
-            504: ("Gateway timed out", "The proxy server waited too long. Try reloading in a bit."),
-        ]
-        let texts = indonesian ? idTexts : enTexts
+        let texts = table[language] ?? table["en"]!
         if let pair = texts[code] {
             return (pair.0, pair.1, httpErrorIcon(for: code))
         }
         if code >= 500 {
-            return indonesian
-                ? ("Server bermasalah", "Server mengembalikan kode galat \(code). Coba muat ulang sebentar lagi.", "server.rack")
-                : ("Server error", "The server returned error code \(code). Try reloading in a bit.", "server.rack")
+            switch language {
+            case "id": return ("Server bermasalah", "Server mengembalikan kode galat \(code). Coba muat ulang sebentar lagi.", "server.rack")
+            case "ar": return ("خطأ في الخادم", "أعاد الخادم رمز الخطأ \(code). جرّب إعادة التحميل بعد قليل.", "server.rack")
+            case "fr": return ("Erreur du serveur", "Le serveur a renvoyé le code d'erreur \(code). Réessayez dans un moment.", "server.rack")
+            case "de": return ("Serverfehler", "Der Server hat den Fehlercode \(code) zurückgegeben. Versuche es in Kürze erneut.", "server.rack")
+            case "ja": return ("サーバーエラー", "サーバーがエラーコード \(code) を返しました。しばらくしてから再読み込みしてみてください。", "server.rack")
+            default: return ("Server error", "The server returned error code \(code). Try reloading in a bit.", "server.rack")
+            }
         }
-        return indonesian
-            ? ("Halaman tidak dapat ditampilkan", "Server mengembalikan kode galat \(code). Periksa alamatnya, lalu coba lagi.", "exclamationmark.triangle.fill")
-            : ("Page can't be shown", "The server returned error code \(code). Check the address, then try again.", "exclamationmark.triangle.fill")
+        switch language {
+        case "id": return ("Halaman tidak dapat ditampilkan", "Server mengembalikan kode galat \(code). Periksa alamatnya, lalu coba lagi.", "exclamationmark.triangle.fill")
+        case "ar": return ("تعذّر عرض الصفحة", "أعاد الخادم رمز الخطأ \(code). تحقق من العنوان ثم حاول مجددًا.", "exclamationmark.triangle.fill")
+        case "fr": return ("La page ne peut pas s'afficher", "Le serveur a renvoyé le code d'erreur \(code). Vérifiez l'adresse, puis réessayez.", "exclamationmark.triangle.fill")
+        case "de": return ("Seite kann nicht angezeigt werden", "Der Server hat den Fehlercode \(code) zurückgegeben. Prüfe die Adresse und versuche es dann erneut.", "exclamationmark.triangle.fill")
+        case "ja": return ("ページを表示できません", "サーバーがエラーコード \(code) を返しました。アドレスを確認してから、もう一度お試しください。", "exclamationmark.triangle.fill")
+        default: return ("Page can't be shown", "The server returned error code \(code). Check the address, then try again.", "exclamationmark.triangle.fill")
+        }
     }
 
     private func httpErrorIcon(for code: Int) -> String {
