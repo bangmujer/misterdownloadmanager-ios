@@ -345,6 +345,71 @@ enum MediaDetector {
         seen[url] = true;
         out.push({kind: kind, url: url, label: label || '', thumb: thumb || ''});
       }
+      // YouTube, yt-dlp-style outcome via the page's own player:
+      // yt-dlp itself solves YouTube's signature + PO-token JS
+      // challenges with a JS engine and a BotGuard solver (its
+      // jsc/ and pot/ provider frameworks) — that machinery cannot
+      // run in this Swift app. But the page's own player already
+      // solved them with the user's session, and the googlevideo
+      // URLs it fetched are directly downloadable. Capture those
+      // from the resource timing buffer (the console-script trick
+      // used for FB/IG manifests, applied to videoplayback).
+      // Per-segment params (sq, range) are stripped so one row per
+      // stream survives dedupe; only known itags are kept.
+      try {
+        var ytTitle = '';
+        try { var prY = window.ytInitialPlayerResponse; if (prY && prY.videoDetails) ytTitle = prY.videoDetails.title || ''; } catch (eYT0) {}
+        if (!ytTitle) { try { ytTitle = document.title || ''; var suf = ytTitle.indexOf(' - YouTube'); if (suf >= 0) ytTitle = ytTitle.slice(0, suf); } catch (eYT1) {} }
+        var itagLabel = {'18':'360p','22':'720p','37':'1080p','38':'3072p','133':'240p','134':'360p','135':'480p','136':'720p','137':'1080p','160':'144p','264':'1440p','266':'2160p','298':'720p','299':'1080p','43':'360p','44':'480p','45':'720p','46':'1080p','242':'240p','243':'360p','244':'480p','247':'720p','248':'1080p','271':'1440p','272':'2160p','278':'144p','302':'720p','303':'1080p','308':'1440p','313':'2160p','315':'2160p','330':'144p','331':'240p','332':'360p','333':'480p','334':'720p','335':'1080p','336':'1440p','337':'2160p','394':'144p','395':'240p','396':'360p','397':'480p','398':'720p','399':'720p','400':'1080p','401':'1080p','402':'1440p','403':'1440p','404':'2160p','405':'2160p'};
+        var audRank = {'141':0,'140':1,'251':2,'250':3,'172':4,'171':5,'139':6,'249':7,'256':8,'258':9};
+        var ytV = [];
+        var ytA = [];
+        var seenItag = {};
+        var resY = performance.getEntriesByType('resource');
+        for (var yi = 0; yi < resY.length; yi++) {
+          var yu = resY[yi].name || '';
+          if (yu.indexOf('googlevideo.com/videoplayback') < 0) continue;
+          var qparts = yu.split('?');
+          if (qparts.length < 2) continue;
+          var pairs = qparts[1].split('&');
+          var itagY = '';
+          var mimeY = '';
+          var cleanParts = [];
+          for (var yj = 0; yj < pairs.length; yj++) {
+            var kv = pairs[yj].split('=');
+            var kk = kv[0];
+            if (kk === 'sq' || kk === 'range') continue;
+            cleanParts.push(pairs[yj]);
+            if (kk === 'itag') itagY = kv[1] || '';
+            if (kk === 'mime') { try { mimeY = decodeURIComponent(kv[1] || ''); } catch (eYM) { mimeY = kv[1] || ''; } }
+          }
+          if (!itagY) continue;
+          var isAud = mimeY.indexOf('audio/') === 0;
+          var isVid = mimeY.indexOf('video/') === 0;
+          if (!isAud && !isVid) continue;
+          if (!isAud && !itagLabel[itagY]) continue;
+          if (isAud && audRank[itagY] === undefined) continue;
+          var cleanUrl = qparts[0] + '?' + cleanParts.join('&');
+          var dkey = itagY + '|' + mimeY;
+          if (seenItag[dkey]) continue;
+          seenItag[dkey] = true;
+          seen[cleanUrl] = true;
+          if (isAud) ytA.push({itag: itagY, url: cleanUrl, rank: audRank[itagY]});
+          else ytV.push({itag: itagY, label: itagLabel[itagY], mime: mimeY, url: cleanUrl, h: parseInt(itagLabel[itagY], 10) || 0});
+        }
+        ytA.sort(function(a, b) { return a.rank - b.rank; });
+        var bestAud = ytA.length ? ytA[0].url : '';
+        ytV.sort(function(a, b) {
+          if (b.h !== a.h) return b.h - a.h;
+          var aMp4 = a.mime.indexOf('mp4') >= 0 ? 1 : 0;
+          var bMp4 = b.mime.indexOf('mp4') >= 0 ? 1 : 0;
+          return bMp4 - aMp4;
+        });
+        for (var yv = 0; yv < ytV.length && yv < 6; yv++) {
+          var ve = ytV[yv];
+          out.push({kind: 'youtube', url: ve.url, label: 'YouTube ' + ve.label, thumb: '', audioUrl: bestAud, title: ytTitle});
+        }
+      } catch (eYT) {}
       try {
         var deadline = Date.now() + 25000;
         var entries = performance.getEntriesByType('resource');
