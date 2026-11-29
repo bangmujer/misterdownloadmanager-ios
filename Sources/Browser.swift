@@ -1401,6 +1401,7 @@ final class BrowserSession: ObservableObject {
                 guard self.selectedID == tabID else { return }
                 self.detectedMedia = found
                 self.onMediaFound?(found)
+                self.scanMediaDeep(tabID: tabID, baseURL: baseURL)
             }
         }
     }
@@ -1491,7 +1492,33 @@ final class BrowserSession: ObservableObject {
             guard let self else { return }
             let found = MediaDetector.parse(result, baseURL: baseURL)
             DispatchQueue.main.async {
-                if self.selectedID == tabID { self.detectedMedia = found }
+                if self.selectedID == tabID {
+                    self.detectedMedia = found
+                    self.scanMediaDeep(tabID: tabID, baseURL: baseURL)
+                }
+            }
+        }
+    }
+
+    /// Deep-scan follow-up: re-fetches the page's fetch/XHR responses
+    /// and MERGES any extra media into detectedMedia, never replacing
+    /// it. The synchronous scan's results stay visible even if this
+    /// is slow or fails — merging one async script into the scan is
+    /// what broke Facebook detection after v0.6.132.
+    func scanMediaDeep(tabID: UUID, baseURL: URL?) {
+        evaluateJS(MediaDetector.deepScanScript) { [weak self] result, _ in
+            guard let self else { return }
+            let extra = MediaDetector.parse(result, baseURL: baseURL)
+            guard !extra.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard self.selectedID == tabID else { return }
+                var merged = self.detectedMedia
+                var seen = Set(merged.map(\.url))
+                for item in extra where !seen.contains(item.url) {
+                    seen.insert(item.url)
+                    merged.append(item)
+                }
+                self.detectedMedia = Array(merged.prefix(50))
             }
         }
     }

@@ -9,14 +9,14 @@ import Foundation
 enum MediaDetector {
 
     /// Scans the live DOM + the resource timing buffer and returns a
-    /// JSON array of {kind, url, label, thumb}. Async: after the
-    /// synchronous DOM scan it re-fetches the page's fetch/XHR
-    /// responses (Threads/Instagram/Facebook) and extracts media
-    /// URLs from their bodies, the way the console scripts do.
+    /// JSON array of {kind, url, label, thumb}. Synchronous on
+    /// purpose: it must return instantly, like the v0.6.132 scan
+    /// that worked on Facebook. The slow fetch/XHR deep scan lives
+    /// in deepScanScript and only ever ADDS results afterwards.
     /// Written without regex literals or backslashes so it survives
     /// the Swift string literal.
     static let scanScript = """
-    (async function() {
+    (function() {
       var out = [];
       var seen = {};
       function push(kind, url, label, thumb) {
@@ -252,13 +252,30 @@ enum MediaDetector {
           } catch (e8) {}
         }
       } catch (err7) {}
-      // Threads/Instagram/Facebook deep scan: media URLs live inside
-      // JSON responses, not in resource names. Re-fetch the page's
-      // own fetch/XHR calls (GET with credentials, exactly like the
-      // all-in-one and debugger console scripts) and pull media URLs
-      // out of the response text. Bounded: at most 10 endpoints,
-      // static assets skipped, 8s each, 25s total, responses sliced
-      // to 2 MB — a slow endpoint must never stall the whole scan.
+      return JSON.stringify(out.slice(0, 50));
+    })()
+    """
+
+    /// Deep scan follow-up (Threads/Instagram/Facebook): media URLs
+    /// live inside JSON responses, not in resource names. Re-fetches
+    /// the page's own fetch/XHR calls (GET with credentials, exactly
+    /// like the all-in-one and debugger console scripts) and pulls
+    /// media URLs out of the response text. Runs SEPARATELY from
+    /// scanScript and only ever adds results: when the two were one
+    /// async script, a slow or failing re-fetch delayed or emptied
+    /// the whole scan, which broke Facebook detection that used to
+    /// work. Bounded: at most 10 endpoints, static assets skipped,
+    /// 8s each, 25s total, responses sliced to 2 MB.
+    static let deepScanScript = """
+    (async function() {
+      var out = [];
+      var seen = {};
+      function push(kind, url, label, thumb) {
+        if (!url || seen[url]) return;
+        if (url.indexOf('data:') === 0) return;
+        seen[url] = true;
+        out.push({kind: kind, url: url, label: label || '', thumb: thumb || ''});
+      }
       try {
         var deadline = Date.now() + 25000;
         var entries = performance.getEntriesByType('resource');
