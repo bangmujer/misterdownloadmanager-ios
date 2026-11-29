@@ -313,6 +313,8 @@ struct SettingsView: View {
                     Toggle("Putar di background (termasuk YouTube)", isOn: $store.browserSettings.backgroundPlayback)
                     Toggle("Picture in Picture", isOn: $store.browserSettings.pictureInPicture)
                     Text("Background dan PiP butuh mode audio di sistem; mematikannya mengembalikan perilaku normal browser (media berhenti saat aplikasi ditutup).").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Deteksi media otomatis", isOn: $store.browserSettings.mediaDetectionEnabled)
+                    Text("Kalau mati, halaman tidak dipindai otomatis dan tombol film tidak muncul. Pindai manual tetap bisa dari menu ⋯ > Cari video & media.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Browser — Konten") {
                     Toggle("Blokir popup", isOn: $store.browserSettings.blockPopups)

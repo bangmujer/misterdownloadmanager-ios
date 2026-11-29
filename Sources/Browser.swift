@@ -454,6 +454,11 @@ struct BrowserSettings: Codable {
     // Both default ON and can be switched off in settings.
     var backgroundPlayback: Bool = true
     var pictureInPicture: Bool = true
+    /// Automatic in-page media detection (the floating film button
+    /// + auto scan after page load). Default ON. Off = no automatic
+    /// scans and no floating button; the ⋯ menu's manual
+    /// "Cari video & media" still works on demand.
+    var mediaDetectionEnabled: Bool = true
     // Content settings.
     var blockPopups: Bool = true
     var linkPreview: Bool = true
@@ -1678,6 +1683,7 @@ final class BrowserSession: ObservableObject {
         let generation = mediaScanGeneration
         let tabID = selectedID
         detectedMedia = []
+        guard latestSettings.mediaDetectionEnabled else { return }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard generation == mediaScanGeneration, tabID == selectedID else { return }
@@ -4082,7 +4088,7 @@ struct BrowserView: View {
                 // Floating media button: appears automatically when the
                 // page scan found downloadable media (Instagram,
                 // Facebook, X, TikTok…).
-                if !session.detectedMedia.isEmpty, session.selectedTab?.showsStartPage != true {
+                if store.browserSettings.mediaDetectionEnabled, !session.detectedMedia.isEmpty, session.selectedTab?.showsStartPage != true {
                     HStack {
                         Spacer()
                         Button { showingMedia = true } label: {
