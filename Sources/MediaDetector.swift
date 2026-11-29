@@ -32,6 +32,7 @@ enum MediaDetector {
         var v = videos[i];
         var src = v.currentSrc || v.getAttribute('src') || '';
         if (src.indexOf('blob:') === 0) hasBlobVideo = true;
+        if (!src && v.srcObject) hasBlobVideo = true;
         var poster = v.getAttribute('poster') || '';
         if (src) push('video', src, v.getAttribute('aria-label') || 'Video', poster);
         var ss = v.querySelectorAll('source');
@@ -116,30 +117,102 @@ enum MediaDetector {
           var u = res[n].name || '';
           var e = extOf(u);
           if (e === 'mp4' || e === 'webm' || e === 'mov' || e === 'm4v') push('video', u, 'Video', '');
-          else if (e === 'm3u8') push('playlist', u, 'HLS playlist', '');
+          else if (e === 'm3u8' || u.indexOf('m3u8') >= 0) push('playlist', u, 'HLS playlist', '');
+          else if (e === 'mpd') push('dash', u, 'DASH manifest', '');
           else if (e === 'mp3' || e === 'm4a' || e === 'ogg') push('audio', u, 'Audio', '');
           else if (e === 'jpg' || e === 'jpeg' || e === 'png' || e === 'webp') push('image', u, 'Gambar', '');
         }
       } catch (err) {}
-      // Facebook (and other MSE players) hide the stream behind a
-      // blob: URL: the playable file comes from a DASH manifest
-      // (.mpd) fetched by the player. When a blob: video is on the
-      // page, surface the manifest itself as a detectable item, the
-      // way the console fbReelDownloader script reads it from the
-      // performance log (entries matching mpd/dash/manifest).
-      if (hasBlobVideo) {
-        try {
-          var res2 = performance.getEntriesByType('resource');
-          for (var d = 0; d < res2.length; d++) {
-            var du = res2[d].name || '';
-            var dl = du.toLowerCase();
-            var isManifest = dl.indexOf('.mpd') >= 0 ||
-              (dl.indexOf('dash') >= 0 && dl.indexOf('.js') < 0 && dl.indexOf('.json') < 0 && dl.indexOf('.css') < 0) ||
-              (dl.indexOf('manifest') >= 0 && dl.indexOf('.json') < 0 && dl.indexOf('webmanifest') < 0);
-            if (isManifest) push('dash', du, 'DASH manifest', '');
+      // Facebook and Instagram (and other MSE players) hide the
+      // stream behind a blob: URL or a MediaSource with no src at
+      // all: the playable file comes from a DASH manifest (.mpd)
+      // fetched by the player. Surface the manifest itself as a
+      // detectable item, the way the console fbReelDownloader /
+      // igMasterDownloader scripts read it from the performance log
+      // (entries matching mpd/dash/manifest). Runs on every scan,
+      // not only when a blob: src was seen: MSE-attached videos
+      // often expose no src whatsoever.
+      try {
+        var res2 = performance.getEntriesByType('resource');
+        for (var d = 0; d < res2.length; d++) {
+          var du = res2[d].name || '';
+          var dl = du.toLowerCase();
+          var isManifest = dl.indexOf('.mpd') >= 0 ||
+            (dl.indexOf('dash') >= 0 && dl.indexOf('.js') < 0 && dl.indexOf('.json') < 0 && dl.indexOf('.css') < 0) ||
+            (dl.indexOf('manifest') >= 0 && dl.indexOf('.json') < 0 && dl.indexOf('webmanifest') < 0);
+          if (isManifest) push('dash', du, 'DASH manifest', '');
+        }
+      } catch (err3) {}
+      // Instagram embeds its media URLs in page JSON (script tags
+      // carrying video_versions / image_versions2, the data the
+      // console igMasterDownloader script reads from _sharedData /
+      // __additionalData). Scan those scripts, bounded, and pull
+      // out direct fbcdn/cdninstagram file URLs. Escaped sequences
+      // (\/ and \u0026) are unescaped the same way as the Facebook
+      // HTML scan above.
+      try {
+        var scripts = document.querySelectorAll('script');
+        var scanned = 0;
+        for (var s = 0; s < scripts.length && scanned < 15; s++) {
+          var txt = scripts[s].textContent || '';
+          if (!txt) continue;
+          if (txt.indexOf('video_versions') < 0 && txt.indexOf('image_versions2') < 0 && txt.indexOf('fbcdn.net') < 0 && txt.indexOf('cdninstagram.com') < 0) continue;
+          scanned++;
+          var body = txt.slice(0, 400000);
+          var pos = 0;
+          var extracted = 0;
+          while (extracted < 30) {
+            var h = body.indexOf('https://', pos);
+            if (h < 0) break;
+            var end = h;
+            while (end < body.length) {
+              var c = body.charAt(end);
+              if (c === '"' || c === "'" || c === ' ' || c === '<' || c === '\\\\') break;
+              end++;
+            }
+            var rawU = body.slice(h, end);
+            pos = end + 1;
+            var cleanU = rawU.split('\\\\/').join('/').split('\\\\u0026').join('&');
+            var lp = cleanU.split('?')[0].toLowerCase();
+            var tail4 = lp.slice(-4);
+            var tail5 = lp.slice(-5);
+            if (tail4 === '.mp4' || tail4 === '.jpg' || tail4 === '.png' || tail5 === '.jpeg' || tail5 === '.webp') {
+              extracted++;
+              push(tail4 === '.mp4' ? 'video' : 'image', cleanU, 'Instagram', '');
+            }
           }
-        } catch (err3) {}
-      }
+        }
+      } catch (err4) {}
+      // Same idea straight from window._sharedData when the page
+      // still exposes it (the debugger script's second half): stringify
+      // it, bounded, and pull direct media URLs out of it.
+      try {
+        var sd = '';
+        try { sd = JSON.stringify(window._sharedData || ''); } catch (e5) {}
+        if (sd) {
+          var sdBody = sd.slice(0, 400000);
+          var sdPos = 0;
+          var sdFound = 0;
+          while (sdFound < 30) {
+            var sh = sdBody.indexOf('https://', sdPos);
+            if (sh < 0) break;
+            var send = sh;
+            while (send < sdBody.length) {
+              var sc = sdBody.charAt(send);
+              if (sc === '"' || sc === "'" || sc === ' ' || sc === '<' || sc === '\\\\') break;
+              send++;
+            }
+            var sdRaw = sdBody.slice(sh, send);
+            sdPos = send + 1;
+            var sdClean = sdRaw.split('\\\\/').join('/').split('\\\\u0026').join('&');
+            var sdLp = sdClean.split('?')[0].toLowerCase();
+            if (sdLp.slice(-4) === '.mp4' || sdLp.slice(-4) === '.jpg' || sdLp.slice(-5) === '.m3u8') {
+              sdFound++;
+              push(sdLp.slice(-5) === '.m3u8' ? 'playlist' : (sdLp.slice(-4) === '.mp4' ? 'video' : 'image'), sdClean, 'Instagram', '');
+            }
+          }
+        }
+      } catch (err6) {}
       return JSON.stringify(out.slice(0, 50));
     })()
     """

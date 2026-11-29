@@ -169,6 +169,7 @@ final class TeraboxSession {
             URLQueryItem(name: "primaryid", value: shareID),
             URLQueryItem(name: "timestamp", value: timestamp),
             URLQueryItem(name: "fid_list", value: "[\(file.fsID)]"),
+            URLQueryItem(name: "shorturl", value: surl),
         ]
         if let jsToken { items.append(URLQueryItem(name: "jsToken", value: jsToken)) }
         let json = try await getJSON(path: "/share/download", query: items, referer: baseReferer)
@@ -218,6 +219,11 @@ final class TeraboxSession {
             URLQueryItem(name: "channel", value: "dubox"),
             URLQueryItem(name: "clienttype", value: "0"),
         ]
+        // The share code itself: /api/shorturlinfo (and /share/list)
+        // cannot know which share is meant without it, and answer
+        // errno 105 "share link error stat" — the failure seen on
+        // real links before this was sent.
+        if !surl.isEmpty { items.append(URLQueryItem(name: "shorturl", value: surl)) }
         if let jsToken { items.append(URLQueryItem(name: "jsToken", value: jsToken)) }
         if let password, !password.isEmpty { items.append(URLQueryItem(name: "pwd", value: password)) }
         if !sign.isEmpty { items.append(URLQueryItem(name: "sign", value: sign)) }

@@ -2755,10 +2755,51 @@ final class BrowserSession: ObservableObject {
           if (best && best.parentNode) best.parentNode.removeChild(best);
         } catch (e) {}
       }
+      function removeSnapXPromo() {
+        try {
+          if ((location.hostname || '').indexOf('snapsave') < 0) return;
+          // The green "Unduh Aplikasi Android SnapX" promo banner:
+          // remove its smallest container, then also hide the little
+          // chevron "v" collapse tab that sits on the banner's edge.
+          // The tab is a separate, textless sibling element, which is
+          // why the earlier banner removal left it behind.
+          var cands = document.querySelectorAll('div, section, aside, header, footer');
+          var best = null, bestLen = 1000000000, bestParent = null;
+          for (var i = 0; i < cands.length; i++) {
+            var el = cands[i];
+            if (!el.isConnected) continue;
+            var t = (el.innerText || '');
+            if (t.indexOf('Unduh Aplikasi Android SnapX') === -1) continue;
+            if (el.querySelector('form, input, textarea, video')) continue;
+            if (t.length < bestLen) { best = el; bestLen = t.length; bestParent = el.parentElement; }
+          }
+          if (!best) return;
+          if (bestParent) {
+            var sibs = bestParent.children;
+            var stash = [];
+            for (var s = 0; s < sibs.length; s++) stash.push(sibs[s]);
+            if (best.parentNode) best.parentNode.removeChild(best);
+            for (var k = 0; k < stash.length; k++) {
+              var sib = stash[k];
+              if (!sib.isConnected || sib === best) continue;
+              var st = (sib.innerText || '').trim();
+              if (st !== '' && st !== 'v' && st !== 'V' && st !== '^') continue;
+              if (sib.querySelector('form, input, textarea, video, a[href]')) continue;
+              var r;
+              try { r = sib.getBoundingClientRect(); } catch (e2) { continue; }
+              if (r.width > 100 || r.height > 100) continue;
+              sib.style.display = 'none';
+            }
+          } else if (best.parentNode) {
+            best.parentNode.removeChild(best);
+          }
+        } catch (e) {}
+      }
       function sweep() {
         try {
           if (!document.body) return;
           removeFakeContinue();
+          removeSnapXPromo();
           var scripts = document.querySelectorAll('script[src]');
           for (var si = 0; si < scripts.length; si++) {
             var sc = scripts[si];

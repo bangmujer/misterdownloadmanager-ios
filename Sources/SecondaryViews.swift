@@ -1046,16 +1046,45 @@ struct DetectedMediaView: View {
                     fail = "Gagal mengambil media dari halaman (mungkin tautannya sudah kedaluwarsa — muat ulang halamannya lalu pindai ulang)."
                 }
             } else if media.kind == .dash {
-                // Facebook DASH: video and audio are separate
-                // Representations. Queue the best of each as its own
-                // download — iOS has no muxer to combine them into one
-                // file, and the sheet says so instead of faking it.
+                // Facebook/Instagram DASH: video and audio are separate
+                // Representations. First try the native mux (the
+                // console scripts' FFmpeg.wasm step, done here with
+                // AVFoundation passthrough): one combined .mp4 in
+                // Downloads. If anything in that chain fails, fall
+                // back to queueing the best video + audio as two
+                // separate downloads, as before.
                 let reps = await session.fetchDashRepresentations(media)
                 let videos = reps.filter { $0.isVideo }.sorted { ($0.height, $0.bandwidth) > ($1.height, $1.bandwidth) }
                 let audios = reps.filter { $0.isAudio }.sorted { $0.bandwidth > $1.bandwidth }
                 guard !reps.isEmpty else {
                     fail = "Manifest DASH tidak berisi link video langsung (BaseURL). Coba putar videonya dulu lalu pindai ulang."
                     await MainActor.run { busy.remove(media.id); note = fail }
+                    return
+                }
+                var muxed = false
+                if let v = videos.first, let a = audios.first,
+                   let videoURL = URL(string: v.url), let audioURL = URL(string: a.url) {
+                    do {
+                        let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent)
+                        let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent)
+                        let name = store.uniqueDownloadFileName("instagram_reel.mp4")
+                        let dest = store.downloadsDir.appendingPathComponent(name)
+                        try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
+                        try? FileManager.default.removeItem(at: vFile)
+                        try? FileManager.default.removeItem(at: aFile)
+                        await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
+                        muxed = true
+                    } catch {
+                        muxed = false
+                    }
+                }
+                if muxed {
+                    ok = true
+                    await MainActor.run {
+                        busy.remove(media.id)
+                        downloaded.insert(media.id)
+                        note = ""
+                    }
                     return
                 }
                 await MainActor.run {
@@ -1074,7 +1103,7 @@ struct DetectedMediaView: View {
                     busy.remove(media.id)
                     downloaded.insert(media.id)
                     note = videos.first != nil && audios.first != nil
-                        ? "Video & audio DASH masuk antrean terpisah — belum tergabung dalam satu file."
+                        ? "Video & audio DASH masuk antrean terpisah — penggabungan gagal, coba unduh ulang."
                         : ""
                 }
                 return
