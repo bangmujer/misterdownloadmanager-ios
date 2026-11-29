@@ -45,6 +45,75 @@ enum MediaDetector {
           if (s) push('video', s, 'Video', poster);
         }
       }
+      // YouTube: read the player response the page itself bootstrapped
+      // (window.ytInitialPlayerResponse). Formats with a plain url are
+      // directly downloadable; entries carrying only signatureCipher
+      // need YouTube's deciphering (yt-dlp territory) and are honestly
+      // skipped — they never appear as fake items. Progressive formats
+      // (formats[]) are single files; adaptive video-only formats are
+      // paired with the best MP4 audio and muxed by the app, like
+      // DASH. Runs early so the rows survive the 50-item cap: a watch
+      // page carries dozens of thumbnail images below.
+      try {
+        var pr = window.ytInitialPlayerResponse;
+        var sd = pr && pr.streamingData;
+        if (sd) {
+          var ytTitle = '';
+          try { ytTitle = (pr.videoDetails && pr.videoDetails.title) || ''; } catch (eY0) {}
+          var af = sd.adaptiveFormats || [];
+          var ytAudios = [];
+          for (var ai = 0; ai < af.length; ai++) {
+            var afmt = af[ai];
+            if (!afmt || !afmt.url) continue;
+            var amime = afmt.mimeType || '';
+            if (amime.indexOf('audio/') === 0) ytAudios.push(afmt);
+          }
+          ytAudios.sort(function(a, b) {
+            var aMp4 = (a.mimeType || '').indexOf('mp4') >= 0 ? 1 : 0;
+            var bMp4 = (b.mimeType || '').indexOf('mp4') >= 0 ? 1 : 0;
+            if (aMp4 !== bMp4) return bMp4 - aMp4;
+            return (b.bitrate || 0) - (a.bitrate || 0);
+          });
+          var bestAudio = ytAudios.length ? ytAudios[0].url : '';
+          var progByLabel = {};
+          var prog = sd.formats || [];
+          for (var pi = 0; pi < prog.length; pi++) {
+            var pfmt = prog[pi];
+            if (!pfmt || !pfmt.url) continue;
+            var pmime = pfmt.mimeType || '';
+            if (pmime.indexOf('video/') !== 0) continue;
+            var plabel = pfmt.qualityLabel || ((pfmt.height || 0) + 'p');
+            var pprev = progByLabel[plabel];
+            var pscore = (pmime.indexOf('mp4') >= 0 ? 1000000000 : 0) + (pfmt.bitrate || 0);
+            if (!pprev || pscore > pprev.score) progByLabel[plabel] = {fmt: pfmt, score: pscore, label: plabel};
+          }
+          var progList = [];
+          for (var pk in progByLabel) progList.push(progByLabel[pk]);
+          progList.sort(function(a, b) { return (b.fmt.height || 0) - (a.fmt.height || 0); });
+          for (var pqi = 0; pqi < progList.length; pqi++) {
+            var pe = progList[pqi];
+            out.push({kind: 'youtube', url: pe.fmt.url, label: 'YouTube ' + pe.label, thumb: '', audioUrl: '', title: ytTitle});
+          }
+          var vidByLabel = {};
+          for (var vi = 0; vi < af.length; vi++) {
+            var vfmt = af[vi];
+            if (!vfmt || !vfmt.url) continue;
+            var vmime = vfmt.mimeType || '';
+            if (vmime.indexOf('video/') !== 0) continue;
+            var vlabel = vfmt.qualityLabel || ((vfmt.height || 0) + 'p');
+            var vprev = vidByLabel[vlabel];
+            var vscore = (vmime.indexOf('mp4') >= 0 ? 1000000000 : 0) + (vfmt.bitrate || 0);
+            if (!vprev || vscore > vprev.score) vidByLabel[vlabel] = {fmt: vfmt, score: vscore, label: vlabel};
+          }
+          var vidList = [];
+          for (var vk in vidByLabel) vidList.push(vidByLabel[vk]);
+          vidList.sort(function(a, b) { return (b.fmt.height || 0) - (a.fmt.height || 0); });
+          for (var vqi = 0; vqi < vidList.length && vqi < 6; vqi++) {
+            var ve = vidList[vqi];
+            out.push({kind: 'youtube', url: ve.fmt.url, label: 'YouTube ' + ve.label, thumb: '', audioUrl: bestAudio, title: ytTitle});
+          }
+        }
+      } catch (eY) {}
       var imgs = document.querySelectorAll('img');
       for (var k = 0; k < imgs.length; k++) {
         var im = imgs[k];
@@ -353,13 +422,18 @@ enum MediaDetector {
             case "playlist": kind = .playlist
             case "audio": kind = .audio
             case "dash": kind = .dash
+            case "youtube": kind = .youtube
             default: kind = .image
             }
             let label = (item["label"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let thumb = item["thumb"] as? String
+            let audioURL = item["audioUrl"] as? String
+            let videoTitle = item["title"] as? String
             found.append(GrabbedMedia(url: resolved, kind: kind,
                                       label: label.isEmpty ? defaultLabel(for: kind) : String(label.prefix(80)),
-                                      thumbURL: thumb?.isEmpty == false ? thumb : nil))
+                                      thumbURL: thumb?.isEmpty == false ? thumb : nil,
+                                      audioURL: audioURL?.isEmpty == false ? audioURL : nil,
+                                      videoTitle: videoTitle?.isEmpty == false ? videoTitle : nil))
         }
         return found
     }
@@ -371,6 +445,7 @@ enum MediaDetector {
         case .audio: return "Audio"
         case .image: return "Gambar"
         case .dash: return "DASH manifest"
+        case .youtube: return "Video YouTube"
         }
     }
 

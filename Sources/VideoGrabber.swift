@@ -13,8 +13,15 @@ struct GrabbedMedia: Identifiable, Hashable {
     /// Poster/thumbnail URL when the page supplied one (video poster).
     /// Defaulted so HTML-extracted media still constructs unchanged.
     var thumbURL: String? = nil
+    /// Paired audio URL for split video+audio items (YouTube adaptive
+    /// formats): the sheet downloads both and muxes them into one
+    /// file. Nil for single-file items.
+    var audioURL: String? = nil
+    /// Page-supplied title (YouTube video title) for a readable file
+    /// name. Nil when the page gave none.
+    var videoTitle: String? = nil
     var isBlob: Bool { url.hasPrefix("blob:") }
-    enum Kind { case video, playlist, image, audio, dash }
+    enum Kind { case video, playlist, image, audio, dash, youtube }
 }
 
 enum VideoGrabber {

@@ -930,7 +930,7 @@ struct DetectedMediaView: View {
     private var filteredMedia: [GrabbedMedia] {
         switch filter {
         case .all: return session.detectedMedia
-        case .video: return session.detectedMedia.filter { $0.kind == .video || $0.kind == .playlist || $0.kind == .dash }
+        case .video: return session.detectedMedia.filter { $0.kind == .video || $0.kind == .playlist || $0.kind == .dash || $0.kind == .youtube }
         case .image: return session.detectedMedia.filter { $0.kind == .image }
         case .audio: return session.detectedMedia.filter { $0.kind == .audio }
         }
@@ -947,7 +947,7 @@ struct DetectedMediaView: View {
                         Text("Musik").tag(Filter.audio)
                     }
                     .pickerStyle(.segmented)
-                    Text("Tombol film muncul otomatis kalau halaman yang dibuka memuat video atau gambar yang bisa diunduh — Instagram, Facebook, X, TikTok, dan situs lain. Login dulu di halaman itu kalau kontennya butuh login, lalu pindai ulang. Stream terenkripsi (DRM) tidak bisa diunduh di iOS dan tidak akan muncul di sini.")
+                    Text("Tombol film muncul otomatis kalau halaman yang dibuka memuat video atau gambar yang bisa diunduh — Instagram, Facebook, X, TikTok, YouTube, dan situs lain. Login dulu di halaman itu kalau kontennya butuh login, lalu pindai ulang. Stream terenkripsi (DRM) tidak bisa diunduh di iOS dan tidak akan muncul di sini. Video YouTube yang link-nya terenkripsi juga tidak muncul; link yang muncul cepat kedaluwarsa, jadi unduh segera.")
                         .font(.caption).foregroundStyle(.secondary)
                     if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
                 }
@@ -1002,6 +1002,7 @@ struct DetectedMediaView: View {
         case .audio: kind = "Audio"
         case .image: kind = "Gambar"
         case .dash: kind = "DASH manifest"
+        case .youtube: kind = "Video YouTube"
         }
         if media.isBlob { return "\(kind) · dari halaman (blob)" }
         return "\(kind) · \(URL(string: media.url)?.host ?? media.url)"
@@ -1033,6 +1034,16 @@ struct DetectedMediaView: View {
     }
 
     private func fileName(for media: GrabbedMedia) -> String {
+        // YouTube: the page-supplied video title makes a readable name
+        // ("Judul Video-720p.mp4"); the signed URL itself carries no
+        // file name at all.
+        if media.kind == .youtube,
+           let title = media.videoTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            let quality = media.label.replacingOccurrences(of: "YouTube ", with: "")
+            let stem = DownloadStore.cleanFileName(title)
+            let short = String(stem.prefix(60))
+            if !short.isEmpty { return "\(short)-\(quality).mp4" }
+        }
         if let raw = URL(string: media.url)?.lastPathComponent,
            !raw.isEmpty, raw != "/", raw.contains(".") {
             let base = raw.split(separator: "?").first.map(String.init) ?? raw
@@ -1063,7 +1074,7 @@ struct DetectedMediaView: View {
         let fallbackExt: String
         let kindWord: String
         switch kind {
-        case .video, .playlist, .dash: fallbackExt = kind == .playlist ? "ts" : "mp4"; kindWord = "video"
+        case .video, .playlist, .dash, .youtube: fallbackExt = kind == .playlist ? "ts" : "mp4"; kindWord = "video"
         case .audio: fallbackExt = "m4a"; kindWord = "musik"
         case .image: fallbackExt = "jpg"; kindWord = "gambar"
         }
@@ -1102,6 +1113,53 @@ struct DetectedMediaView: View {
                 } else {
                     fail = "Gagal mengambil media dari halaman (mungkin tautannya sudah kedaluwarsa — muat ulang halamannya lalu pindai ulang)."
                 }
+            } else if media.kind == .youtube {
+                // YouTube: progressive formats are one file (no
+                // audioUrl) and go straight to the queue; adaptive
+                // formats arrive as video-only + audio-only and are
+                // muxed first like DASH, falling back to two separate
+                // queued files when the mux fails. The signed URLs
+                // expire within minutes, so both paths start now.
+                if let audioString = media.audioURL,
+                   let videoURL = URL(string: media.url),
+                   let audioURL = URL(string: audioString) {
+                    var muxed = false
+                    do {
+                        let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent)
+                        let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent)
+                        let name = store.uniqueDownloadFileName(fileName(for: media))
+                        let dest = store.downloadsDir.appendingPathComponent(name)
+                        try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
+                        try? FileManager.default.removeItem(at: vFile)
+                        try? FileManager.default.removeItem(at: aFile)
+                        await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
+                        muxed = true
+                    } catch {
+                        muxed = false
+                    }
+                    if muxed {
+                        ok = true
+                        await MainActor.run {
+                            busy.remove(media.id)
+                            downloaded.insert(media.id)
+                            note = ""
+                        }
+                        return
+                    }
+                    await MainActor.run {
+                        _ = store.addItem(urlString: media.url, fileName: store.uniqueDownloadFileName(fileName(for: media)), referer: pageURL)
+                        _ = store.addItem(urlString: audioString, fileName: store.uniqueDownloadFileName(friendlyName(kind: .audio, urlString: audioString)), referer: pageURL)
+                    }
+                    ok = true
+                    await MainActor.run {
+                        busy.remove(media.id)
+                        downloaded.insert(media.id)
+                        note = "Video & audio YouTube masuk antrean terpisah — penggabungan gagal, coba unduh ulang."
+                    }
+                    return
+                }
+                await MainActor.run { _ = store.addItem(urlString: media.url, fileName: fileName(for: media), referer: pageURL) }
+                ok = true
             } else if media.kind == .dash {
                 // Facebook/Instagram DASH: video and audio are separate
                 // Representations. First try the native mux (the
