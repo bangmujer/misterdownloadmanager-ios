@@ -98,6 +98,23 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 1
             seeded = true
         }
+        // v6 upgrade (v0.6.138): the saved copy of Gallery Unlock
+        // still carries the v5 source, which missed label/direct
+        // taps — the bundled source alone would never reach existing
+        // installs. Replace the saved source (and its match/start
+        // flags) with v6, keeping the user's own on/off toggle.
+        if decoded.builtinSeedVersion < 2,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
+                decoded.extensions[idx].source = builtin.source
+                decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
+                decoded.extensions[idx].matches = builtin.matches
+                decoded.extensions[idx].excludes = builtin.excludes
+            }
+            // Absent on purpose (user deleted it): do not re-add.
+            decoded.builtinSeedVersion = 2
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }
