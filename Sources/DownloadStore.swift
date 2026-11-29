@@ -178,6 +178,20 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 6
             seeded = true
         }
+        // All-sites scope (v0.6.150): the bundle now runs on every
+        // site (@match *://*/*). Push the bundle + matches to the
+        // saved copy, keeping the toggles.
+        if decoded.builtinSeedVersion < 7,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }) {
+                decoded.extensions[idx].source = BrowserExtension.galleryUnlockSource(compress: decoded.galleryUnlockCompress)
+                decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
+                decoded.extensions[idx].matches = builtin.matches
+                decoded.extensions[idx].excludes = builtin.excludes
+            }
+            decoded.builtinSeedVersion = 7
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }

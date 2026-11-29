@@ -133,8 +133,9 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// (pickfile.js), bundled verbatim so it never needs a manual
     /// import: it hijacks .click() on file inputs, strips the
     /// `capture` attribute, and swaps in a clean input so iOS Safari
-    /// opens the photo gallery instead of the camera. It only ever
-    /// runs on the user's LAN inspection app (see the @match lines),
+    /// opens the photo gallery instead of the camera. Since v0.6.150
+    /// it runs on EVERY site; photo compression (when the switch is
+    /// on) still applies only on the inspection LAN page.
     /// and it can be switched off in AdBlock & Ekstensi like any
     /// other extension. Kept verbatim, header included.
     static func galleryUnlockSource(compress: Bool) -> String { return """
@@ -143,8 +144,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     // @namespace    http://tampermonkey.net/
     // @version      5.0
     // @description  Mencegat .click() pada input file di memori dan menggantinya di Safari iOS
-    // @match        *://10.128.4.218/*
-    // @match        http://10.128.4.218:5000/inspection/*
+    // @match        *://*/*
     // @grant        none
     // @run-at       document-start
     // ==/UserScript==
@@ -154,9 +154,11 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
 
         // Baked in by the app from the "Kompres foto" switch: when
         // true, picked photos are shrunk to a ~1600px JPEG before the
-        // page sees them. The script only runs on its @match pages
-        // (10.128.4.218), so no other site is ever affected.
+        // page sees them — but ONLY on the inspection LAN page
+        // (10.128.4.218). The gallery hijack itself runs on every
+        // site; compression never leaves the LAN page.
         var MDN_GALLERY_COMPRESS = \(compress);
+        var MDN_COMPRESS_HERE = MDN_GALLERY_COMPRESS && location.hostname === '10.128.4.218';
 
         // 1. Blokir properti .capture di semua level
         const blockCaptureProp = (proto) => {
@@ -255,7 +257,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                         }
                         cleanInput.remove();
                     }
-                    if (!MDN_GALLERY_COMPRESS || !picked || !picked.length) { handOff(picked); return; }
+                    if (!MDN_COMPRESS_HERE || !picked || !picked.length) { handOff(picked); return; }
                     var jobs = [];
                     for (var fi = 0; fi < picked.length; fi++) jobs.push(compressOne(picked[fi]));
                     Promise.all(jobs).then(function(results) {
@@ -309,14 +311,17 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
             });
         }
 
-        // 3. Indikator aktif
-        window.addEventListener('DOMContentLoaded', () => {
-            const badge = document.createElement('div');
-            badge.textContent = 'Gallery v5 Ready';
-            badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(255,149,0,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
-            document.body.appendChild(badge);
-            setTimeout(() => badge.remove(), 3000);
-        });
+        // 3. Indikator aktif (hanya di halaman inspection, supaya
+        // tidak muncul di setiap web)
+        if (location.hostname === '10.128.4.218') {
+            window.addEventListener('DOMContentLoaded', () => {
+                const badge = document.createElement('div');
+                badge.textContent = 'Gallery v5 Ready';
+                badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(255,149,0,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
+                document.body.appendChild(badge);
+                setTimeout(() => badge.remove(), 3000);
+            });
+        }
     })();
     """ }
 
@@ -336,7 +341,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
             source: BrowserExtension.galleryUnlockSource(compress: true),
             enabled: true,
             atDocumentStart: true,
-            matches: ["*://10.128.4.218/*", "http://10.128.4.218:5000/inspection/*"]
+            matches: ["*://*/*"]
         ),
     ]
 }
@@ -6406,7 +6411,7 @@ struct AdBlockPanelView: View {
                     // a reload; it takes effect on the next page load.
                     if store.browserSettings.extensions.contains(where: { $0.name == "Gallery Unlock (Pick File)" }) {
                         Toggle("Buka galeri saat pilih foto", isOn: galleryUnlockBinding)
-                        Text("Berlaku saat halaman dimuat ulang. Halaman yang sedang dibuka tidak dimuat ulang otomatis, jadi isian form aman.")
+                        Text("Berlaku di semua web, saat halaman dimuat ulang. Halaman yang sedang dibuka tidak dimuat ulang otomatis, jadi isian form aman.")
                             .font(.caption).foregroundStyle(.secondary)
                         Toggle("Kompres foto sebelum dikirim", isOn: galleryCompressBinding)
                         Text("Foto diperkecil jadi JPEG (±1600px) supaya cepat dimuat dan diunggah. Hanya di halaman ini (10.128.4.218); data lokasi di foto ikut hilang.")
