@@ -1769,6 +1769,9 @@ final class BrowserSession: ObservableObject {
     /// Reset by every fresh scan.
     private var liveBestAudioURL: String?
     private var liveBestAudioRank: Int = .max
+    /// Last tab+video key extraction ran for (YouTubeKit). Reset on
+    /// every navigation so a reload re-extracts.
+    private var extractedYouTubeKey: String?
     /// Blob-fetch progress per media id (0...1), for the sheet's rows.
     @Published var blobProgress: [String: Double] = [:]
     private var mediaScanGeneration = 0
@@ -1835,6 +1838,7 @@ final class BrowserSession: ObservableObject {
     /// is slow or fails — merging one async script into the scan is
     /// what broke Facebook detection after v0.6.132.
     func scanMediaDeep(tabID: UUID, baseURL: URL?) {
+        extractYouTubeFormats(tabID: tabID, baseURL: baseURL)
         evaluateJS(MediaDetector.deepScanScript) { [weak self] result, _ in
             guard let self else { return }
             let extra = MediaDetector.parse(result, baseURL: baseURL)
@@ -1852,6 +1856,26 @@ final class BrowserSession: ObservableObject {
         }
     }
 
+    /// YouTubeKit extraction for the selected tab's watch page: runs
+    /// once per tab+video (guarded by extractedYouTubeKey) and merges
+    /// deciphered stream rows alongside the scan/sniffer rows.
+    func extractYouTubeFormats(tabID: UUID, baseURL: URL?) {
+        guard latestSettings.mediaDetectionEnabled,
+              let baseURL,
+              let videoID = YouTubeExtraction.videoID(from: baseURL) else { return }
+        let key = "\(tabID.uuidString):\(videoID)"
+        guard extractedYouTubeKey != key else { return }
+        extractedYouTubeKey = key
+        Task {
+            let rows = await YouTubeExtraction.formats(for: videoID)
+            guard !rows.isEmpty else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.selectedID == tabID else { return }
+                for row in rows { self.mergeLiveMedia(row) }
+            }
+        }
+    }
+
     /// Called on didFinish: clears stale results, then scans twice
     /// (1.5s and 4.5s) so lazily rendered feeds (Instagram/Facebook)
     /// have time to mount their media. A newer navigation cancels
@@ -1861,6 +1885,7 @@ final class BrowserSession: ObservableObject {
         let generation = mediaScanGeneration
         let tabID = selectedID
         detectedMedia = []
+        extractedYouTubeKey = nil
         guard latestSettings.mediaDetectionEnabled else { return }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)

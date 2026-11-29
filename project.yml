@@ -8,6 +8,9 @@ packages:
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation.git
     from: 0.9.19
+  YouTubeKit:
+    url: https://github.com/b5i/YouTubeKit.git
+    from: 2.8.0
 targets:
   MDM:
     type: application
@@ -27,6 +30,8 @@ targets:
     dependencies:
       - package: ZIPFoundation
         product: ZIPFoundation
+      - package: YouTubeKit
+        product: YouTubeKit
     # LESSON (2026-11-23): XcodeGen GENERATES AND OVERWRITES the file
     # at info.path on every `xcodegen generate` run — a hand-written
     # Info.plist committed to the repo NEVER survives to the device.
@@ -84,7 +89,7 @@ targets:
       base:
         PRODUCT_NAME: "Mister Download Manager"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager
-        MARKETING_VERSION: "0.6.172"
+        MARKETING_VERSION: "0.6.173"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
