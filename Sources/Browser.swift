@@ -941,6 +941,11 @@ struct BrowserTabState: Identifiable {
     /// address pill — without it a DNS-blocked page just sits there
     /// blank with no explanation at all.
     var loadError: String? = nil
+    /// HTTP error status of the last main-frame response (404, 403,
+    /// 500, …), or nil when the page loaded with a success status.
+    /// The browser shows its own aesthetic error page for it; the
+    /// server's own error page stays underneath and can be revealed.
+    var httpErrorCode: Int? = nil
 
     var showsStartPage: Bool { pendingURL == nil && urlString.isEmpty }
     var host: String { URL(string: urlString)?.host ?? "" }
@@ -1186,12 +1191,28 @@ final class BrowserSession: ObservableObject {
         tabs[idx].lastUsedAt = Date()
         // A fresh navigation supersedes any earlier failure of this tab.
         tabs[idx].loadError = nil
+        tabs[idx].httpErrorCode = nil
         saveTabs()
     }
 
     func clearLoadError(for id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].loadError != nil else { return }
         tabs[idx].loadError = nil
+    }
+
+    /// The main-frame response carried an HTTP error status: show the
+    /// app's own error page for it. A network failure and an HTTP
+    /// error are mutually exclusive descriptions of one load, so the
+    /// load-failure banner is cleared here.
+    func setHTTPError(for id: UUID, status: Int) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[idx].httpErrorCode = status
+        tabs[idx].loadError = nil
+    }
+
+    func clearHTTPError(for id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].httpErrorCode != nil else { return }
+        tabs[idx].httpErrorCode = nil
     }
 
     /// Records a main-frame load failure as a plain-Indonesian message
@@ -1232,6 +1253,7 @@ final class BrowserSession: ObservableObject {
             message = "Halaman gagal dimuat: \(nsErr.localizedDescription)"
         }
         tabs[idx].loadError = message
+        tabs[idx].httpErrorCode = nil
     }
 
     private func bareHost(_ host: String?) -> String? {
@@ -3607,7 +3629,10 @@ struct BrowserWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             session.clearPending(for: tabID)
             // The page committed: any earlier load failure of this
-            // tab no longer describes what is on screen.
+            // tab no longer describes what is on screen. The HTTP
+            // error state is deliberately NOT cleared here: it is
+            // set by the response callback of this same navigation,
+            // which runs before didCommit.
             session.clearLoadError(for: tabID)
             // A new document: the fill suggestion belongs to the old
             // page. Drop it, and re-arm offers for the new page.
@@ -3716,6 +3741,21 @@ struct BrowserWebView: UIViewRepresentable {
                 "application/x-iso9660-image", "application/x-bittorrent",
                 "application/x-executable"]
             if downloadMimes.contains(mime) { isDownload = true }
+            // HTTP error pages: the final response of the main frame
+            // carries the status (redirects are followed internally
+            // by WebKit, so a 3xx never lands here as a page). Only
+            // the main frame counts — a 404 image or iframe must not
+            // brand the whole page as broken. Downloads keep their
+            // own queue error path and are exempt.
+            if !isDownload, navigationResponse.isForMainFrame,
+               let http = navigationResponse.response as? HTTPURLResponse {
+                let status = http.statusCode
+                if status >= 400 {
+                    session.setHTTPError(for: tabID, status: status)
+                } else if status >= 100 {
+                    session.clearHTTPError(for: tabID)
+                }
+            }
             if isDownload, let url = navigationResponse.response.url {
                 session.onDownloadCaptured?(url, suggestedName)
                 decisionHandler(.cancel)
@@ -4338,6 +4378,9 @@ struct BrowserView: View {
                 if let tab = session.selectedTab {
                     BrowserWebView(session: session, tabID: tab.id, settings: store.browserSettings, interfaceStyle: BrowserSession.webInterfaceStyle(for: store.settings.themeName))
                         .id(tab.id)
+                }
+                if let tab = session.selectedTab, let code = tab.httpErrorCode, tab.showsStartPage != true {
+                    httpErrorView(tab: tab, code: code)
                 }
                 if session.selectedTab?.showsStartPage == true {
                     StartPageView(session: session, onOpenShield: { showingAdBlock = true })
@@ -5185,6 +5228,123 @@ struct BrowserView: View {
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
+    }
+
+    /// The app's own error page for HTTP error statuses, in the
+    /// app's design tokens (dark #0B1220 / light #F2F5F9, accent
+    /// gradient, rounded glass card) instead of the server's
+    /// bare/ugly default page. It covers the page but not the
+    /// chrome, so the address pill and navbar stay usable, and the
+    /// server's own page stays underneath: "Lihat halaman asli"
+    /// dismisses this view for the current load. Reloading
+    /// re-checks the status and brings the view back if the error
+    /// persists.
+    private func httpErrorView(tab: BrowserTabState, code: Int) -> some View {
+        let info = httpErrorInfo(for: code)
+        return ZStack {
+            Color.mdmBackground.ignoresSafeArea()
+            VStack {
+                Spacer()
+                VStack(spacing: 16) {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.mdmAccent.opacity(0.18), Color.mdmAccent2.opacity(0.18)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 96, height: 96)
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.mdmAccent, Color.mdmAccent2],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.5
+                            )
+                            .frame(width: 96, height: 96)
+                        Image(systemName: info.icon)
+                            .font(.system(size: 34, weight: .semibold))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [Color.mdmAccent, Color.mdmAccent2],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                )
+                            )
+                    }
+                    Text("\(code)")
+                        .font(.system(size: 64, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.mdmAccent)
+                        .monospacedDigit()
+                    Text(info.title)
+                        .font(.title3.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                    Text(info.message)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.mdmMuted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !tab.host.isEmpty {
+                        Text(tab.host)
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(Color.mdmMuted)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(Color.mdmSurfaceMuted, in: Capsule())
+                    }
+                    HStack(spacing: 12) {
+                        Button("Muat Ulang") { session.reload() }
+                            .buttonStyle(.borderedProminent)
+                        if tab.canGoBack {
+                            Button("Kembali") { session.goBack() }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.top, 4)
+                    Button("Lihat halaman asli") { session.clearHTTPError(for: tab.id) }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.mdmAccent)
+                }
+                .padding(28)
+                .frame(maxWidth: 480)
+                Spacer()
+                Spacer().frame(height: 72)
+            }
+        }
+    }
+
+    private func httpErrorInfo(for code: Int) -> (title: String, message: String, icon: String) {
+        switch code {
+        case 400:
+            return ("Permintaan buruk", "Server tidak memahami permintaan ini. Coba periksa alamatnya, lalu muat ulang.", "exclamationmark.circle.fill")
+        case 401:
+            return ("Perlu masuk dulu", "Halaman ini memerlukan login. Masuk dulu di situsnya, lalu coba lagi.", "key.fill")
+        case 403:
+            return ("Akses ditolak", "Server menolak permintaan ini. Halaman ini mungkin butuh izin khusus atau diblokir untuk lokasimu.", "lock.fill")
+        case 404:
+            return ("Halaman tidak ditemukan", "Alamat ini tidak ada di server — mungkin sudah dipindah, diganti nama, atau dihapus. Periksa ejaan alamatnya.", "magnifyingglass")
+        case 405:
+            return ("Metode tidak diizinkan", "Alamat ini tidak menerima cara akses ini. Biasanya terjadi pada tautan atau formulir yang sudah kedaluwarsa.", "slash.circle.fill")
+        case 408:
+            return ("Server kehabisan waktu", "Server terlalu lama merespons. Periksa koneksimu, lalu muat ulang.", "clock.fill")
+        case 410:
+            return ("Halaman sudah dihapus", "Halaman ini sudah dihapus permanen dari server dan tidak akan kembali.", "trash.fill")
+        case 429:
+            return ("Terlalu banyak permintaan", "Kamu mengirim terlalu banyak permintaan dalam waktu singkat. Tunggu sebentar, lalu muat ulang.", "hourglass")
+        case 500:
+            return ("Server bermasalah", "Ini masalah di sisi server, bukan di HP-mu. Coba muat ulang sebentar lagi.", "server.rack")
+        case 502:
+            return ("Gateway buruk", "Server perantara gagal mendapatkan jawaban dari server aslinya. Coba muat ulang sebentar lagi.", "server.rack")
+        case 503:
+            return ("Layanan tidak tersedia", "Server sedang perawatan atau kewalahan. Coba lagi sebentar lagi.", "wrench.and.screwdriver")
+        case 504:
+            return ("Gateway kehabisan waktu", "Server perantara menunggu terlalu lama. Coba muat ulang sebentar lagi.", "clock.fill")
+        default:
+            if code >= 500 {
+                return ("Server bermasalah", "Server mengembalikan kode galat \(code). Coba muat ulang sebentar lagi.", "server.rack")
+            }
+            return ("Halaman tidak dapat ditampilkan", "Server mengembalikan kode galat \(code). Periksa alamatnya, lalu coba lagi.", "exclamationmark.triangle.fill")
+        }
     }
 
     private func requestAutofill(_ offer: AutofillOffer) {
