@@ -171,6 +171,8 @@ struct SettingsView: View {
     @State private var debridDraft = ""
     @State private var debridTick = 0
     @State private var remoteToken = ""
+    @State private var tokenCopied = false
+    @State private var showingRegenerateConfirm = false
     @State private var showingFileSharing = false
     var body: some View {
         // In the tab bar the system (Lainnya overflow) navigation
@@ -273,11 +275,37 @@ struct SettingsView: View {
                     if let addr = store.remoteAddress { LabeledContent("Address", value: addr) }
                     if !remoteToken.isEmpty {
                         LabeledContent("Token pairing", value: String(remoteToken.prefix(8)) + "…")
-                        HStack {
-                            Button("Salin token") { UIPasteboard.general.string = remoteToken }
-                            Button("Token baru") { remoteToken = MDMSecrets.regenerateRemoteToken() }
+                        // Copy and regenerate are separate full-width
+                        // bordered buttons on their OWN rows. They used
+                        // to be two plain blue texts sharing one Form
+                        // row, and a tap on "Salin token" could land on
+                        // the regenerate action instead — same row,
+                        // same look, ambiguous hit area. Regenerating
+                        // is destructive (it revokes the current
+                        // token at once), so it now asks first.
+                        Button {
+                            UIPasteboard.general.string = remoteToken
+                            tokenCopied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { tokenCopied = false }
+                        } label: {
+                            Label(tokenCopied ? "Tersalin" : "Salin token", systemImage: tokenCopied ? "checkmark" : "doc.on.doc")
+                                .frame(maxWidth: .infinity)
                         }
-                        .font(.subheadline)
+                        .buttonStyle(.bordered)
+                        Button(role: .destructive) { showingRegenerateConfirm = true } label: {
+                            Label("Token baru", systemImage: "arrow.clockwise")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .confirmationDialog("Buat token baru?", isPresented: $showingRegenerateConfirm) {
+                            Button("Buat token baru", role: .destructive) {
+                                remoteToken = MDMSecrets.regenerateRemoteToken()
+                                tokenCopied = false
+                            }
+                            Button("Batal", role: .cancel) { }
+                        } message: {
+                            Text("Token lama langsung tidak berlaku. Buka ulang alamat yang berisi token baru di browser.")
+                        }
                         Text("The address above already contains the token. A browser without the correct token gets a 401. A new token takes effect immediately — reopen the address afterwards.").font(.caption).foregroundStyle(.secondary)
                     }
                     Button { showingFileSharing = true } label: { Label("Bagikan berkas via WiFi", systemImage: "qrcode") }
