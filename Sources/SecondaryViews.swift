@@ -143,13 +143,17 @@ private struct SpeedLimitRow: View {
 /// Settings open a focused slice — only that card's own section — instead
 /// of the whole form; nil means the full form (gear, Downloads toolbar).
 enum SettingsFocus: Hashable {
-    case debrid, remote, network
+    case debrid, remote, network, download, appearance, browser, about
 
     var title: String {
         switch self {
         case .debrid: return "Debrid"
         case .remote: return "Remote Control"
         case .network: return "Proxy & DNS"
+        case .download: return "Download"
+        case .appearance: return "Tampilan & Bahasa"
+        case .browser: return "Browser"
+        case .about: return "Tentang"
         }
     }
 }
@@ -186,6 +190,9 @@ struct SettingsView: View {
     private var settingsForm: some View {
         Form {
             if focus == nil {
+                settingsMenu
+            }
+            if focus == .download {
                 Section("Download") {
                     HStack {
                         Text("Max connections per download")
@@ -224,7 +231,7 @@ struct SettingsView: View {
                     Text("Menghapus sisa file sementara (.part dan potongan segmen) dari download yang sudah dihapus atau selesai. File .part milik download yang masih antre, jeda, atau gagal dipertahankan agar bisa dilanjutkan.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if focus == nil || focus == .debrid {
+            if focus == .debrid {
                 Section("Debrid — your own keys") {
                     ForEach(DebridService.allCases) { service in
                         debridKeyRow(service)
@@ -232,7 +239,7 @@ struct SettingsView: View {
                     Text("Keys live only in this device's Keychain — never in the settings file. Debrid is experimental in the desktop app too.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if focus == nil || focus == .network {
+            if focus == .network {
                 Section("Jaringan") {
                     Toggle("Wi-Fi only (kill-switch approximation)", isOn: $store.settings.wifiOnly)
                     Toggle("Use proxy", isOn: $store.settings.proxyEnabled)
@@ -243,7 +250,7 @@ struct SettingsView: View {
                     Text("iOS URLSession cannot override DNS per app, so a custom DNS value is stored for reference only and does not change resolution.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if focus == nil {
+            if focus == .appearance {
                 Section("Appearance, Language & Scale") {
                     Picker("Theme", selection: $store.settings.themeName) {
                         ForEach(ThemeName.pickerCases) { Text($0.label).tag($0.rawValue) }
@@ -259,7 +266,7 @@ struct SettingsView: View {
                     Toggle("Watch clipboard for links", isOn: $store.settings.clipboardMonitor)
                 }
             }
-            if focus == nil || focus == .remote {
+            if focus == .remote {
                 Section("Remote control (LAN)") {
                     Toggle("Enable remote control", isOn: $store.settings.remoteControlEnabled)
                     IntField("Port", value: $store.settings.remotePort, in: 1024...65535)
@@ -278,7 +285,7 @@ struct SettingsView: View {
                     Text("Plain HTTP on trusted home Wi-Fi only, while the app is in the foreground. Requests without the pairing token are refused (401).").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if focus == nil {
+            if focus == .browser {
                 Section("Browser — Umum") {
                     Picker("Search engine", selection: $store.browserSettings.searchEngine) {
                         ForEach(SearchEngine.all, id: \.self) { engine in
@@ -318,6 +325,8 @@ struct SettingsView: View {
                     Toggle("Tanpa redirect (klik download langsung ke link final)", isOn: $store.browserSettings.noRedirects)
                     Text("Blokir popup menahan jendela yang dibuka script (window.open); tautan yang diketuk tetap dibuka. Lewati timer mempercepat hitung mundur di halaman download sampai 50x dan mengaktifkan tombol download yang dikunci timer; timer yang ditegakkan server dan verifikasi manusia (mis. Cloudflare) tidak bisa dilewati. Tanpa redirect membuat klik tombol download langsung membuka link finalnya dan membuang popup ke situs lain; popup login/pembayaran yang sah bisa ikut tertahan, matikan kalau perlu.").font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            if focus == .about {
                 Section("About & honest limits") {
                     Text("Mister Download Manager — iOS port. Original: github.com/anefzaoui/misterdownloadmanager, GPL-3.0, Rust/egui desktop app for Windows/Mac/Linux. This SwiftUI reimplementation keeps the download engine ideas (segmentation, resume, categories, queues, scheduler window, debrid, video grabber, torrent metadata, remote control) within iOS sandbox limits.")
                     Text("Not ported: Chrome extensions and the desktop browser native-messaging host (the in-app browser captures downloads itself instead), system tray, wake/shutdown, yt-dlp/ffmpeg video processing, 7z/RAR via 7-Zip, MCP server, CLI switches, DHT/uTP/UPnP torrenting and background seeding, screen-reader-perfect desktop menus. Nothing here pretends those work.")
@@ -340,6 +349,35 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Color.mdmBackground)
             .sheet(isPresented: $showingFileSharing) { FileSharingView() }
+    }
+
+    /// Options menu (focus == nil): a short category list instead of
+    /// one long form stacked down to About. Each row drills into the
+    /// same form filtered to that group.
+    private var settingsMenu: some View {
+        Section {
+            menuRow(icon: "arrow.down.circle", title: "Download", detail: "Koneksi, antrean, scheduler, penyimpanan", focus: .download)
+            menuRow(icon: "key", title: "Debrid", detail: "API key di Keychain", focus: .debrid)
+            menuRow(icon: "network", title: "Proxy & DNS", detail: "Proxy dan DNS", focus: .network)
+            menuRow(icon: "paintbrush", title: "Tampilan & Bahasa", detail: "Tema, bahasa, notifikasi", focus: .appearance)
+            menuRow(icon: "wifi", title: "Remote Control", detail: "Kontrol via WiFi", focus: .remote)
+            menuRow(icon: "globe", title: "Browser", detail: "AdBlock, media, konten, kata sandi", focus: .browser)
+            menuRow(icon: "info.circle", title: "Tentang", detail: "Tentang app & batasan", focus: .about)
+        }
+    }
+
+    private func menuRow(icon: String, title: String, detail: String, focus: SettingsFocus) -> some View {
+        NavigationLink(destination: SettingsView(showsDoneButton: false, focus: focus)) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     /// One debrid service's Keychain row: saved status + edit/save/delete.
