@@ -670,10 +670,16 @@ struct WQBackupsView: View {
     @State private var entries: [WQBackups.Entry] = []
     @State private var restoreTarget: WQBackups.Entry?
     @State private var showOverwriteConfirm = false
+    @AppStorage("mdm-wq-backups-enabled") private var backupsEnabled = true
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Toggle("Cadangkan otomatis sebelum hapus/timpa", isOn: $backupsEnabled)
+                } footer: {
+                    Text("Kalau mati, file yang dihapus atau ditimpa langsung hilang tanpa bisa dikembalikan, dan folder mdm-backups tidak bertambah. Cadangan yang sudah ada tetap tersimpan sampai dihapus manual.")
+                }
                 let deleted = entries.filter { !$0.originalExists }
                 if !deleted.isEmpty {
                     Section("Baru dihapus") {
@@ -682,7 +688,7 @@ struct WQBackupsView: View {
                 }
                 Section("Semua cadangan") {
                     if entries.isEmpty {
-                        Text("Belum ada cadangan. File yang dihapus atau ditimpa akan dicadangkan dulu di sini.")
+                        Text(backupsEnabled ? "Belum ada cadangan. File yang dihapus atau ditimpa akan dicadangkan dulu di sini." : "Cadangan otomatis mati. Nyalakan switch di atas kalau mau file dicadangkan dulu sebelum dihapus atau ditimpa.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(entries) { entry in backupRow(entry) }

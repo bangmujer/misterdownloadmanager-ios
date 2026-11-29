@@ -120,6 +120,15 @@ enum WQFavorites {
 // MARK: - Backups before delete / overwrite (WQFiles safety model)
 
 enum WQBackups {
+    private static let enabledKey = "mdm-wq-backups-enabled"
+
+    /// Automatic backups before delete/overwrite. On by default; the
+    /// switch in the Backups view turns it off so mdm-backups stops
+    /// growing. Absent key (fresh install) means on.
+    static var isEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    }
     static var dir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("mdm-backups", isDirectory: true)
@@ -140,6 +149,7 @@ enum WQBackups {
     /// back up anything already inside the backups dir (no recursive backups).
     @discardableResult
     static func backup(_ url: URL) -> URL? {
+        guard isEnabled else { return nil }
         if url.path.hasPrefix(dir.path) { return nil }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let folder = dir.appendingPathComponent("\(stamp)_\(url.lastPathComponent)", isDirectory: true)
