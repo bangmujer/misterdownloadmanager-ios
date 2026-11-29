@@ -279,7 +279,7 @@ final class RemoteServer {
         }
         WQBackups.backup(target)
         do {
-            try FileManager.default.removeItem(at: target)
+            try WQRemoval.remove(target)
         } catch {
             return ("500 Internal Server Error", "\(pageHead)<h1>500 — gagal menghapus</h1><p>\(error.localizedDescription.mdmHTMLEscaped)</p></body></html>")
         }

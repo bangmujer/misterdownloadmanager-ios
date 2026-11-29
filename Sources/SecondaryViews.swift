@@ -541,11 +541,20 @@ final class WQBrowserState: ObservableObject {
     func delete(_ url: URL) {
         WQBackups.backup(url)
         do {
-            try FileManager.default.removeItem(at: url)
+            try WQRemoval.remove(url)
         } catch {
-            // Deleting used to fail silently (try?): the row stayed and
-            // the Library view looked read-only. Surface the failure.
-            notice = "Gagal menghapus \(url.lastPathComponent): \(error.localizedDescription)"
+            // Surface the failure with its code, failing path and
+            // underlying error: the bare localizedDescription alone
+            // ("invalid file name") did not say WHICH item failed.
+            let nsError = error as NSError
+            var detail = "kode \(nsError.code)"
+            if let path = nsError.userInfo[NSFilePathErrorKey] as? String, !path.isEmpty {
+                detail += ", \(path)"
+            }
+            if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+                detail += ", penyebab: \(underlying.localizedDescription)"
+            }
+            notice = "Gagal menghapus \(url.lastPathComponent): \(error.localizedDescription) (\(detail))"
         }
         bump()
     }

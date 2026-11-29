@@ -228,7 +228,40 @@ enum WQBackups {
     }
 
     static func deleteBackup(_ entry: Entry) {
-        try? FileManager.default.removeItem(at: entry.backupURL)
+        try? WQRemoval.remove(entry.backupURL)
+    }
+}
+
+/// Recursive removal that deletes a directory's contents one item at a
+/// time before removing the directory itself. A plain `removeItem` on a
+/// directory fails as a whole when a single child cannot be removed —
+/// seen on device 2026-11-30: deleting `mdm-backups` failed with an
+/// "invalid file name" error and nothing was removed at all. Deleting
+/// child-by-child removes everything removable and throws the first
+/// failure (with its path in the error's userInfo) instead.
+enum WQRemoval {
+    static func remove(_ url: URL) throws {
+        let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        guard values != nil, FileManager.default.fileExists(atPath: url.path) else { return }
+        if values?.isSymbolicLink == true || values?.isDirectory != true {
+            // Files and symlinks (a symlinked directory is removed as a
+            // link — never followed into its target).
+            try FileManager.default.removeItem(at: url)
+            return
+        }
+        var firstError: Error?
+        // No .skipsHiddenFiles: hidden children (e.g. .wq-original-path)
+        // must go too, or the directory itself can never be removed.
+        let children = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
+        for child in children {
+            do { try remove(child) } catch { if firstError == nil { firstError = error } }
+        }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            if firstError == nil { firstError = error }
+        }
+        if let firstError { throw firstError }
     }
 }
 
