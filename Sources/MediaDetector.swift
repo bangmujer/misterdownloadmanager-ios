@@ -10,9 +10,9 @@ enum MediaDetector {
 
     /// Scans the live DOM + the resource timing buffer and returns a
     /// JSON array of {kind, url, label, thumb}. Async: after the
-    /// synchronous DOM scan it re-fetches the page's GraphQL
-    /// responses (Threads/Instagram) and extracts media URLs from
-    /// their bodies, the way the console debugThreads script does.
+    /// synchronous DOM scan it re-fetches the page's fetch/XHR
+    /// responses (Threads/Instagram/Facebook) and extracts media
+    /// URLs from their bodies, the way the console scripts do.
     /// Written without regex literals or backslashes so it survives
     /// the Swift string literal.
     static let scanScript = """
@@ -216,23 +216,59 @@ enum MediaDetector {
           }
         }
       } catch (err6) {}
-      // Threads/Instagram deep scan: media URLs live inside
-      // GraphQL JSON responses, not in resource names. Re-fetch the
-      // page's own fetch/XHR calls to graphql endpoints (GET with
-      // credentials, exactly like the debugThreads console script)
-      // and pull media URLs out of the response text. Bounded: at
-      // most 6 endpoints, 8s each, 25s total, responses sliced to
-      // 2 MB — a slow endpoint must never stall the whole scan.
+      // window.__additionalDataLoaded* objects (the all-in-one
+      // script's scanGlobalData second half): stringify each one,
+      // bounded, and pull direct media URLs out of it.
+      try {
+        for (var wk in window) {
+          try {
+            if (wk.indexOf('additionalDataLoaded') < 0) continue;
+            var wv = window[wk];
+            if (!wv || typeof wv !== 'object') continue;
+            var ws = '';
+            try { ws = JSON.stringify(wv); } catch (e7) { continue; }
+            var wbody = ws.slice(0, 400000);
+            var wpos = 0;
+            var wfound = 0;
+            while (wfound < 30) {
+              var wh = wbody.indexOf('https://', wpos);
+              if (wh < 0) break;
+              var wend = wh;
+              while (wend < wbody.length) {
+                var wc = wbody.charAt(wend);
+                if (wc === '"' || wc === "'" || wc === ' ' || wc === '<' || wc === '\\\\') break;
+                wend++;
+              }
+              var wraw = wbody.slice(wh, wend);
+              wpos = wend + 1;
+              var wclean = wraw.split('\\\\/').join('/').split('\\\\u0026').join('&');
+              var wlp = wclean.split('?')[0].toLowerCase();
+              if (wlp.slice(-4) === '.mp4' || wlp.slice(-4) === '.jpg' || wlp.slice(-5) === '.jpeg' || wlp.slice(-4) === '.png' || wlp.slice(-5) === '.m3u8' || wlp.slice(-4) === '.mpd') {
+                wfound++;
+                var wkind = wlp.slice(-5) === '.m3u8' ? 'playlist' : (wlp.slice(-4) === '.mpd' ? 'dash' : (wlp.slice(-4) === '.mp4' ? 'video' : 'image'));
+                push(wkind, wclean, 'Meta', '');
+              }
+            }
+          } catch (e8) {}
+        }
+      } catch (err7) {}
+      // Threads/Instagram/Facebook deep scan: media URLs live inside
+      // JSON responses, not in resource names. Re-fetch the page's
+      // own fetch/XHR calls (GET with credentials, exactly like the
+      // all-in-one and debugger console scripts) and pull media URLs
+      // out of the response text. Bounded: at most 10 endpoints,
+      // static assets skipped, 8s each, 25s total, responses sliced
+      // to 2 MB — a slow endpoint must never stall the whole scan.
       try {
         var deadline = Date.now() + 25000;
         var entries = performance.getEntriesByType('resource');
         var gql = [];
-        for (var g = 0; g < entries.length && gql.length < 6; g++) {
+        for (var g = 0; g < entries.length && gql.length < 10; g++) {
           var en = entries[g];
           if (en.initiatorType !== 'fetch' && en.initiatorType !== 'xmlhttprequest') continue;
-          var nm = en.name || '';
-          if (nm.indexOf('graphql') < 0) continue;
-          gql.push(nm);
+          var nm = (en.name || '').toLowerCase().split('?')[0];
+          if (nm.slice(-3) === '.js' || nm.slice(-4) === '.css' || nm.slice(-4) === '.png' || nm.slice(-4) === '.jpg' || nm.slice(-5) === '.jpeg' || nm.slice(-4) === '.gif' || nm.slice(-5) === '.webp' || nm.slice(-4) === '.svg' || nm.slice(-4) === '.mp4' || nm.slice(-4) === '.mp3') continue;
+          gql.push(en.name);
         }
         for (var gi = 0; gi < gql.length; gi++) {
           if (Date.now() > deadline) break;
@@ -262,7 +298,7 @@ enum MediaDetector {
               if (glp.slice(-4) === '.mp4' || glp.slice(-4) === '.jpg' || glp.slice(-5) === '.jpeg' || glp.slice(-4) === '.png' || glp.slice(-5) === '.m3u8' || glp.slice(-4) === '.mpd') {
                 gfound++;
                 var gkind = glp.slice(-5) === '.m3u8' ? 'playlist' : (glp.slice(-4) === '.mpd' ? 'dash' : (glp.slice(-4) === '.mp4' ? 'video' : 'image'));
-                push(gkind, gclean, 'Threads', '');
+                push(gkind, gclean, '', '');
               }
             }
           } catch (ge) {}
