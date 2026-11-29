@@ -175,7 +175,20 @@ final class TeraboxSession {
         let json = try await getJSON(path: "/share/download", query: items, referer: baseReferer)
         let errno = Self.intValue(json["errno"])
         guard errno == 0 else { throw Self.error(for: json) }
-        guard let dlink = Self.stringValue(json["dlink"]), let url = URL(string: dlink) else {
+        // /share/download answers dlink as an ARRAY of objects
+        // [{"dlink":"https://…","fs_id":…}], not a top-level string —
+        // reading it as a string always failed with errno 0, so every
+        // Unduh/Putar died after a successful resolve. Accept the
+        // array shape first, then a plain string, then a string array.
+        var dlinkString: String?
+        if let arr = json["dlink"] as? [[String: Any]], let first = arr.first {
+            dlinkString = Self.stringValue(first["dlink"])
+        }
+        if dlinkString == nil, let arr = json["dlink"] as? [String], let first = arr.first {
+            dlinkString = first.isEmpty ? nil : first
+        }
+        if dlinkString == nil { dlinkString = Self.stringValue(json["dlink"]) }
+        guard let dlink = dlinkString, let url = URL(string: dlink) else {
             throw TeraboxError(errno: Int(errno), message: "Terabox tidak mengembalikan link unduhan (errno \(errno)).")
         }
         return url
