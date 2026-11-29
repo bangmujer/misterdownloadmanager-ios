@@ -936,6 +936,11 @@ struct BrowserTabState: Identifiable {
     var isIncognito: Bool = false
     var groupID: UUID? = nil
     var lastUsedAt: Date = Date()
+    /// Why the last main-frame load failed, in plain Indonesian, or
+    /// nil when the tab loaded fine. Shown as a banner over the
+    /// address pill — without it a DNS-blocked page just sits there
+    /// blank with no explanation at all.
+    var loadError: String? = nil
 
     var showsStartPage: Bool { pendingURL == nil && urlString.isEmpty }
     var host: String { URL(string: urlString)?.host ?? "" }
@@ -1179,7 +1184,66 @@ final class BrowserSession: ObservableObject {
         tabs[idx].pendingURL = url
         tabs[idx].urlString = url.absoluteString
         tabs[idx].lastUsedAt = Date()
+        // A fresh navigation supersedes any earlier failure of this tab.
+        tabs[idx].loadError = nil
         saveTabs()
+    }
+
+    func clearLoadError(for id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].loadError != nil else { return }
+        tabs[idx].loadError = nil
+    }
+
+    /// Records a main-frame load failure as a plain-Indonesian message
+    /// for the tab, so the browser can say WHY the page did not open
+    /// instead of showing a blank page with no explanation. The
+    /// wording is deliberately hedged: the app cannot prove a DNS
+    /// filter blocked the host, only that the host could not be
+    /// resolved or reached, which is also what a typo'd address or a
+    /// genuinely dead server looks like.
+    func recordLoadError(for id: UUID, error: Error) {
+        let nsErr = error as NSError
+        guard nsErr.domain == NSURLErrorDomain else { return }
+        // Redirects and superseded loads cancel with -999; they are
+        // not failures and must never surface as one.
+        guard nsErr.code != NSURLErrorCancelled else { return }
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        // Only the tab's own host counts: a failed subframe (an ad or
+        // tracker iframe) must not brand the whole page as broken.
+        let tab = tabs[idx]
+        let attemptedHost = bareHost(tab.pendingURL?.host ?? URL(string: tab.urlString)?.host)
+        if let failing = failingURL(from: nsErr) {
+            let failingHost = bareHost(failing.host)
+            if let attemptedHost, let failingHost, attemptedHost != failingHost { return }
+        }
+        let message: String
+        switch nsErr.code {
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            message = "Host tidak ditemukan. Alamatnya mungkin salah eja, atau DNS yang aktif (mis. AdGuard) memblokir alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang."
+        case NSURLErrorCannotConnectToHost:
+            message = "Tidak dapat terhubung ke server. Server tidak menjawab, atau DNS yang aktif (mis. AdGuard) menghalangi alamat ini. Coba matikan DNS/AdGuard, lalu muat ulang."
+        case NSURLErrorNotConnectedToInternet:
+            message = "Tidak ada koneksi internet. Periksa Wi-Fi atau data seluler, lalu muat ulang."
+        case NSURLErrorTimedOut:
+            message = "Waktu memuat habis. Server lambat atau tidak merespons — coba muat ulang."
+        case -1200, -1201, -1202, -1203, -1204, -1205, -1206:
+            message = "Koneksi tidak aman: sertifikat situs tidak dapat diverifikasi. Periksa tanggal dan waktu perangkat, atau coba jaringan lain (DNS/proxy bisa ikut campur)."
+        default:
+            message = "Halaman gagal dimuat: \(nsErr.localizedDescription)"
+        }
+        tabs[idx].loadError = message
+    }
+
+    private func bareHost(_ host: String?) -> String? {
+        guard var h = host?.lowercased(), !h.isEmpty else { return nil }
+        if h.hasPrefix("www.") { h = String(h.dropFirst(4)) }
+        return h
+    }
+
+    private func failingURL(from nsErr: NSError) -> URL? {
+        if let url = nsErr.userInfo[NSURLErrorFailingURLErrorKey] as? URL { return url }
+        if let string = nsErr.userInfo[NSURLErrorFailingURLStringErrorKey] as? String { return URL(string: string) }
+        return nil
     }
 
     /// A requested navigation has started (committed, finished or failed):
@@ -3542,6 +3606,9 @@ struct BrowserWebView: UIViewRepresentable {
         // in WebKit's hands now and must not be re-issued.
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             session.clearPending(for: tabID)
+            // The page committed: any earlier load failure of this
+            // tab no longer describes what is on screen.
+            session.clearLoadError(for: tabID)
             // A new document: the fill suggestion belongs to the old
             // page. Drop it, and re-arm offers for the new page.
             // (The save prompt is deliberately left alone: it is raised
@@ -3570,6 +3637,7 @@ struct BrowserWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             session.clearPending(for: tabID)
+            session.clearLoadError(for: tabID)
             session.refreshCompatibility(for: webView)
             installDocumentStartExtensions(into: webView)
             session.applyZoom(to: webView)
@@ -3579,6 +3647,12 @@ struct BrowserWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             session.clearPending(for: tabID)
+            session.recordLoadError(for: tabID, error: error)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            session.clearPending(for: tabID)
+            session.recordLoadError(for: tabID, error: error)
         }
 
         // File URLs (same extension set as download capture below), used
@@ -4321,6 +4395,9 @@ struct BrowserView: View {
                 } else if let offer = session.autofillOffer {
                     autofillCard(offer)
                 }
+                if let tab = session.selectedTab, let message = tab.loadError {
+                    loadErrorBanner(tab: tab, message: message)
+                }
                 floatingNavBar
             }
             // Lift the chrome above the tab bar by the real bottom
@@ -4720,6 +4797,13 @@ struct BrowserView: View {
                 Image(systemName: store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled ? "shield.fill" : "shield")
                     .foregroundStyle(.primary)
             }
+            // A load failure leaves a mark right on the URL itself, so
+            // the reason is visible even after the banner is dismissed.
+            if session.selectedTab?.loadError != nil {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.footnote)
+            }
             TextField("Cari atau masukkan alamat", text: $addressDraft, onEditingChanged: { editing in
                 isEditingAddress = editing
                 // Swap the text on the next runloop: changing a
@@ -5064,6 +5148,39 @@ struct BrowserView: View {
                 session.autofillSilenced = true
             } label: { Image(systemName: "xmark") }
                 .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 12)
+    }
+
+    /// Card shown over the address pill when the page failed to
+    /// load (DNS block, dead host, no connection, bad certificate):
+    /// the reason, in plain Indonesian, plus reload and dismiss.
+    /// It stays until the next successful load, a new navigation,
+    /// or the user dismisses it — a 3-second toast would vanish
+    /// before anyone could read why the page is blank.
+    private func loadErrorBanner(tab: BrowserTabState, message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.title3)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Halaman tidak dapat dibuka")
+                    .font(.subheadline.weight(.semibold))
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Button("Muat Ulang") { session.reload() }
+                        .buttonStyle(.borderedProminent)
+                    Button("Tutup") { session.clearLoadError(for: tab.id) }
+                        .buttonStyle(.bordered)
+                }
+                .padding(.top, 2)
+            }
+            Spacer()
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
