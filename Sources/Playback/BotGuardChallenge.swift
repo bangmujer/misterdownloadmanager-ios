@@ -272,7 +272,16 @@ public struct WebAntiAbuseClient: Sendable {
         }
         let httpResponse = response as? HTTPURLResponse
         guard httpResponse?.statusCode == 200 else {
-            throw PoTokenError.badResponse(step: step, detail: "HTTP \(httpResponse?.statusCode ?? -1)")
+            // Diagnostic only: Google error bodies name the rejection reason
+            // (e.g. key validity). Non-200 responses only, truncated to 300
+            // chars, newlines flattened — never logs tokens or request data.
+            let raw = String(data: data.prefix(300), encoding: .utf8) ?? ""
+            let snippet = raw
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+            let status = httpResponse?.statusCode ?? -1
+            MDMLog("[PO] \(step) HTTP \(status) body=\(snippet)")
+            throw PoTokenError.badResponse(step: step, detail: "HTTP \(status) body=\(snippet)")
         }
         return data
     }
