@@ -44,12 +44,17 @@ public struct BotGuardChallenge: Sendable, Equatable {
 /// shapes are unit-testable without a device or a live challenge.
 public enum BotGuardChallengeParser {
 
-    /// Parses a `Create` response body. Two shapes are handled:
+    /// Parses a `Create` response body. Three shapes are handled:
     /// - `[{...}]`: a plain challenge object, used directly.
     /// - `["<messageId>", "<scrambled base64>"]`: descramble the
     ///   second element (base64-decode, add 97 to every byte with
     ///   wrapping overflow, UTF-8 decode) and parse the resulting
     ///   JSON array positionally.
+    /// - `[["<messageId>", "<scrambled base64>", ...]]`: one extra
+    ///   array nesting level, unwrapped once before the rules above.
+    /// An unrecognized envelope logs a shape-only summary (kinds,
+    /// counts, byte length — never values) so a device round can
+    /// pin the real shape down.
     public static func parse(data: Data) throws -> BotGuardChallenge {
         let step = "Langkah 1 (challenge)"
         let top: Any
@@ -58,7 +63,23 @@ public enum BotGuardChallengeParser {
         } catch {
             throw PoTokenError.badResponse(step: step, detail: "body bukan JSON")
         }
-        guard let array = top as? [Any], array.count >= 1 else {
+        guard var array = top as? [Any], array.count >= 1 else {
+            // Shape-only diagnostic: a 200 response with an
+            // unrecognized envelope must leave a trace, or the next
+            // device round cannot fix the parser. (Device, .200:
+            // "bentuk respons tidak dikenal" with no HTTP line — the
+            // Create call had returned 200.)
+            MDMLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
+            throw PoTokenError.badResponse(step: step, detail: "respons bukan array")
+        }
+        // Unwrap one extra nesting level, then apply the rules above;
+        // anything else keeps its shape and falls through to the guards
+        // below, whose shape log then tells the next round the truth.
+        if array.count == 1, let nested = array.first as? [Any] {
+            array = nested
+        }
+        guard array.count >= 1 else {
+            MDMLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
             throw PoTokenError.badResponse(step: step, detail: "respons bukan array")
         }
         if let object = array.first as? [String: Any] {
@@ -67,6 +88,7 @@ public enum BotGuardChallengeParser {
         guard array.count >= 2,
               let messageId = array[0] as? String,
               let scrambled = array[1] as? String else {
+            MDMLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
             throw PoTokenError.badResponse(step: step, detail: "bentuk respons tidak dikenal")
         }
         let json = try descramble(scrambled)
@@ -142,6 +164,25 @@ public enum BotGuardChallengeParser {
             program: try positional(4, name: "program"),
             globalName: try positional(5, name: "globalName")
         )
+    }
+
+    /// Structural summary of a decoded JSON value for diagnostics:
+    /// container kinds, element counts and byte length only — never
+    /// values, so no challenge material lands in the log.
+    private static func shapeDescription(of value: Any, bytes: Int) -> String {
+        func describe(_ v: Any, depth: Int) -> String {
+            if depth > 3 { return "…" }
+            if let array = v as? [Any] {
+                let head = array.prefix(3).map { describe($0, depth: depth + 1) }.joined(separator: ",")
+                return "array(\(array.count))[\(head)]"
+            }
+            if v is [String: Any] { return "object" }
+            if v is String { return "string" }
+            if v is NSNumber { return "number" }
+            if v is NSNull { return "null" }
+            return "?"
+        }
+        return "\(describe(value, depth: 0)) bytes=\(bytes)"
     }
 
     /// A script field may arrive as a plain string or as an array

@@ -224,7 +224,28 @@ struct ContentView: View {
                 MDMEmptyState(icon: "arrow.down.circle", title: "No downloads", message: "Tap + to add a link, a torrent, or grab a video from a page.")
             }
             ForEach(store.filteredItems()) { item in
-                Button {
+                // Tap + long-press as gestures, not a Button: a Button's
+                // tap lost to the long-press recognizer on slower
+                // presses, and the long-press handler is a no-op while
+                // editing — so some taps in edit mode visibly did
+                // nothing (the .200 intermittent-selection bug). The
+                // tap/long-press pair coexists reliably; the row keeps
+                // its button trait for accessibility.
+                HStack(spacing: 12) {
+                    if isDownloadEditing {
+                        DownloadSelectionMark(selected: downloadSelection.contains(item.id))
+                    }
+                    DownloadRowView(item: item)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !isDownloadEditing {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .contentShape(Rectangle())
+                .accessibilityAddTraits(.isButton)
+                .onTapGesture {
                     if isDownloadEditing {
                         MDMHaptics.select()
                         if downloadSelection.contains(item.id) {
@@ -235,22 +256,7 @@ struct ContentView: View {
                     } else {
                         downloadPath.append(item.id)
                     }
-                } label: {
-                    HStack(spacing: 12) {
-                        if isDownloadEditing {
-                            DownloadSelectionMark(selected: downloadSelection.contains(item.id))
-                        }
-                        DownloadRowView(item: item)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if !isDownloadEditing {
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .onLongPressGesture {
                     // Long press enters selection mode with this row marked,
                     // the same gesture as Mail/Photos.
