@@ -1170,17 +1170,16 @@ struct DetectedMediaView: View {
     }
 
     private func fileName(for media: GrabbedMedia) -> String {
-        // YouTube: the page-supplied video title makes a readable name
-        // ("Judul Video-720p.mp4"); the signed URL itself carries no
-        // file name at all. The separate "YouTube Audio" row names
-        // itself the same way ("Judul Video-Audio.m4a").
+        // YouTube: the file takes the page-supplied video title itself
+        // ("Judul Video.mp4" / "Judul Video.m4a") — no quality suffix,
+        // no timestamp name — so the saved file matches the name on
+        // YouTube. The signed URL itself carries no file name at all.
         if (media.kind == .youtube || media.label == "YouTube Audio"),
            let title = media.videoTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-            let quality = media.label.replacingOccurrences(of: "YouTube ", with: "")
             let stem = DownloadStore.cleanFileName(title)
             let short = String(stem.prefix(60))
             let ext = media.kind == .audio ? "m4a" : "mp4"
-            if !short.isEmpty { return "\(short)-\(quality).\(ext)" }
+            if !short.isEmpty { return "\(short).\(ext)" }
         }
         if let raw = URL(string: media.url)?.lastPathComponent,
            !raw.isEmpty, raw != "/", raw.contains(".") {
@@ -1333,7 +1332,11 @@ struct DetectedMediaView: View {
                     }
                     await MainActor.run {
                         _ = store.addItem(urlString: media.url, fileName: store.uniqueDownloadFileName(fileName(for: media)), referer: pageURL)
-                        _ = store.addItem(urlString: audioString, fileName: store.uniqueDownloadFileName(friendlyName(kind: .audio, urlString: audioString)), referer: pageURL)
+                        // The separate audio file takes the video title
+                        // too ("Judul Video.m4a"), never the timestamp
+                        // fallback name ("m-musik-...").
+                        let audioMedia = GrabbedMedia(url: audioString, kind: .audio, label: "YouTube Audio", videoTitle: media.videoTitle)
+                        _ = store.addItem(urlString: audioString, fileName: store.uniqueDownloadFileName(fileName(for: audioMedia)), referer: pageURL)
                     }
                     ok = true
                     await MainActor.run {
