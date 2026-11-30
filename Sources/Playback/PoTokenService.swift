@@ -1,0 +1,486 @@
+import Foundation
+import WebKit
+
+/// YouTube PO-token (Proof of Origin) service.
+///
+/// The token produced here is a **Web BotGuard** attestation. It is
+/// valid ONLY for the web-family Innertube clients (`web`, `mweb`,
+/// `tv_simply`, `web_music`). It MUST NOT be attached to requests
+/// with `clientName: IOS` or `ANDROID`: those clients need
+/// iOSGuard/DroidGuard (native VMs), and a BotGuard token on them is
+/// a client/token mismatch that YouTube rejects.
+///
+/// Tokens are bound to one video ID: one token per video, never
+/// reused across videos. The expensive attestation is cached and
+/// reused; the cheap mint runs per video.
+///
+/// No JSContext is used (the runtime is a `WKWebView`), no token is
+/// ever written to disk, and there are no third-party dependencies.
+public actor PoTokenService {
+
+    private let attestor: any PoTokenAttesting
+    private let clock: @Sendable () -> Date
+    private var minter: PoTokenMinter?
+    private var lastTask: Task<String, Error>?
+
+    public init(
+        attestor: any PoTokenAttesting = LivePoTokenAttestor(),
+        clock: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.attestor = attestor
+        self.clock = clock
+    }
+
+    /// A PO token for one video, minted for the `mweb` client family.
+    /// Sequential calls share one attestation while the cached minter
+    /// is inside its TTL; concurrent calls are serialized through a
+    /// `Task` tail so two attestations never run at once.
+    public func token(for videoId: String) async throws -> String {
+        let previous = lastTask
+        let task = Task<String, Error> {
+            if let previous { _ = try? await previous.value }
+            return try await self.mintToken(for: videoId)
+        }
+        lastTask = task
+        return try await task.value
+    }
+
+    /// Drops the cached minter and releases its `WKWebView`.
+    /// The next `token(for:)` call attests again.
+    public func invalidate() async {
+        await release(minter)
+        minter = nil
+        MDMLog("[PO] invalidate, minter dilepas")
+    }
+
+    /// Cache expiry for an integrity token: `estimatedTtlSecs * 0.8`,
+    /// clamped to at most 3600 seconds.
+    public static func cacheExpiry(estimatedTtlSecs: Double, now: Date) -> Date {
+        let seconds: Double
+        if estimatedTtlSecs.isFinite {
+            seconds = min(max(estimatedTtlSecs, 0) * 0.8, 3600)
+        } else {
+            seconds = 3600
+        }
+        return now.addingTimeInterval(seconds)
+    }
+
+    // MARK: - Private mint flow
+
+    private func mintToken(for videoId: String) async throws -> String {
+        let now = clock()
+        if let current = minter {
+            if current.validUntil > now {
+                do {
+                    return try await mintOnce(current, videoId: videoId)
+                } catch {
+                    MDMLog("[PO] mint gagal, attest ulang videoID=\(videoId)")
+                    await release(current)
+                    minter = nil
+                }
+            } else {
+                MDMLog("[PO] TTL habis, attest ulang videoID=\(videoId)")
+                await release(current)
+                minter = nil
+            }
+        }
+        let fresh = try await attestWithTimeout()
+        minter = fresh
+        do {
+            return try await mintOnce(fresh, videoId: videoId)
+        } catch {
+            await release(fresh)
+            minter = nil
+            throw error
+        }
+    }
+
+    /// One mint attempt. A result longer than 120 characters is a
+    /// fallback (unattested) token, so it is treated as a failure
+    /// that forces a fresh attestation.
+    private func mintOnce(_ minter: PoTokenMinter, videoId: String) async throws -> String {
+        let token = try await mintWithTimeout(minter, videoId: videoId)
+        guard token.count <= 120 else {
+            MDMLog("[PO] mint >120 karakter (\(token.count)), attest ulang videoID=\(videoId)")
+            throw PoTokenError.badResponse(step: "Langkah 7 (mint)", detail: "token \(token.count) karakter, diduga token fallback")
+        }
+        return token
+    }
+
+    private func attestWithTimeout() async throws -> PoTokenMinter {
+        try await withStepTimeout(seconds: 30, step: "Langkah 1-6 (attestation)") {
+            try await self.attestor.attest()
+        }
+    }
+
+    private func mintWithTimeout(_ minter: PoTokenMinter, videoId: String) async throws -> String {
+        try await withStepTimeout(seconds: 5, step: "Langkah 7 (mint)") {
+            try await minter.mint(videoId)
+        }
+    }
+
+    private func release(_ minter: PoTokenMinter?) async {
+        if let release = minter?.release {
+            await release()
+        }
+    }
+}
+
+/// A live attestation: a mint closure bound to one `WKWebView` plus
+/// the instant the minter stops being valid. Dropping the minter
+/// (and running `release`) is what frees the web view.
+public struct PoTokenMinter: Sendable {
+    public let validUntil: Date
+    public let mint: @Sendable (String) async throws -> String
+    public let release: (@Sendable () async -> Void)?
+
+    public init(
+        validUntil: Date,
+        mint: @escaping @Sendable (String) async throws -> String,
+        release: (@Sendable () async -> Void)? = nil
+    ) {
+        self.validUntil = validUntil
+        self.mint = mint
+        self.release = release
+    }
+}
+
+/// Something that can run the full BotGuard attestation and hand back
+/// a minter. The live implementation drives a hidden `WKWebView`;
+/// tests substitute a stub.
+public protocol PoTokenAttesting: Sendable {
+    func attest() async throws -> PoTokenMinter
+}
+
+/// Runs one step with a time budget. The loser is cancelled; the
+/// winner's result (or error) is returned.
+private func withStepTimeout<T: Sendable>(
+    seconds: Double,
+    step: String,
+    operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
+    try await withThrowingTaskGroup(of: T.self) { group in
+        group.addTask { try await operation() }
+        group.addTask {
+            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            throw PoTokenError.timeout(step: step)
+        }
+        guard let result = try await group.next() else {
+            throw PoTokenError.timeout(step: step)
+        }
+        group.cancelAll()
+        return result
+    }
+}
+
+/// Escapes a string as a JavaScript string literal (double-quoted),
+/// so `videoId` and `globalName` can be interpolated into scripts
+/// without breaking out of the literal.
+func jsStringLiteral(_ value: String) -> String {
+    var result = "\""
+    for scalar in value.unicodeScalars {
+        switch scalar.value {
+        case 0x5C: result += "\\\\"
+        case 0x22: result += "\\\""
+        case 0x0A: result += "\\n"
+        case 0x0D: result += "\\r"
+        case 0x09: result += "\\t"
+        case 0x2028: result += "\\u2028"
+        case 0x2029: result += "\\u2029"
+        case 0x00...0x1F: result += String(format: "\\u%04x", scalar.value)
+        default: result.unicodeScalars.append(scalar)
+        }
+    }
+    result += "\""
+    return result
+}
+
+// MARK: - Live attestation (WKWebView + Web Anti-Abuse RPC)
+
+/// The production attestor: fetches a challenge, runs the BotGuard
+/// interpreter inside a hidden `WKWebView`, trades the snapshot for
+/// an integrity token, and builds a minter from it.
+public struct LivePoTokenAttestor: PoTokenAttesting {
+    public init() {}
+
+    public func attest() async throws -> PoTokenMinter {
+        let client = WebAntiAbuseClient()
+        // Langkah 1: challenge (challenge + interpreter script).
+        let challenge = try await client.createChallenge()
+        MDMLog("[PO] challenge ok programLen=\(challenge.program.count) globalNameLen=\(challenge.globalName.count)")
+        // Langkah 2-4: runtime, program, snapshot.
+        let runner = await PoTokenWebViewRunner()
+        try await runner.prepare()
+        try await runner.loadInterpreter(challenge)
+        try await runner.loadProgram(challenge)
+        let botguardResponse = try await runner.snapshot()
+        // Langkah 5: integrity token.
+        let integrity = try await client.generateIntegrityToken(
+            requestKey: "ENGAGEMENT_TYPE_UNBOUND",
+            botguardResponse: botguardResponse
+        )
+        guard !integrity.token.isEmpty else {
+            throw PoTokenError.badResponse(step: "Langkah 5 (GenerateIT)", detail: "integrityToken kosong")
+        }
+        // Langkah 6: minter.
+        try await runner.createMinter(integrityToken: integrity.token)
+        let validUntil = PoTokenService.cacheExpiry(estimatedTtlSecs: integrity.estimatedTtlSecs, now: Date())
+        MDMLog("[PO] attest ok ttl=\(Int(integrity.estimatedTtlSecs))s")
+        return PoTokenMinter(
+            validUntil: validUntil,
+            mint: { videoId in try await runner.mint(videoId: videoId) },
+            release: { await runner.dispose() }
+        )
+    }
+}
+
+/// A hidden `WKWebView` that runs the BotGuard interpreter. It is
+/// never added to a view hierarchy, uses a non-persistent data
+/// store, and is released (on the main actor) when the minter is
+/// dropped or invalidated.
+///
+/// All JavaScript that returns a promise goes through
+/// `callAsyncJavaScript`, never raw `evaluateJavaScript` resolving
+/// to a Promise object. No token value is ever logged.
+@MainActor
+final class PoTokenWebViewRunner {
+    private var webView: WKWebView?
+
+    init() {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = WKWebsiteDataStore.nonPersistent()
+        webView = WKWebView(frame: .zero, configuration: configuration)
+    }
+
+    /// Loads a blank page at the YouTube origin so the interpreter
+    /// runs with a real DOM, secure context, and Web Crypto.
+    func prepare() async throws {
+        guard let webView else {
+            throw PoTokenError.notAttested(step: "Langkah 2 (runtime)")
+        }
+        webView.loadHTMLString(
+            "<html><body></body></html>",
+            baseURL: URL(string: "https://www.youtube.com")
+        )
+        try await Task.sleep(nanoseconds: 300_000_000)
+        // Best-effort readiness probe; the interpreter step below is
+        // the real gate and surfaces a typed error if the page is
+        // not ready yet.
+        _ = try? await evaluate("document.readyState")
+    }
+
+    /// Langkah 2: evaluate the interpreter script as-is, then verify
+    /// `window[globalName]` exists and has method `a`.
+    func loadInterpreter(_ challenge: BotGuardChallenge) async throws {
+        try await step(.vmUnavailable(step: "Langkah 2 (runtime)")) {
+            let global = jsStringLiteral(challenge.globalName)
+            let script = challenge.interpreterJavascript
+                + "\n; (typeof window[\(global)] !== 'undefined' && typeof window[\(global)].a === 'function')"
+            let value = try await self.evaluate(script)
+            guard (value as? Bool) == true else {
+                throw PoTokenError.vmUnavailable(step: "Langkah 2 (runtime)")
+            }
+        }
+    }
+
+    /// Langkah 3: `vm.a(program, ...)`; keeps the snapshot function
+    /// in `window.__mdmPoSnap`. Prefers `r[0]`; falls back to a
+    /// function delivered through the setup callback.
+    func loadProgram(_ challenge: BotGuardChallenge) async throws {
+        try await step(.vmUnavailable(step: "Langkah 3 (load program)")) {
+            let program = jsStringLiteral(challenge.program)
+            let global = jsStringLiteral(challenge.globalName)
+            let script = """
+            (async () => {
+              const vm = window[\(global)];
+              if (!vm || typeof vm.a !== 'function') return 'missing';
+              let delivered = null;
+              const setupCb = (...args) => { delivered = args; };
+              const noop = () => {};
+              let snap = null;
+              let source = 'missing';
+              try {
+                const r = await vm.a(\(program), setupCb, true, undefined, noop, [[], []], undefined, false, undefined);
+                if (r && typeof r[0] === 'function') { snap = r[0]; source = 'r0'; }
+              } catch (e) { return 'missing'; }
+              if (typeof snap !== 'function' && delivered) {
+                const scan = (arr) => { for (const v of arr) { if (typeof v === 'function') return v; if (Array.isArray(v)) { const f = scan(v); if (f) return f; } } return null; };
+                snap = scan(delivered);
+                if (typeof snap === 'function') source = 'callback';
+              }
+              window.__mdmPoSnap = snap;
+              return source;
+            })()
+            """
+            let value = try await self.evaluate(script)
+            let source = value as? String ?? "missing"
+            MDMLog("[PO] snap source=\(source)")
+            guard source != "missing" else {
+                throw PoTokenError.vmUnavailable(step: "Langkah 3 (load program)")
+            }
+        }
+    }
+
+    /// Langkah 4: run the snapshot function; the callback receives
+    /// the `botguardResponse`, and `window.__out` keeps the minter
+    /// factory for Langkah 6.
+    func snapshot() async throws -> String {
+        try await step(.noSnapshot(step: "Langkah 4 (snapshot)")) {
+            let script = """
+            new Promise((resolve, reject) => {
+              try {
+                const out = [];
+                const snap = window.__mdmPoSnap;
+                if (typeof snap !== 'function') { reject(new Error('no snapshot function')); return; }
+                snap((response) => { resolve(typeof response === 'string' ? response : String(response ?? '')); }, [undefined, undefined, out, undefined]);
+                window.__out = out;
+              } catch (e) { reject(e); }
+            })
+            """
+            let value = try await self.evaluate(script)
+            guard let response = value as? String, !response.isEmpty else {
+                throw PoTokenError.noSnapshot(step: "Langkah 4 (snapshot)")
+            }
+            return response
+        }
+    }
+
+    /// Langkah 6: build the minter from the integrity token bytes
+    /// and keep it in `window.__mint`.
+    func createMinter(integrityToken: String) async throws {
+        try await step(.noMinter(step: "Langkah 6 (minter)")) {
+            let tokenLiteral = jsStringLiteral(integrityToken)
+            let script = """
+            (async () => {
+              const factory = window.__out && window.__out[0];
+              if (typeof factory !== 'function') return false;
+              try {
+                const normalized = \(tokenLiteral).split('-').join('+').split('_').join('/');
+                const raw = atob(normalized);
+                const u8 = new Uint8Array([...raw].map(c => c.charCodeAt(0)));
+                const mint = await factory(u8);
+                window.__mint = mint;
+                return typeof mint === 'function';
+              } catch (e) { return false; }
+            })()
+            """
+            let value = try await self.evaluate(script)
+            guard (value as? Bool) == true else {
+                throw PoTokenError.noMinter(step: "Langkah 6 (minter)")
+            }
+        }
+    }
+
+    /// Langkah 7: mint one video-bound token, returned base64url.
+    func mint(videoId: String) async throws -> String {
+        try await step(.noMinter(step: "Langkah 7 (mint)")) {
+            let id = jsStringLiteral(videoId)
+            let script = """
+            (async () => {
+              const mint = window.__mint;
+              if (typeof mint !== 'function') return '';
+              const input = new TextEncoder().encode(\(id));
+              const r = await mint(input);
+              const bytes = r instanceof Uint8Array ? r : new Uint8Array(r);
+              let s = '';
+              for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+              const b64 = btoa(s);
+              let out = '';
+              for (let i = 0; i < b64.length; i++) { const c = b64[i]; out += c === '+' ? '-' : c === '/' ? '_' : c; }
+              while (out.endsWith('=')) out = out.slice(0, -1);
+              return out;
+            })()
+            """
+            let value = try await self.evaluate(script)
+            guard let token = value as? String, !token.isEmpty else {
+                throw PoTokenError.noMinter(step: "Langkah 7 (mint)")
+            }
+            return token
+        }
+    }
+
+    /// Stops the web view and releases it on the main actor.
+    func dispose() {
+        webView?.stopLoading()
+        webView = nil
+    }
+
+    // MARK: - Private
+
+    private func evaluate(_ script: String) async throws -> Any {
+        guard let webView else {
+            throw PoTokenError.notAttested(step: "Langkah 2 (runtime)")
+        }
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Any, Error>) in
+            webView.callAsyncJavaScript(script) { result in
+                switch result {
+                case .success(let value):
+                    continuation.resume(returning: value)
+                case .failure(let error):
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Runs a step, converting untyped failures (WebKit/NSError)
+    /// into the step's typed `PoTokenError` after logging the code.
+    private func step<T>(_ fallback: PoTokenError, _ body: () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch let error as PoTokenError {
+            throw error
+        } catch {
+            let nsError = error as NSError
+            MDMLog("[PO] error langkah code=\(nsError.code) domain=\(nsError.domain)")
+            throw fallback
+        }
+    }
+}
+
+// MARK: - Cold-start token (pure, no WebView)
+
+/// An optional placeholder token used only while
+/// `StreamProtectionStatus` is `2` (mint immediately, allowed to
+/// run briefly on a cold-start token). Pure functions: no WebView,
+/// no network, nothing stored.
+///
+/// Layout: `[0x22, len, rand, rand, 0x00, 0x01, unixBE(4), videoId]`,
+/// with bytes from index 2 XORed by `payload[i] ^= payload[i % 2]`.
+/// Decoding reverses the XOR and recovers the video ID + timestamp.
+public enum PoTokenColdStart {
+    public static func make(
+        videoId: String,
+        timestamp: Date = Date(),
+        randomBytes: (UInt8, UInt8)? = nil
+    ) -> String {
+        let (r0, r1) = randomBytes ?? (UInt8.random(in: 0...255), UInt8.random(in: 0...255))
+        var packet: [UInt8] = [0x22, 0, r0, r1, 0x00, 0x01]
+        let unix = UInt32(max(0, timestamp.timeIntervalSince1970))
+        packet += [
+            UInt8((unix >> 24) & 0xFF), UInt8((unix >> 16) & 0xFF),
+            UInt8((unix >> 8) & 0xFF), UInt8(unix & 0xFF),
+        ]
+        packet += Array(videoId.utf8)
+        packet[1] = UInt8(truncatingIfNeeded: packet.count)
+        for i in 2..<packet.count {
+            packet[i] ^= packet[i % 2]
+        }
+        return Base64URL.encode(Data(packet))
+    }
+
+    public static func decode(_ token: String) -> (videoId: String, timestamp: Date)? {
+        guard let data = Base64URL.decode(token), data.count >= 10 else { return nil }
+        var bytes = [UInt8](data)
+        guard bytes[0] == 0x22 else { return nil }
+        for i in 2..<bytes.count {
+            bytes[i] ^= bytes[i % 2]
+        }
+        guard bytes[4] == 0x00, bytes[5] == 0x01 else { return nil }
+        let unix = (UInt32(bytes[6]) << 24) | (UInt32(bytes[7]) << 16)
+            | (UInt32(bytes[8]) << 8) | UInt32(bytes[9])
+        let videoBytes = Array(bytes[10...])
+        guard let videoId = String(bytes: videoBytes, encoding: .utf8), !videoId.isEmpty else { return nil }
+        return (videoId, Date(timeIntervalSince1970: TimeInterval(unix)))
+    }
+}
