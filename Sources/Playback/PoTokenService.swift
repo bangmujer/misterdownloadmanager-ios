@@ -433,7 +433,7 @@ final class PoTokenWebViewRunner {
             throw error
         } catch {
             let nsError = error as NSError
-            MDMLog("[PO] error langkah code=\(nsError.code) domain=\(nsError.domain)")
+            MDMLog("[PO] error langkah code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
             throw fallback
         }
     }

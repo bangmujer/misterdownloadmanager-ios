@@ -22,6 +22,7 @@ enum MediaMuxer {
         if let referer, !referer.isEmpty { request.setValue(referer, forHTTPHeaderField: "Referer") }
         let (tempURL, response) = try await URLSession.shared.download(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            MDMLog("[DL] muxfetch status=\((response as? HTTPURLResponse)?.statusCode ?? -1) host=\(url.host ?? "-")")
             throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Gagal mengunduh track DASH."])
         }
         return tempURL

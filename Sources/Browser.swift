@@ -1962,8 +1962,11 @@ final class BrowserSession: ObservableObject {
         }
         // Diagnostics only: whether the in-page fetch (the path that
         // carries the page session) delivered bytes or fell back
-        // silently. Host + byte count only, never the URL or error text.
-        MDMLog("[DL] pagefetch host=\(URL(string: media.url)?.host ?? "-") bytes=\(result?.count ?? -1) errored=\(state.error != nil)")
+        // silently. Host + byte count + the page-reported error text
+        // only, never the URL. The error text is what tells a hung
+        // fetch (no error posted) from a rejected one (HTTP status).
+        let errText = state.error.map { " error=\(String($0.prefix(120)))" } ?? ""
+        MDMLog("[DL] pagefetch host=\(URL(string: media.url)?.host ?? "-") bytes=\(result?.count ?? -1) errored=\(state.error != nil)\(errText)")
         return result
     }
 
