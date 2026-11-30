@@ -18,6 +18,10 @@ import WebKit
 /// ever written to disk, and there are no third-party dependencies.
 public actor PoTokenService {
 
+    /// The single service instance used by the download paths. The
+    /// actor serializes all minting; the cached minter is shared.
+    public static let shared = PoTokenService()
+
     private let attestor: any PoTokenAttesting
     private let clock: @Sendable () -> Date
     private var minter: PoTokenMinter?
@@ -479,5 +483,19 @@ public enum PoTokenColdStart {
         let videoBytes = Array(bytes[10...])
         guard let videoId = String(bytes: videoBytes, encoding: .utf8), !videoId.isEmpty else { return nil }
         return (videoId, Date(timeIntervalSince1970: TimeInterval(unix)))
+    }
+}
+
+extension URL {
+    /// Returns this URL with `pot=<token>` appended, but ONLY for
+    /// googlevideo hosts and only when no `pot` is present yet. Every
+    /// other host, a missing/empty token, or an existing `pot` returns
+    /// the URL unchanged, so non-YouTube downloads are untouched.
+    func appendingPoToken(_ token: String?) -> URL {
+        guard let token, !token.isEmpty, host?.hasSuffix("googlevideo.com") == true,
+              var comps = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return self }
+        if comps.queryItems?.contains(where: { $0.name == "pot" }) == true { return self }
+        comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "pot", value: token)]
+        return comps.url ?? self
     }
 }

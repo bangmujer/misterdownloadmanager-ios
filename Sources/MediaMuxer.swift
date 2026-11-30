@@ -13,9 +13,11 @@ enum MediaMuxer {
 
     /// Downloads one DASH Representation to a temp file with the
     /// browser's UA + page referer (the signed CDN URLs need no
-    /// cookies, but the referer keeps picky CDNs happy).
-    static func downloadFile(url: URL, referer: String?, userAgent: String) async throws -> URL {
-        var request = URLRequest(url: url, timeoutInterval: 180)
+    /// cookies, but the referer keeps picky CDNs happy). When a PO
+    /// token is supplied it is attached as pot=, googlevideo hosts
+    /// only — other CDNs are untouched.
+    static func downloadFile(url: URL, referer: String?, userAgent: String, poToken: String? = nil) async throws -> URL {
+        var request = URLRequest(url: url.appendingPoToken(poToken), timeoutInterval: 180)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         if let referer, !referer.isEmpty { request.setValue(referer, forHTTPHeaderField: "Referer") }
         let (tempURL, response) = try await URLSession.shared.download(for: request)

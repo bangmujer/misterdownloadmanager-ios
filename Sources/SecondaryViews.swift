@@ -1289,11 +1289,25 @@ struct DetectedMediaView: View {
                     } catch {
                         muxed = false
                     }
-                    // 2) Direct download + mux, as before.
+                    // 2) Direct download + mux, as before. The PO
+                    // token rides as pot= on both track requests;
+                    // a failed mint falls back to no token, exactly
+                    // like the pre-token behaviour.
                     if !muxed {
+                        var poToken: String?
+                        if let pageURL = URL(string: pageURL),
+                           let vid = YouTubeExtraction.videoID(from: pageURL) {
+                            do {
+                                poToken = try await PoTokenService.shared.token(for: vid)
+                                MDMLog("[PO] mint ok len=\(poToken?.count ?? 0) (mux) videoID=\(vid)")
+                            } catch {
+                                MDMLog("[PO] mint gagal (mux), lanjut tanpa token videoID=\(vid)")
+                                poToken = nil
+                            }
+                        }
                         do {
-                            let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent)
-                            let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent)
+                            let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent, poToken: poToken)
+                            let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent, poToken: poToken)
                             let name = store.uniqueDownloadFileName(fileName(for: media))
                             let dest = store.downloadsDir.appendingPathComponent(name)
                             try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)

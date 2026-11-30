@@ -18,6 +18,10 @@ struct ContentView: View {
     @State private var showingSettings = false
     @State private var addURLPreset = ""
     @State private var confirmDelete: DownloadItem?
+    @State private var confirmDeleteMany: Set<UUID>?
+    @State private var downloadSelection = Set<UUID>()
+    @Environment(\.editMode) private var editMode
+    private var isDownloadEditing: Bool { editMode?.wrappedValue == .active }
 
     var body: some View {
         Group {
@@ -92,6 +96,19 @@ struct ContentView: View {
                     .alert("Hapus download?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
                         Button("Hapus + file", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id, deleteFile: true) } }
                         Button("Hapus dari daftar", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id) } }
+                        Button("Batal", role: .cancel) {}
+                    }
+                    .alert("Hapus \(confirmDeleteMany?.count ?? 0) download?", isPresented: Binding(get: { confirmDeleteMany != nil }, set: { if !$0 { confirmDeleteMany = nil } })) {
+                        Button("Hapus + file", role: .destructive) {
+                            if let ids = confirmDeleteMany { ids.forEach { store.remove(id: $0, deleteFile: true) } }
+                            confirmDeleteMany = nil
+                            downloadSelection.removeAll()
+                        }
+                        Button("Hapus dari daftar", role: .destructive) {
+                            if let ids = confirmDeleteMany { ids.forEach { store.remove(id: $0) } }
+                            confirmDeleteMany = nil
+                            downloadSelection.removeAll()
+                        }
                         Button("Batal", role: .cancel) {}
                     }
             }
@@ -170,10 +187,13 @@ struct ContentView: View {
         ToolbarItem(placement: .topBarLeading) {
             Button { showingSettings = true } label: { Image(systemName: "gearshape") }
         }
+        ToolbarItem(placement: .topBarLeading) {
+            EditButton()
+        }
     }
 
     private var downloadList: some View {
-        List {
+        List(selection: $downloadSelection) {
             Section {
                 HStack(spacing: 12) {
                     MDMStatCard(icon: "arrow.down.circle", label: "Aktif", value: "\(activeDownloadCount)", accent: .mdmAccent)
@@ -213,6 +233,25 @@ struct ContentView: View {
         .refreshable { store.checkClipboard() }
         .scrollContentBackground(.hidden)
         .background(Color.mdmBackground)
+        .onChange(of: isDownloadEditing) { editing in
+            // A stale selection must never linger: leaving Edit mode clears it.
+            if !editing { downloadSelection.removeAll() }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !downloadSelection.isEmpty {
+                HStack {
+                    Text("\(downloadSelection.count) dipilih")
+                    Spacer()
+                    Button("Pilih Semua") {
+                        downloadSelection = Set(store.filteredItems().map(\.id))
+                    }
+                    Button("Hapus", role: .destructive) { confirmDeleteMany = downloadSelection }
+                    Button("Batal", role: .cancel) { downloadSelection.removeAll() }
+                }
+                .padding()
+                .background(.thinMaterial)
+            }
+        }
     }
 
     @ViewBuilder

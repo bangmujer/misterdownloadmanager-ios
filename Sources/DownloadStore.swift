@@ -715,7 +715,25 @@ final class DownloadStore: ObservableObject {
         defer { ticker.cancel() }
 
         do {
-            let url = URL(string: item.url)!
+            // PO token (Proof of Origin), wired at the googlevideo
+            // request step only: YouTubeKit owns the Innertube player
+            // request opaquely, so the player body cannot carry
+            // serviceIntegrityDimensions.poToken here — the token
+            // rides as pot= on the GVS URLs instead. A failed mint
+            // never blocks the download: it proceeds exactly as
+            // before, without a token. Only the token's length is
+            // logged, never its value.
+            var poToken: String?
+            if let vid = item.youTubeVideoID {
+                do {
+                    poToken = try await PoTokenService.shared.token(for: vid)
+                    MDMLog("[PO] mint ok len=\(poToken?.count ?? 0) videoID=\(vid)")
+                } catch {
+                    MDMLog("[PO] mint gagal, lanjut tanpa token videoID=\(vid)")
+                    poToken = nil
+                }
+            }
+            let url = URL(string: item.url)!.appendingPoToken(poToken)
             // Probe once if we do not know the size yet.
             if item.totalBytes == nil {
                 let probe = try await DownloadEngine.probe(url: url, settings: settingsSnapshot, referer: item.referer)
@@ -755,8 +773,10 @@ final class DownloadStore: ObservableObject {
             // The probe may have followed a 302 to another googlevideo
             // host; segment requests must use the URL the server
             // actually answered on (stored back into item.url), not
-            // the pre-probe URL.
-            let effectiveURL = URL(string: item.url) ?? url
+            // the pre-probe URL. Re-attach pot= here: the redirect
+            // may have dropped the query item, and appendingPoToken
+            // is a no-op when it survived.
+            let effectiveURL = (URL(string: item.url) ?? url).appendingPoToken(poToken)
             guard let total = item.totalBytes, item.resumeSupported, total > 1_048_576 else {
                 // Single-stream download straight into a .part file (resumable when the server allows it).
                 let partURL = downloadsDir.appendingPathComponent(item.fileName + ".part")
