@@ -313,7 +313,7 @@ struct ContentView: View {
                         .padding(.vertical, 9)
                         Rectangle()
                             .fill(Color.mdmBorder)
-                            .frame(width: 1)
+                            .frame(width: 1, height: 56)
                         Button {
                             downloadSelection = Set(store.filteredItems().map(\.id))
                         } label: {
@@ -330,7 +330,7 @@ struct ContentView: View {
                         .buttonStyle(.plain)
                         Rectangle()
                             .fill(Color.mdmBorder)
-                            .frame(width: 1)
+                            .frame(width: 1, height: 56)
                         Button(role: .destructive) { confirmDeleteMany = downloadSelection } label: {
                             VStack(spacing: 1) {
                                 Image(systemName: "trash")
@@ -346,7 +346,7 @@ struct ContentView: View {
                         .buttonStyle(.plain)
                         Rectangle()
                             .fill(Color.mdmBorder)
-                            .frame(width: 1)
+                            .frame(width: 1, height: 56)
                         Button {
                             downloadSelection.removeAll()
                         } label: {
@@ -362,6 +362,10 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    // Tinggi dock dikunci: garis pemisah Rectangle
+                    // tanpa tinggi pasti akan mengembang mengisi
+                    // seluruh layar di dalam safeAreaInset (.204).
+                    .frame(height: 56)
                     .background(.ultraThinMaterial, in: Capsule())
                     .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
                     .shadow(radius: 8)
