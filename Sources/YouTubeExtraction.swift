@@ -18,6 +18,15 @@ enum YouTubeExtraction {
             return id.isEmpty ? nil : id
         }
         guard host.hasSuffix("youtube.com") || host.hasSuffix("youtube-nocookie.com") else { return nil }
+        // Path-based IDs: /shorts/<id>, /embed/<id>, /live/<id> carry
+        // no ?v= query, so without this the extraction never runs
+        // (and fails silently) on those pages.
+        for prefix in ["/shorts/", "/embed/", "/live/"] {
+            if url.path.hasPrefix(prefix) {
+                let id = url.path.dropFirst(prefix.count).split(separator: "/").first.map(String.init) ?? ""
+                return id.isEmpty ? nil : id
+            }
+        }
         return URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "v" })?.value
     }
@@ -50,11 +59,15 @@ enum YouTubeExtraction {
             let model = YouTubeModel()
             let video = YTVideo(videoId: videoID)
             let pre = try await video.fetchStreamingInfosThrowing(youtubeModel: model, useCookies: nil)
-            guard let player = pre.player else { return nil }
+            guard let player = pre.player else {
+                MDMLog("[YT] fetch no-player videoID=\(videoID)")
+                return nil
+            }
             var result = try await video.fetchStreamingInfosWithDownloadFormatsThrowing(youtubeModel: model, useCookies: nil)
             try result.deciphersURLs(player: player)
             return result
         } catch {
+            MDMLog("[YT] fetch error code=\((error as NSError).code) videoID=\(videoID)")
             return nil
         }
     }

@@ -1860,15 +1860,30 @@ final class BrowserSession: ObservableObject {
     /// once per tab+video (guarded by extractedYouTubeKey) and merges
     /// deciphered stream rows alongside the scan/sniffer rows.
     func extractYouTubeFormats(tabID: UUID, baseURL: URL?) {
-        guard latestSettings.mediaDetectionEnabled,
-              let baseURL,
-              let videoID = YouTubeExtraction.videoID(from: baseURL) else { return }
+        guard latestSettings.mediaDetectionEnabled, let baseURL else { return }
+        guard let videoID = YouTubeExtraction.videoID(from: baseURL) else {
+            let host = (baseURL.host ?? "").lowercased()
+            if host.hasSuffix("youtube.com") || host == "youtu.be" {
+                MDMLog("[YT] no videoID host=\(host)")
+            }
+            return
+        }
         let key = "\(tabID.uuidString):\(videoID)"
         guard extractedYouTubeKey != key else { return }
         extractedYouTubeKey = key
+        MDMLog("[YT] extract start videoID=\(videoID)")
         Task {
             let rows = await YouTubeExtraction.formats(for: videoID)
-            guard !rows.isEmpty else { return }
+            guard !rows.isEmpty else {
+                // A failed attempt must NOT poison the tab: the key is
+                // cleared so the next scan/rescan retries instead of
+                // skipping this video forever (the .184 sheet showed
+                // generic rows only, with rescan unable to recover).
+                MDMLog("[YT] extract empty videoID=\(videoID) retry-on-next-scan")
+                DispatchQueue.main.async { [weak self] in self?.extractedYouTubeKey = nil }
+                return
+            }
+            MDMLog("[YT] extract rows=\(rows.count) videoID=\(videoID)")
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.selectedID == tabID else { return }
                 for row in rows { self.mergeLiveMedia(row) }
