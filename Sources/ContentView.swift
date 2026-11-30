@@ -195,9 +195,12 @@ struct ContentView: View {
             Button { showingSettings = true } label: { Image(systemName: "gearshape") }
         }
         ToolbarItem(placement: .topBarLeading) {
-            Button(downloadEditing ? "Selesai" : "Edit") {
+            Button {
                 if downloadEditing { downloadSelection.removeAll() }
                 downloadEditing.toggle()
+            } label: {
+                Text(downloadEditing ? "Selesai" : "Edit")
+                    .fontWeight(downloadEditing ? .semibold : .regular)
             }
         }
     }
@@ -223,6 +226,7 @@ struct ContentView: View {
             ForEach(store.filteredItems()) { item in
                 Button {
                     if isDownloadEditing {
+                        MDMHaptics.select()
                         if downloadSelection.contains(item.id) {
                             downloadSelection.remove(item.id)
                         } else {
@@ -234,9 +238,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 12) {
                         if isDownloadEditing {
-                            Image(systemName: downloadSelection.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(downloadSelection.contains(item.id) ? Color.mdmAccent : .secondary)
-                                .font(.title3)
+                            DownloadSelectionMark(selected: downloadSelection.contains(item.id))
                         }
                         DownloadRowView(item: item)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -285,17 +287,46 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if !downloadSelection.isEmpty {
-                HStack {
+                HStack(spacing: 8) {
                     Text("\(downloadSelection.count) dipilih")
+                        .font(.footnote).fontWeight(.semibold)
+                        .foregroundStyle(Color.mdmMuted)
+                        .lineLimit(1)
                     Spacer()
-                    Button("Pilih Semua") {
+                    Button {
                         downloadSelection = Set(store.filteredItems().map(\.id))
+                    } label: {
+                        Label("Pilih Semua", systemImage: "checkmark.circle")
+                            .font(.subheadline).fontWeight(.semibold)
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(Color.mdmSurfaceMuted, in: Capsule())
                     }
-                    Button("Hapus", role: .destructive) { confirmDeleteMany = downloadSelection }
-                    Button("Batal", role: .cancel) { downloadSelection.removeAll() }
+                    .buttonStyle(.plain)
+                    Button(role: .destructive) { confirmDeleteMany = downloadSelection } label: {
+                        Label("Hapus", systemImage: "trash")
+                            .font(.subheadline).fontWeight(.semibold)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Color.mdmError, in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        downloadSelection.removeAll()
+                    } label: {
+                        Label("Batal", systemImage: "xmark")
+                            .font(.subheadline).fontWeight(.semibold)
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(Color.mdmSurfaceMuted, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding()
-                .background(.thinMaterial)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                .shadow(radius: 8)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
             }
         }
     }
@@ -315,6 +346,32 @@ struct ContentView: View {
             .padding()
             .shadow(radius: 4)
         }
+    }
+}
+
+// MARK: - Selection mark (Downloads edit mode)
+
+/// The round mark at the leading edge of a download row while
+/// editing: a hollow ring when unmarked, a filled accent disc with
+/// a white check when marked, with a small pop on toggle.
+struct DownloadSelectionMark: View {
+    var selected: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(selected ? Color.mdmAccent : Color.clear)
+            Circle()
+                .strokeBorder(selected ? Color.mdmAccent : Color.mdmBorder, lineWidth: 2)
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 28, height: 28)
+        .scaleEffect(selected ? 1.0 : 0.9)
+        .animation(.snappy(duration: 0.25), value: selected)
     }
 }
 
