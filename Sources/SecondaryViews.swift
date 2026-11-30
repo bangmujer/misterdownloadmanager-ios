@@ -402,6 +402,20 @@ struct SettingsView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     }
 
+    /// Ikon app yang sedang terpasang (logo BARU dari AppIcon),
+    /// dibaca dari berkas ikon di bundle lewat CFBundleIconFiles.
+    /// Terverifikasi di IPA 1.0.6: bundle berisi AppIcon60x60@2x.png
+    /// dan CFBundleIconFiles = ["AppIcon60x60"]. Aset "Logo" adalah
+    /// logo LAMA (Nov 22) — jangan dipakai lagi di kartu ini.
+    private var appIconImage: UIImage? {
+        guard let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any],
+              let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+              let files = primary["CFBundleIconFiles"] as? [String],
+              let name = files.last,
+              let image = UIImage(named: name) else { return nil }
+        return image
+    }
+
     private struct HubEntry {
         let icon: String
         let tint: Color
@@ -486,11 +500,19 @@ struct SettingsView: View {
                 .background(Color.mdmSurfaceMuted, in: Capsule())
                 NavigationLink(destination: SettingsView(showsDoneButton: false, focus: .about)) {
                     HStack(spacing: 12) {
-                        Image("Logo")
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        if let uiImage = appIconImage {
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                        } else {
+                            Image("Logo")
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Mister Download Manager")
                                 .font(.headline)
