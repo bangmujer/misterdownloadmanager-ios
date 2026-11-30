@@ -841,8 +841,6 @@ struct WQDirView: View {
                         .font(.subheadline).fontWeight(.medium)
                         .foregroundStyle(Color.mdmAccent)
                         .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(Color.mdmSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.mdmBorder, lineWidth: 1))
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -854,8 +852,6 @@ struct WQDirView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Color.mdmAccent)
                         .frame(width: 34, height: 34)
-                        .background(Color.mdmSurface, in: Circle())
-                        .overlay(Circle().strokeBorder(Color.mdmBorder, lineWidth: 1))
                 }
                 Menu {
                     if !browser.selection.isEmpty {
@@ -889,8 +885,6 @@ struct WQDirView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Color.mdmAccent)
                         .frame(width: 34, height: 34)
-                        .background(Color.mdmSurface, in: Circle())
-                        .overlay(Circle().strokeBorder(Color.mdmBorder, lineWidth: 1))
                 }
             }
         }
