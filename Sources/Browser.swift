@@ -1916,7 +1916,7 @@ final class BrowserSession: ObservableObject {
         blobFetches[id] = state
         defer { blobFetches[id] = nil }
         evaluateJS(MediaDetector.blobFetchScript(url: media.url, id: id))
-        return await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+        let result: Data? = await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
             state.lock.lock()
             state.continuation = cont
             state.lock.unlock()
@@ -1926,6 +1926,11 @@ final class BrowserSession: ObservableObject {
                 state.finishNil()
             }
         }
+        // Diagnostics only: whether the in-page fetch (the path that
+        // carries the page session) delivered bytes or fell back
+        // silently. Host + byte count only, never the URL or error text.
+        MDMLog("[DL] pagefetch host=\(URL(string: media.url)?.host ?? "-") bytes=\(result?.count ?? -1) errored=\(state.error != nil)")
+        return result
     }
 
     /// One chunk (or the done/error marker) of a blob fetch, posted

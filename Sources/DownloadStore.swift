@@ -752,6 +752,11 @@ final class DownloadStore: ObservableObject {
                 }
                 item = self.item(id) ?? item
             }
+            // The probe may have followed a 302 to another googlevideo
+            // host; segment requests must use the URL the server
+            // actually answered on (stored back into item.url), not
+            // the pre-probe URL.
+            let effectiveURL = URL(string: item.url) ?? url
             guard let total = item.totalBytes, item.resumeSupported, total > 1_048_576 else {
                 // Single-stream download straight into a .part file (resumable when the server allows it).
                 let partURL = downloadsDir.appendingPathComponent(item.fileName + ".part")
@@ -769,20 +774,21 @@ final class DownloadStore: ObservableObject {
                 try await DownloadStore.withDownloadRetry {
                     let existingNow = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
                     let retryRange: ClosedRange<Int64>? = existingNow > 0 ? existingNow...(item.totalBytes ?? existingNow) : nil
-                    _ = try await DownloadEngine.downloadRange(url: url, range: retryRange, destination: partURL, settings: settingsSnapshot, referer: item.referer, limiter: limiter, onBytes: { counter.add($0) })
+                    _ = try await DownloadEngine.downloadRange(url: effectiveURL, range: retryRange, destination: partURL, settings: settingsSnapshot, referer: item.referer, limiter: limiter, onBytes: { counter.add($0) })
                 }
                 try await finishDownload(id: id, partURL: partURL)
                 return .done
             }
 
             // Segmented download.
-            // googlevideo (YouTube) signed URLs get at most 2 parallel
-            // Range streams: 8+ concurrent streams to one signed URL
-            // trip the server's abuse protection and come back 403 for
-            // a subset of segments, failing the whole download at
-            // ~25%. Normal-player behaviour is 1-2 streams.
-            let isGoogleVideo = url.host?.hasSuffix("googlevideo.com") == true
-            let connections = max(1, min(isGoogleVideo ? 2 : 60, item.connections))
+            // googlevideo (YouTube) signed URLs get ONE stream: the
+            // .176 cap of 2 parallel Range streams still 403s every
+            // segment at 0 bytes on device (.183 logs: probe 206,
+            // every segment 403), while a single stream is the
+            // player-like shape. If one stream also 403s, the lever
+            // left is the in-page fetch, not request shape.
+            let isGoogleVideo = effectiveURL.host?.hasSuffix("googlevideo.com") == true
+            let connections = isGoogleVideo ? 1 : max(1, min(60, item.connections))
             var segments = item.segments
             if isGoogleVideo && segments.count > connections {
                 // Segments built under the old 8-connection layout do
@@ -810,7 +816,7 @@ final class DownloadStore: ObservableObject {
             await MainActor.run { self.updateItem(id) { $0.segments = segments } }
 
             let segDir = segmentsDir
-            let downloadURL = url
+            let downloadURL = effectiveURL
             let refererValue = item.referer
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for seg in segments where !seg.isDone {
