@@ -20,6 +20,13 @@ import Foundation
 /// path) — whether it works from a phone session is decided by the
 /// on-device test, not by this VM. /share/list likewise still errno 2;
 /// flat shares resolve through shorturlinfo's root list instead.
+/// KNOWN GAP, intentionally unchanged in the diagnostics round:
+/// this session keeps its cookies in a manual dict on an ephemeral
+/// session (never HTTPCookieStorage.shared), and download requests
+/// send no Cookie header at all — only the full share URL as Referer
+/// (TeraboxView passes the pasted link) and the app UA. Whether the
+/// CDN needs the WAP cookies on the download is decided by the
+/// on-device test's [DL]/[TB] logs, not by guessing here.
 struct TeraboxFile: Identifiable, Hashable {
     var id: String { "\(fsID)-\(path)" }
     let fsID: Int64
@@ -130,7 +137,9 @@ final class TeraboxSession {
         for attempt in 0..<2 {
             do {
                 let json = try await shorturlinfo()
-                return try parseShareResponse(json)
+                let files = try parseShareResponse(json)
+                print("[TB] resolve OK files=\(files.count)")
+                return files
             } catch let error as TeraboxError where error.errno == 4000023 && attempt == 0 {
                 lastError = error
                 try await fetchWAP()
@@ -175,6 +184,7 @@ final class TeraboxSession {
         if let jsToken { items.append(URLQueryItem(name: "jsToken", value: jsToken)) }
         let json = try await getJSON(path: "/share/download", query: items, referer: baseReferer)
         let errno = Self.intValue(json["errno"])
+        if errno != 0 { print("[TB] download errno=\(errno)") }
         guard errno == 0 else { throw Self.error(for: json) }
         // /share/download answers dlink as an ARRAY of objects
         // [{"dlink":"https://…","fs_id":…}], not a top-level string —
@@ -190,8 +200,10 @@ final class TeraboxSession {
         }
         if dlinkString == nil { dlinkString = Self.stringValue(json["dlink"]) }
         guard let dlink = dlinkString, let url = URL(string: dlink) else {
+            print("[TB] download no-dlink errno=\(errno)")
             throw TeraboxError(errno: Int(errno), message: "Terabox tidak mengembalikan link unduhan (errno \(errno)).")
         }
+        print("[TB] download dlinkHost=\(url.host ?? "-")")
         return url
     }
 
@@ -215,6 +227,10 @@ final class TeraboxSession {
         if let value = page.uk, !value.isEmpty { uk = value }
         if let value = page.sign, !value.isEmpty { sign = value }
         if let value = page.timestamp, !value.isEmpty { timestamp = value }
+        // Diagnostics only: which session pieces the WAP page actually
+        // yielded (booleans, never values), so a phone test can be
+        // read honestly. No behavior change.
+        print("[TB] WAP jsToken=\(jsToken != nil) pageParams shareid=\(!shareID.isEmpty) uk=\(!uk.isEmpty) sign=\(!sign.isEmpty) ts=\(!timestamp.isEmpty)")
     }
 
     private func shorturlinfo() async throws -> [String: Any] {
@@ -222,6 +238,7 @@ final class TeraboxSession {
         items.append(URLQueryItem(name: "root", value: "1"))
         let json = try await getJSON(path: "/api/shorturlinfo", query: items, referer: baseReferer)
         let errno = Self.intValue(json["errno"])
+        if errno != 0 { print("[TB] shorturlinfo errno=\(errno)") }
         guard errno == 0 else { throw Self.error(for: json) }
         return json
     }

@@ -58,6 +58,7 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            print("[DL] SEGMENT status=\(code) mime=\(http.mimeType ?? "-")")
             responseError = NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
             completionHandler(.cancel)
             return
@@ -89,11 +90,19 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
         // retry. Surfacing the real HTTP error turns that silent
         // fake-pause into a visible failure with the true cause.
         if let responseError {
+            print("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
             continuation?.resume(throwing: responseError)
         } else if let err = error {
-            // Cancellation surfaces as NSURLErrorCancelled (-999); keep it as-is so callers can tell pause apart.
+            // A user pause cancels the task (-999); log it as a cancel,
+            // not a failure, so phone-test logs read honestly.
+            if (err as NSError).code == NSURLErrorCancelled {
+                print("[DL] END bytes=\(bytesWritten) cancelled")
+            } else {
+                print("[DL] END bytes=\(bytesWritten) error=\(err.localizedDescription)")
+            }
             continuation?.resume(throwing: err)
         } else {
+            print("[DL] END bytes=\(bytesWritten) done")
             continuation?.resume(returning: bytesWritten)
         }
         continuation = nil
@@ -143,9 +152,14 @@ enum DownloadEngine {
         let config = sessionConfiguration(settings: settings)
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let (_, response) = try await session.data(for: req)
+        let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NSError(domain: "MDMDownload", code: (response as? HTTPURLResponse)?.statusCode ?? -1, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)"])
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            // Diagnostics only: the exact status + mime the CDN answered
+            // with, so a phone test can be read honestly (status, bytes,
+            // HTML-vs-binary) without guessing. No behavior change.
+            print("[DL] PROBE status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
+            throw NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
         }
         var total: Int64?
         if let cr = http.value(forHTTPHeaderField: "Content-Range") {
@@ -162,6 +176,12 @@ enum DownloadEngine {
         if let cd = http.value(forHTTPHeaderField: "Content-Disposition"), let name = fileNameFromContentDisposition(cd) {
             fileName = name
         }
+        // Diagnostics only (see the failure branch above): a 200 with
+        // an HTML body means the CDN refused with a page, not a file.
+        // The 1-byte probe body is already in hand; sniffing its head
+        // costs nothing and changes nothing about the download.
+        let head = String(data: data.prefix(64), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        print("[DL] PROBE status=\(http.statusCode) mime=\(http.mimeType ?? "-") total=\(total.map(String.init) ?? "-") acceptRanges=\(accept) htmlBody=\(head.hasPrefix("<"))")
         return ProbeResult(totalBytes: total, acceptRanges: accept, fileName: fileName, mimeType: http.mimeType, finalURL: http.url ?? url)
     }
 
