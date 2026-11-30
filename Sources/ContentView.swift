@@ -293,62 +293,82 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if !downloadSelection.isEmpty {
-                // Opsi E (lembar aksi bawah): lembar selebar layar yang
-                // menempel di tepi bawah — pegangan, baris jumlah +
-                // Pilih Semua, lalu tombol Hapus lebar penuh + Batal.
-                // Perilaku sama persis dengan bilah sebelumnya: Hapus
-                // membuka konfirmasi yang sama, Batal mengosongkan
-                // pilihan, Pilih Semua menandai semua hasil filter.
-                VStack(spacing: 12) {
-                    Capsule()
-                        .fill(Color.mdmBorder)
-                        .frame(width: 36, height: 4)
-                    HStack {
-                        Text("\(downloadSelection.count) item dipilih")
-                            .font(.headline)
-                            .lineLimit(1)
-                        Spacer()
+                // Opsi D (dock tersegmen): satu pil kaca berisi empat
+                // segmen yang dipisah garis rambut — jumlah, Semua,
+                // Hapus (blok merah), Batal. Perilaku sama persis
+                // dengan bilah sebelumnya: Hapus membuka konfirmasi
+                // yang sama, Batal mengosongkan pilihan, Semua
+                // menandai semua hasil filter.
+                HStack {
+                    Spacer()
+                    HStack(spacing: 0) {
+                        VStack(spacing: 1) {
+                            Text("\(downloadSelection.count)")
+                                .font(.headline)
+                            Text("dipilih")
+                                .font(.caption2).fontWeight(.semibold)
+                                .foregroundStyle(Color.mdmMuted)
+                        }
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 9)
+                        Rectangle()
+                            .fill(Color.mdmBorder)
+                            .frame(width: 1)
                         Button {
                             downloadSelection = Set(store.filteredItems().map(\.id))
                         } label: {
-                            Text("Pilih Semua")
-                                .font(.subheadline).fontWeight(.semibold)
-                                .foregroundStyle(Color.mdmAccent)
+                            VStack(spacing: 1) {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.system(size: 20, weight: .semibold))
+                                Text("Semua")
+                                    .font(.caption2).fontWeight(.semibold)
+                                    .foregroundStyle(Color.mdmMuted)
+                            }
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 9)
                         }
                         .buttonStyle(.plain)
-                    }
-                    HStack(spacing: 8) {
+                        Rectangle()
+                            .fill(Color.mdmBorder)
+                            .frame(width: 1)
                         Button(role: .destructive) { confirmDeleteMany = downloadSelection } label: {
-                            Label("Hapus \(downloadSelection.count) Item", systemImage: "trash")
-                                .font(.subheadline).fontWeight(.semibold)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 13)
-                                .background(Color.mdmError, in: RoundedRectangle(cornerRadius: 14))
-                                .foregroundStyle(.white)
+                            VStack(spacing: 1) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 20, weight: .semibold))
+                                Text("Hapus")
+                                    .font(.caption2).fontWeight(.semibold)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 9)
+                            .background(Color.mdmError)
                         }
                         .buttonStyle(.plain)
+                        Rectangle()
+                            .fill(Color.mdmBorder)
+                            .frame(width: 1)
                         Button {
                             downloadSelection.removeAll()
                         } label: {
-                            Text("Batal")
-                                .font(.subheadline).fontWeight(.semibold)
-                                .padding(.horizontal, 18).padding(.vertical, 13)
-                                .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 14))
+                            VStack(spacing: 1) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 20, weight: .semibold))
+                                Text("Batal")
+                                    .font(.caption2).fontWeight(.semibold)
+                                    .foregroundStyle(Color.mdmMuted)
+                            }
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 9)
                         }
                         .buttonStyle(.plain)
                     }
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
+                    .shadow(radius: 8)
+                    Spacer()
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 12)
-                .background(Color.mdmSurface)
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Color.mdmBorder)
-                        .frame(height: 1)
-                }
-                .shadow(color: .black.opacity(0.08), radius: 12, y: -4)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
             }
         }
     }
