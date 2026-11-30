@@ -173,10 +173,19 @@ public struct IntegrityToken: Sendable, Equatable {
 }
 
 /// Minimal client for the Web Anti-Abuse RPC used by the PO-token
-/// flow. Requests go through `URLSession.shared`; no token is ever
-/// written to disk, and nothing here touches JSContext.
+/// flow. Requests go through a private ephemeral session with its
+/// own timeouts (no shared session, no cookies persisted); no token
+/// is ever written to disk, and nothing here touches JSContext.
 public struct WebAntiAbuseClient: Sendable {
     static let rpcBase = "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa"
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
 
     /// The API key specified for this flow. If WAA starts rejecting
     /// it, extract the current key from the player JavaScript
@@ -245,7 +254,22 @@ public struct WebAntiAbuseClient: Sendable {
         } catch {
             throw PoTokenError.badResponse(step: step, detail: "body request tidak bisa di-encode")
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Self.session.data(for: request)
+        } catch let error as URLError {
+            let host = url.host ?? "-"
+            switch error.code {
+            case .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet,
+                 .cannotConnectToHost, .networkConnectionLost, .timedOut:
+                MDMLog("[PO] \(step) unreachable host=\(host) code=\(error.code.rawValue)")
+                throw PoTokenError.unreachable(step: step, host: host)
+            default:
+                MDMLog("[PO] \(step) transport code=\(error.code.rawValue) host=\(host)")
+                throw PoTokenError.badResponse(step: step, detail: "transport \(error.code.rawValue)")
+            }
+        }
         let httpResponse = response as? HTTPURLResponse
         guard httpResponse?.statusCode == 200 else {
             throw PoTokenError.badResponse(step: step, detail: "HTTP \(httpResponse?.statusCode ?? -1)")

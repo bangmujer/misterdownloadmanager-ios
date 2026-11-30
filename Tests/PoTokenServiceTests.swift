@@ -99,9 +99,74 @@ final class PoTokenServiceTests: XCTestCase {
         )
         let service = PoTokenService(attestor: stub, clock: clock.asClosure())
 
+        // Mint 130 karakter (= 97 byte) melebihi ambang byte dan
+        // tidak ada fallback: panggilan pertama gagal, panggilan
+        // berikutnya attest ulang dan berhasil.
+        do {
+            _ = try await service.token(for: "vid1")
+            XCTFail("Mint terlalu panjang harus gagal.")
+        } catch {
+            XCTAssertTrue(error is PoTokenError)
+        }
+        XCTAssertEqual(stub.attestCount, 1)
         let token = try await service.token(for: "vid1")
         XCTAssertEqual(token, "tok-ok")
-        XCTAssertEqual(stub.attestCount, 2, "Mint >120 karakter harus memicu attest ulang.")
+        XCTAssertEqual(stub.attestCount, 2, "Setelah mint gagal harus attest ulang.")
+    }
+
+    func testFailureSetsCooldown() async throws {
+        let clock = ManualClock(Date())
+        let stub = StubAttestor(validUntil: clock.now.addingTimeInterval(100), failAttest: true)
+        let service = PoTokenService(attestor: stub, clock: clock.asClosure())
+
+        _ = try? await service.token(for: "aaaaaaaaaaa")
+        XCTAssertEqual(stub.attestCount, 1)
+        let started = Date()
+        _ = try? await service.token(for: "bbbbbbbbbbb")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.5)
+        XCTAssertEqual(stub.attestCount, 1, "Cooldown harus mencegah attest kedua.")
+    }
+
+    func testByteThreshold96BytePasses() async throws {
+        let token96 = Data(repeating: 0x41, count: 96).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let clock = ManualClock(Date())
+        let stub = StubAttestor(validUntil: clock.now.addingTimeInterval(100), mintResults: [token96])
+        let service = PoTokenService(attestor: stub, clock: clock.asClosure())
+
+        let token = try await service.token(for: "vid1")
+        XCTAssertEqual(token, token96)
+        XCTAssertEqual(stub.attestCount, 1)
+    }
+
+    func testByteThresholdFallbackReturnsFallback() async throws {
+        let big = Data(repeating: 0x41, count: 130).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let clock = ManualClock(Date())
+        let stub = StubAttestor(
+            validUntil: clock.now.addingTimeInterval(100),
+            mintResults: [big, "tok-ok"],
+            fallback: "fallback-tok"
+        )
+        let service = PoTokenService(attestor: stub, clock: clock.asClosure())
+
+        let token = try await service.token(for: "vid1")
+        XCTAssertEqual(token, "fallback-tok")
+        // Jalur fallback meng-invalidasi minter, jadi panggilan
+        // berikutnya attest ulang.
+        let next = try await service.token(for: "vid1")
+        XCTAssertEqual(next, "tok-ok")
+        XCTAssertEqual(stub.attestCount, 2)
+    }
+
+    func testUnreachableErrorNamesStepAndHost() {
+        let error = PoTokenError.unreachable(step: "Langkah 1 (challenge)", host: "jnn-pa.googleapis.com")
+        XCTAssertEqual(error.stepName, "Langkah 1 (challenge)")
+        XCTAssertTrue(error.localizedDescription.contains("jnn-pa.googleapis.com"))
     }
 
     func testCacheExpiryClamp() {
@@ -197,22 +262,30 @@ private final class StubAttestor: PoTokenAttesting {
         var attestCount = 0
         var mintResults: [String] = []
         var validUntil: Date = .distantFuture
+        var failAttest = false
+        var fallback: String? = nil
     }
 
     private let state: OSAllocatedUnfairLock<State>
 
-    init(validUntil: Date, mintResults: [String] = []) {
-        state = OSAllocatedUnfairLock(initialState: State(mintResults: mintResults, validUntil: validUntil))
+    init(validUntil: Date, mintResults: [String] = [], failAttest: Bool = false, fallback: String? = nil) {
+        state = OSAllocatedUnfairLock(initialState: State(
+            mintResults: mintResults, validUntil: validUntil, failAttest: failAttest, fallback: fallback
+        ))
     }
 
     var attestCount: Int { state.withLock { $0.attestCount } }
 
     func attest() async throws -> PoTokenMinter {
-        let (validUntil, result) = state.withLock { state -> (Date, String) in
+        let shouldFail = state.withLock { state -> Bool in
             state.attestCount += 1
-            let result = state.mintResults.isEmpty ? "tok-valid" : state.mintResults.removeFirst()
-            return (state.validUntil, result)
+            return state.failAttest
         }
-        return PoTokenMinter(validUntil: validUntil, mint: { _ in result }, release: {})
+        if shouldFail { throw PoTokenError.timeout(step: "Langkah 1 (challenge)") }
+        let (validUntil, result, fallback) = state.withLock { state -> (Date, String, String?) in
+            let result = state.mintResults.isEmpty ? "tok-valid" : state.mintResults.removeFirst()
+            return (state.validUntil, result, state.fallback)
+        }
+        return PoTokenMinter(validUntil: validUntil, mint: { _ in result }, fallback: fallback, release: {})
     }
 }

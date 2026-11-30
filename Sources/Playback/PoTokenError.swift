@@ -20,6 +20,21 @@ public enum PoTokenError: LocalizedError, Equatable {
     case timeout(step: String)
     /// No valid attestation exists (yet) for the requested step.
     case notAttested(step: String)
+    /// Host RPC tidak bisa dijangkau (DNS, filter, offline).
+    case unreachable(step: String, host: String)
+
+    /// Nama langkah mentah tanpa detail, untuk log dan cooldown.
+    var stepName: String {
+        switch self {
+        case .vmUnavailable(let step), .noSnapshot(let step), .noMinter(let step),
+             .timeout(let step), .notAttested(let step):
+            return step
+        case .badResponse(let step, _):
+            return step
+        case .unreachable(let step, _):
+            return step
+        }
+    }
 
     public var errorDescription: String? {
         switch self {
@@ -35,6 +50,8 @@ public enum PoTokenError: LocalizedError, Equatable {
             return "PO token gagal di \(step): waktu habis."
         case .notAttested(let step):
             return "PO token gagal di \(step): belum ada attestation yang valid."
+        case .unreachable(let step, let host):
+            return "PO token gagal di \(step): host \(host) tidak terjangkau (DNS/jaringan)."
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WebKit
 
 /// YouTube PO-token (Proof of Origin) service.
@@ -25,7 +26,15 @@ public actor PoTokenService {
     private let attestor: any PoTokenAttesting
     private let clock: @Sendable () -> Date
     private var minter: PoTokenMinter?
-    private var lastTask: Task<String, Error>?
+    /// One attestation shared by all concurrent callers (single-flight):
+    /// a second caller awaits the running task instead of starting its
+    /// own 30-second attestation.
+    private var inFlight: Task<PoTokenMinter, Error>?
+    /// After a failed attestation, callers fail fast for 60 seconds
+    /// instead of each burning another 30-second budget.
+    private var cooldownUntil: Date?
+    private var cooldownStep = "-"
+    private static let cooldown: TimeInterval = 60
 
     public init(
         attestor: any PoTokenAttesting = LivePoTokenAttestor(),
@@ -36,22 +45,30 @@ public actor PoTokenService {
     }
 
     /// A PO token for one video, minted for the `mweb` client family.
-    /// Sequential calls share one attestation while the cached minter
-    /// is inside its TTL; concurrent calls are serialized through a
-    /// `Task` tail so two attestations never run at once.
+    /// Concurrent calls share one attestation (single-flight); after
+    /// a failed attestation a 60-second cooldown makes further calls
+    /// fail fast so six tapped rows no longer burn six 30-second
+    /// budgets in a row.
     public func token(for videoId: String) async throws -> String {
-        let previous = lastTask
-        let task = Task<String, Error> {
-            if let previous { _ = try? await previous.value }
-            return try await self.mintToken(for: videoId)
+        if let until = cooldownUntil, until > clock() {
+            throw PoTokenError.notAttested(step: cooldownStep)
         }
-        lastTask = task
-        return try await task.value
+        let current = try await minterForUse()
+        do {
+            return try await mintOnce(current, videoId: videoId)
+        } catch {
+            MDMLog("[PO] mint gagal (\(error.localizedDescription)) videoID=\(videoId)")
+            await release(current)
+            minter = nil
+            throw error
+        }
     }
 
-    /// Drops the cached minter and releases its `WKWebView`.
-    /// The next `token(for:)` call attests again.
+    /// Drops the cached minter and releases its `WKWebView`, and
+    /// cancels an attestation that is still running. The next
+    /// `token(for:)` call attests again.
     public func invalidate() async {
+        inFlight?.cancel()
         await release(minter)
         minter = nil
         MDMLog("[PO] invalidate, minter dilepas")
@@ -71,42 +88,45 @@ public actor PoTokenService {
 
     // MARK: - Private mint flow
 
-    private func mintToken(for videoId: String) async throws -> String {
-        let now = clock()
-        if let current = minter {
-            if current.validUntil > now {
-                do {
-                    return try await mintOnce(current, videoId: videoId)
-                } catch {
-                    MDMLog("[PO] mint gagal (\(error.localizedDescription)), attest ulang videoID=\(videoId)")
-                    await release(current)
-                    minter = nil
-                }
-            } else {
-                MDMLog("[PO] TTL habis, attest ulang videoID=\(videoId)")
-                await release(current)
-                minter = nil
-            }
-        }
-        let fresh = try await attestWithTimeout()
-        minter = fresh
+    /// Returns a usable minter: the cached one inside its TTL, the
+    /// in-flight attestation when one is already running, or a fresh
+    /// attestation. A failed attestation arms the cooldown.
+    private func minterForUse() async throws -> PoTokenMinter {
+        if let current = minter, current.validUntil > clock() { return current }
+        if let running = inFlight { return try await running.value }
+        let task = Task<PoTokenMinter, Error> { try await self.attestWithTimeout() }
+        inFlight = task
+        defer { inFlight = nil }
         do {
-            return try await mintOnce(fresh, videoId: videoId)
+            let fresh = try await task.value
+            minter = fresh
+            cooldownUntil = nil
+            MDMLog("[PO] mint ok, minter siap ttl=\(Int(fresh.validUntil.timeIntervalSince(clock())))s")
+            return fresh
         } catch {
-            await release(fresh)
-            minter = nil
+            cooldownUntil = clock().addingTimeInterval(Self.cooldown)
+            cooldownStep = (error as? PoTokenError)?.stepName ?? "attestation"
+            MDMLog("[PO] attest gagal, cooldown \(Int(Self.cooldown))s langkah=\(cooldownStep)")
             throw error
         }
     }
 
-    /// One mint attempt. A result longer than 120 characters is a
-    /// fallback (unattested) token, so it is treated as a failure
-    /// that forces a fresh attestation.
+    /// One mint attempt. The threshold is decoded BYTES, not string
+    /// length: a valid token is 90–96 bytes (121–128 base64url
+    /// characters), so a 121–128 character result must not be
+    /// mislabelled as a fallback. A longer result uses the
+    /// websafe fallback token when one was issued (and drops the
+    /// minter, since its mint is unusable); without a fallback it
+    /// is a protocol failure.
     private func mintOnce(_ minter: PoTokenMinter, videoId: String) async throws -> String {
         let token = try await mintWithTimeout(minter, videoId: videoId)
-        guard token.count <= 120 else {
-            MDMLog("[PO] mint >120 karakter (\(token.count)), attest ulang videoID=\(videoId)")
-            throw PoTokenError.badResponse(step: "Langkah 7 (mint)", detail: "token \(token.count) karakter, diduga token fallback")
+        guard let bytes = Base64URL.decode(token), bytes.count <= 96 else {
+            MDMLog("[PO] mint \(token.count) char, diduga fallback videoID=\(videoId)")
+            if let fallback = minter.fallback, !fallback.isEmpty {
+                await self.invalidate()
+                return fallback
+            }
+            throw PoTokenError.badResponse(step: "Langkah 7 (mint)", detail: "token \(token.count) char")
         }
         return token
     }
@@ -135,15 +155,21 @@ public actor PoTokenService {
 /// (and running `release`) is what frees the web view.
 public struct PoTokenMinter: Sendable {
     public let validUntil: Date
+    /// The websafe fallback token issued with the integrity token
+    /// (nil when none was issued). Used when a mint result is too
+    /// long to be a real token.
+    public let fallback: String?
     public let mint: @Sendable (String) async throws -> String
     public let release: (@Sendable () async -> Void)?
 
     public init(
         validUntil: Date,
         mint: @escaping @Sendable (String) async throws -> String,
+        fallback: String? = nil,
         release: (@Sendable () async -> Void)? = nil
     ) {
         self.validUntil = validUntil
+        self.fallback = fallback
         self.mint = mint
         self.release = release
     }
@@ -233,6 +259,7 @@ public struct LivePoTokenAttestor: PoTokenAttesting {
         return PoTokenMinter(
             validUntil: validUntil,
             mint: { videoId in try await runner.mint(videoId: videoId) },
+            fallback: integrity.websafeFallbackToken.isEmpty ? nil : integrity.websafeFallbackToken,
             release: { await runner.dispose() }
         )
     }
