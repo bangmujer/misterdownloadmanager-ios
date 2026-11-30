@@ -21,8 +21,14 @@ struct ContentView: View {
     @State private var confirmDeleteMany: Set<UUID>?
     @State private var downloadSelection = Set<UUID>()
     @State private var downloadPath: [UUID] = []
-    @Environment(\.editMode) private var editMode
-    private var isDownloadEditing: Bool { editMode?.wrappedValue == .active }
+    // Edit mode is owned here as plain state: @Environment(\.editMode)
+    // read in this ancestor struct never reflected the EditButton
+    // toggle below the NavigationStack (the .191/.192 bug — the
+    // toolbar showed active while the rows still navigated to the
+    // detail). A custom toggle keeps the button and the rows in the
+    // same source of truth.
+    @State private var downloadEditing = false
+    private var isDownloadEditing: Bool { downloadEditing }
 
     var body: some View {
         Group {
@@ -189,7 +195,10 @@ struct ContentView: View {
             Button { showingSettings = true } label: { Image(systemName: "gearshape") }
         }
         ToolbarItem(placement: .topBarLeading) {
-            EditButton()
+            Button(downloadEditing ? "Selesai" : "Edit") {
+                if downloadEditing { downloadSelection.removeAll() }
+                downloadEditing.toggle()
+            }
         }
     }
 
@@ -244,7 +253,7 @@ struct ContentView: View {
                     // Long press enters selection mode with this row marked,
                     // the same gesture as Mail/Photos.
                     if !isDownloadEditing {
-                        editMode?.wrappedValue = .active
+                        downloadEditing = true
                         downloadSelection.insert(item.id)
                     }
                 }
