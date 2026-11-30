@@ -486,19 +486,16 @@ struct SettingsView: View {
                 .background(Color.mdmSurfaceMuted, in: Capsule())
                 NavigationLink(destination: SettingsView(showsDoneButton: false, focus: .about)) {
                     HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color.mdmAccent.opacity(0.15))
-                                .frame(width: 48, height: 48)
-                            Image(systemName: "arrow.down.to.line")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(Color.mdmAccent)
-                        }
+                        Image("Logo")
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Mister Download Manager")
                                 .font(.headline)
                                 .foregroundStyle(Color.primary)
-                            Text("Versi \(appVersion)")
+                            Text("Utility Tools")
                                 .font(.subheadline)
                                 .foregroundStyle(Color.mdmMuted)
                         }
@@ -536,15 +533,6 @@ struct SettingsView: View {
                         }
                     }
                 }
-                HStack(spacing: 4) {
-                    Text("Mister Download Manager v\(appVersion) • Buatan Indonesia")
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 10))
-                }
-                .font(.caption)
-                .foregroundStyle(Color.mdmMuted)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 4)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
