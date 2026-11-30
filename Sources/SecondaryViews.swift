@@ -369,7 +369,7 @@ struct SettingsView: View {
             if focus == .about {
                 Section("About & honest limits") {
                     Text("Mister Download Manager — iOS port. Original: github.com/anefzaoui/misterdownloadmanager, GPL-3.0, Rust/egui desktop app for Windows/Mac/Linux. This SwiftUI reimplementation keeps the download engine ideas (segmentation, resume, categories, queues, scheduler window, debrid, video grabber, torrent metadata, remote control) within iOS sandbox limits.")
-                    Text("Not ported: the desktop browser native-messaging host (the in-app browser captures downloads itself instead), system tray, wake/shutdown, yt-dlp/ffmpeg video processing, 7z/RAR via 7-Zip, MCP server, CLI switches, DHT/uTP/UPnP torrenting and background seeding, screen-reader-perfect desktop menus. Chrome extensions (built-in extensions and userscripts) already work, but are still in beta: on/off only. Nothing here pretends the rest work.")
+                    Text("Not ported: the desktop browser native-messaging host (the in-app browser captures downloads itself instead), system tray, wake/shutdown, yt-dlp/ffmpeg video processing, 7z/RAR via 7-Zip, MCP server, CLI switches, DHT/uTP/UPnP torrenting and background seeding, screen-reader-perfect desktop menus. Built-in extensions are still in beta: on/off only. Userscripts fully work (create, edit, delete, import). Nothing here pretends the rest work.")
                         .font(.caption).foregroundStyle(.secondary)
                     Link("Original repository", destination: URL(string: "https://github.com/anefzaoui/misterdownloadmanager")!)
                     Link("License: GPL-3.0", destination: URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!)
