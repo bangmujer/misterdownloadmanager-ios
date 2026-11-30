@@ -293,12 +293,14 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if !downloadSelection.isEmpty {
-                // Opsi D (dock tersegmen): satu pil kaca berisi empat
-                // segmen yang dipisah garis rambut — jumlah, Semua,
-                // Hapus (blok merah), Batal. Perilaku sama persis
-                // dengan bilah sebelumnya: Hapus membuka konfirmasi
-                // yang sama, Batal mengosongkan pilihan, Semua
-                // menandai semua hasil filter.
+                // Opsi D (dock tersegmen) gaya Liquid Glass iOS 26:
+                // satu pil kaca (glassEffect asli di iOS 26+, material
+                // di iOS lama) berisi empat segmen yang dipisah garis
+                // rambut samar — jumlah, Semua, Hapus (cakram kaca
+                // merah), Batal. Perilaku sama persis dengan bilah
+                // sebelumnya: Hapus membuka konfirmasi yang sama,
+                // Batal mengosongkan pilihan, Semua menandai semua
+                // hasil filter.
                 HStack {
                     Spacer()
                     HStack(spacing: 0) {
@@ -310,9 +312,8 @@ struct ContentView: View {
                                 .foregroundStyle(Color.mdmMuted)
                         }
                         .padding(.horizontal, 15)
-                        .padding(.vertical, 9)
                         Rectangle()
-                            .fill(Color.mdmBorder)
+                            .fill(Color.primary.opacity(0.12))
                             .frame(width: 1, height: 56)
                         Button {
                             downloadSelection = Set(store.filteredItems().map(\.id))
@@ -320,32 +321,39 @@ struct ContentView: View {
                             VStack(spacing: 1) {
                                 Image(systemName: "checkmark.circle")
                                     .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(Color.mdmAccent)
                                 Text("Semua")
                                     .font(.caption2).fontWeight(.semibold)
                                     .foregroundStyle(Color.mdmMuted)
                             }
+                            .frame(maxHeight: .infinity)
                             .padding(.horizontal, 15)
-                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         Rectangle()
-                            .fill(Color.mdmBorder)
+                            .fill(Color.primary.opacity(0.12))
                             .frame(width: 1, height: 56)
                         Button(role: .destructive) { confirmDeleteMany = downloadSelection } label: {
-                            VStack(spacing: 1) {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 20, weight: .semibold))
+                            VStack(spacing: 2) {
+                                ZStack {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                }
+                                .frame(width: 40, height: 40)
+                                .mdmGlassDestructiveDisc()
                                 Text("Hapus")
                                     .font(.caption2).fontWeight(.semibold)
+                                    .foregroundStyle(Color.mdmError)
                             }
-                            .foregroundStyle(.white)
+                            .frame(maxHeight: .infinity)
                             .padding(.horizontal, 15)
-                            .padding(.vertical, 9)
-                            .background(Color.mdmError)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         Rectangle()
-                            .fill(Color.mdmBorder)
+                            .fill(Color.primary.opacity(0.12))
                             .frame(width: 1, height: 56)
                         Button {
                             downloadSelection.removeAll()
@@ -357,8 +365,9 @@ struct ContentView: View {
                                     .font(.caption2).fontWeight(.semibold)
                                     .foregroundStyle(Color.mdmMuted)
                             }
+                            .frame(maxHeight: .infinity)
                             .padding(.horizontal, 15)
-                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -366,9 +375,7 @@ struct ContentView: View {
                     // tanpa tinggi pasti akan mengembang mengisi
                     // seluruh layar di dalam safeAreaInset (.204).
                     .frame(height: 56)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
-                    .shadow(radius: 8)
+                    .mdmGlassCapsule()
                     Spacer()
                 }
                 .padding(.horizontal, 12)

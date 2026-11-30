@@ -579,3 +579,33 @@ extension DownloadCategory {
         }
     }
 }
+
+// MARK: - iOS 26 Liquid Glass
+
+extension View {
+    /// Pil kaca Liquid Glass ala iOS 26: glassEffect asli di iOS 26+,
+    /// material tipis + garis sorot + bayangan di iOS lama. Dipakai
+    /// dock seleksi Unduhan; jangan pakai warna solid di atasnya.
+    @ViewBuilder
+    func mdmGlassCapsule() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: Capsule())
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        }
+    }
+
+    /// Cakram kaca merah untuk aksi destruktif (tombol Hapus di dock):
+    /// kaca bernuansa merah di iOS 26+, cakram merah solid di iOS lama.
+    @ViewBuilder
+    func mdmGlassDestructiveDisc() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.tint(.red.opacity(0.55)), in: Circle())
+        } else {
+            self.background(Color.mdmError, in: Circle())
+        }
+    }
+}
