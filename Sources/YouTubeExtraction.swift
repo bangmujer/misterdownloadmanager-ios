@@ -23,16 +23,39 @@ enum YouTubeExtraction {
     }
 
     static func formats(for videoID: String) async -> [GrabbedMedia] {
+        guard let result = await fetchDeciphered(videoID: videoID) else { return [] }
+        return rows(from: result)
+    }
+
+    /// A fresh signed URL for ONE format (by itag) of a video: the
+    /// recovery path when a queued download's signed URL is rejected
+    /// (HTTP 403 — expired, IP-bound, or rate-limited). Same fetch +
+    /// decipher flow as `formats(for:)`, but returns only the matching
+    /// format's URL so the download can resume its remaining ranges
+    /// against the new URL instead of dying. Nil when extraction
+    /// fails or the itag is no longer offered.
+    static func freshURL(videoID: String, itag: Int) async -> String? {
+        guard let result = await fetchDeciphered(videoID: videoID) else { return nil }
+        for format in result.downloadFormats where format.itag == itag {
+            if let url = format.url { return url.absoluteString }
+        }
+        for format in result.defaultFormats where format.itag == itag {
+            if let url = format.url { return url.absoluteString }
+        }
+        return nil
+    }
+
+    private static func fetchDeciphered(videoID: String) async -> VideoInfosWithDownloadFormatsResponse? {
         do {
             let model = YouTubeModel()
             let video = YTVideo(videoId: videoID)
             let pre = try await video.fetchStreamingInfosThrowing(youtubeModel: model, useCookies: nil)
-            guard let player = pre.player else { return [] }
+            guard let player = pre.player else { return nil }
             var result = try await video.fetchStreamingInfosWithDownloadFormatsThrowing(youtubeModel: model, useCookies: nil)
             try result.deciphersURLs(player: player)
-            return rows(from: result)
+            return result
         } catch {
-            return []
+            return nil
         }
     }
 

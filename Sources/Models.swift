@@ -98,6 +98,12 @@ struct DownloadItem: Identifiable, Codable {
     var resumeSupported: Bool = true
     var mimeType: String?
     var site: String?
+    /// YouTube refresh keys (nil for non-YouTube items): the watch
+    /// video id from the referer plus the format itag parsed from the
+    /// signed URL, so a 403 can be recovered by re-extracting a fresh
+    /// signed URL for the SAME format instead of failing outright.
+    var youTubeVideoID: String? = nil
+    var youTubeItag: Int? = nil
 
     var progress: Double {
         guard let total = totalBytes, total > 0 else { return 0 }

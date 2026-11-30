@@ -458,6 +458,17 @@ final class DownloadStore: ObservableObject {
         let cat = category ?? DownloadCategory.from(fileName: name, mime: nil)
         var item = DownloadItem(url: trimmed, fileName: name, category: cat, state: settings.startPaused ? .paused : .queued, connections: connections ?? settings.maxConnections, referer: referer, userAgent: settings.userAgent, checksumType: checksumType, checksumValue: checksumValue, site: url.host)
         item.userAgent = settings.userAgent
+        // YouTube refresh keys: the watch id from the referer plus the
+        // format itag from the signed URL itself (googlevideo URLs
+        // always carry itag=). Set for every queue path at once, here.
+        if let ref = referer, let refURL = URL(string: ref),
+           let vid = YouTubeExtraction.videoID(from: refURL) {
+            item.youTubeVideoID = vid
+            if let itagStr = URLComponents(string: trimmed)?.queryItems?.first(where: { $0.name == "itag" })?.value,
+               let itag = Int(itagStr) {
+                item.youTubeItag = itag
+            }
+        }
         items.insert(item, at: 0)
         save()
         if startNow && !settings.startPaused && schedulerAllowsNow() { start(id: item.id) }
@@ -612,8 +623,73 @@ final class DownloadStore: ObservableObject {
     }
 
     // MARK: - Engine orchestration
+    private enum DownloadAttemptOutcome {
+        case done
+        case needsRefresh(Error)
+    }
+
+    /// One download run, with at most ONE signed-URL refresh: when an
+    /// attempt dies with HTTP 403/410 on a YouTube item, the signed
+    /// URL is re-extracted for the same format (same itag) and the
+    /// attempt runs again against the fresh URL. Anything else, and
+    /// the attempt's own failed/paused handling stands.
     private func runDownload(id: UUID) async {
-        guard var item = item(id) else { return }
+        var refreshed = false
+        attemptLoop: while true {
+            switch await runDownloadAttempt(id: id) {
+            case .done:
+                break attemptLoop
+            case .needsRefresh(let error):
+                guard !refreshed else {
+                    await MainActor.run {
+                        self.updateItem(id) { $0.state = .failed; $0.errorMessage = error.localizedDescription; $0.speedBytesPerSec = 0 }
+                    }
+                    notify(title: "Download gagal", body: item(id)?.fileName ?? "")
+                    break attemptLoop
+                }
+                refreshed = true
+                if await applyFreshYouTubeURL(id: id) { continue attemptLoop }
+                await MainActor.run {
+                    self.updateItem(id) { $0.state = .failed; $0.errorMessage = error.localizedDescription; $0.speedBytesPerSec = 0 }
+                }
+                notify(title: "Download gagal", body: item(id)?.fileName ?? "")
+                break attemptLoop
+            }
+        }
+        await MainActor.run { self.activeTasks[id] = nil }
+    }
+
+    /// Swaps a 403'd YouTube item's URL for a freshly extracted signed
+    /// URL of the same format, clearing the probe/segments so the next
+    /// attempt re-probes and rebuilds ranges against the new URL. The
+    /// single-stream .part file is kept (same bytes for the same itag).
+    /// False when there is nothing refreshable or extraction yields no
+    /// new URL.
+    private func applyFreshYouTubeURL(id: UUID) async -> Bool {
+        guard let item = item(id), let vid = item.youTubeVideoID, let itag = item.youTubeItag,
+              let fresh = await YouTubeExtraction.freshURL(videoID: vid, itag: itag),
+              !fresh.isEmpty, fresh != item.url else { return false }
+        await MainActor.run {
+            self.updateItem(id) {
+                $0.url = fresh
+                $0.totalBytes = nil
+                $0.segments = []
+                $0.errorMessage = nil
+            }
+        }
+        removeSegmentFiles(id: id)
+        return true
+    }
+
+    private func isRefreshableYouTubeError(_ error: Error, id: UUID) -> Bool {
+        let nsErr = error as NSError
+        guard nsErr.domain == "MDMDownload", nsErr.code == 403 || nsErr.code == 410 else { return false }
+        guard let item = item(id), item.youTubeVideoID != nil, item.youTubeItag != nil else { return false }
+        return true
+    }
+
+    private func runDownloadAttempt(id: UUID) async -> DownloadAttemptOutcome {
+        guard var item = item(id) else { return .done }
         let settingsSnapshot = settings
         let limiter = SpeedLimiter(limitKBps: settingsSnapshot.speedLimitKBps)
         let counter = ProgressCounter()
@@ -685,7 +761,7 @@ final class DownloadStore: ObservableObject {
                     let existing = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
                     if existing >= totalBytes {
                         try await finishDownload(id: id, partURL: partURL)
-                        return
+                        return .done
                     }
                 }
                 // Retry a dropped connection from the on-disk size, so a
@@ -696,12 +772,25 @@ final class DownloadStore: ObservableObject {
                     _ = try await DownloadEngine.downloadRange(url: url, range: retryRange, destination: partURL, settings: settingsSnapshot, referer: item.referer, limiter: limiter, onBytes: { counter.add($0) })
                 }
                 try await finishDownload(id: id, partURL: partURL)
-                return
+                return .done
             }
 
             // Segmented download.
-            let connections = max(1, min(60, item.connections))
+            // googlevideo (YouTube) signed URLs get at most 2 parallel
+            // Range streams: 8+ concurrent streams to one signed URL
+            // trip the server's abuse protection and come back 403 for
+            // a subset of segments, failing the whole download at
+            // ~25%. Normal-player behaviour is 1-2 streams.
+            let isGoogleVideo = url.host?.hasSuffix("googlevideo.com") == true
+            let connections = max(1, min(isGoogleVideo ? 2 : 60, item.connections))
             var segments = item.segments
+            if isGoogleVideo && segments.count > connections {
+                // Segments built under the old 8-connection layout do
+                // not match the capped layout; drop them (and their
+                // files) so the download restarts cleanly with 2.
+                removeSegmentFiles(id: id)
+                segments = []
+            }
             if segments.isEmpty {
                 let chunk = total / Int64(connections)
                 segments = (0..<connections).map { i in
@@ -759,18 +848,23 @@ final class DownloadStore: ObservableObject {
             try await finishDownload(id: id, partURL: partURL)
         } catch is CancellationError {
             await MainActor.run { self.updateItem(id) { if $0.state == .downloading { $0.state = .paused } } }
+            return .done
         } catch {
             let nsErr = error as NSError
             if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
                 await MainActor.run { self.updateItem(id) { if $0.state == .downloading { $0.state = .paused } } }
-            } else {
-                await MainActor.run {
-                    self.updateItem(id) { $0.state = .failed; $0.errorMessage = error.localizedDescription; $0.speedBytesPerSec = 0 }
-                }
-                notify(title: "Download gagal", body: item.fileName)
+                return .done
             }
+            if isRefreshableYouTubeError(error, id: id) {
+                return .needsRefresh(error)
+            }
+            await MainActor.run {
+                self.updateItem(id) { $0.state = .failed; $0.errorMessage = error.localizedDescription; $0.speedBytesPerSec = 0 }
+            }
+            notify(title: "Download gagal", body: item.fileName)
+            return .done
         }
-        await MainActor.run { self.activeTasks[id] = nil }
+        return .done
     }
 
     private func finishDownload(id: UUID, partURL: URL) async throws {
