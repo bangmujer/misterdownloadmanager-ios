@@ -3134,31 +3134,37 @@
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tentang & batasan jujur"
+            "value": "Tentang & batasan"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "حول التطبيق والحدود بصدق"
+            "value": "حول التطبيق والحدود"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "À propos et limites honnêtes"
+            "value": "À propos et limites"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Über diese App & ehrliche Grenzen"
+            "value": "Über diese App & Grenzen"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このアプリについてと正直な制限"
+            "value": "このアプリについてと制限"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About & limitations"
           }
         }
       }
@@ -3333,36 +3339,36 @@
         }
       }
     },
-    "Not ported: Chrome extensions and the desktop browser native-messaging host (the in-app browser captures downloads itself instead), system tray, wake/shutdown, yt-dlp/ffmpeg video processing, 7z/RAR via 7-Zip, MCP server, CLI switches, DHT/uTP/UPnP torrenting and background seeding, screen-reader-perfect desktop menus. Nothing here pretends those work.": {
+    "Not ported: the desktop browser native-messaging host (the in-app browser captures downloads itself instead), system tray, wake/shutdown, yt-dlp/ffmpeg video processing, 7z/RAR via 7-Zip, MCP server, CLI switches, DHT/uTP/UPnP torrenting and background seeding, screen-reader-perfect desktop menus. Chrome extensions (built-in extensions and userscripts) already work, but are still in beta: on/off only. Nothing here pretends the rest work.": {
       "localizations": {
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tidak diport: ekstensi Chrome dan host native-messaging browser desktop (browser di aplikasi menangkap unduhan sendiri), system tray, wake/shutdown, pemrosesan video yt-dlp/ffmpeg, 7z/RAR via 7-Zip, server MCP, switch CLI, torrenting DHT/uTP/UPnP dan seeding background, menu desktop yang sempurna untuk screen reader. Tidak ada yang berpura-pura itu berfungsi."
+            "value": "Tidak diport: host native-messaging browser desktop (browser di aplikasi menangkap unduhan sendiri), system tray, wake/shutdown, pemrosesan video yt-dlp/ffmpeg, 7z/RAR via 7-Zip, server MCP, switch CLI, torrenting DHT/uTP/UPnP dan seeding background, menu desktop yang sempurna untuk screen reader. Ekstensi Chrome (ekstensi bawaan & userscript) sudah bisa dipakai, tapi masih beta: hanya on/off. Tidak ada yang berpura-pura sisanya berfungsi."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يُنقل: إضافات Chrome ومضيف المراسلة الأصلي لمتصفح الحاسوب (متصفح التطبيق يلتقط التنزيلات بنفسه بدلًا من ذلك)، ودرج النظام، والإيقاظ/الإغلاق، ومعالجة الفيديو عبر yt-dlp/ffmpeg، و7z/RAR عبر 7-Zip، وخادم MCP، ومفاتيح سطر الأوامر، وتورنت DHT/uTP/UPnP والبذر في الخلفية، وقوائم الحاسوب المثالية لقارئات الشاشة. لا شيء هنا يدّعي أن تلك تعمل."
+            "value": "لم يُنقل: مضيف المراسلة الأصلي لمتصفح الحاسوب (متصفح التطبيق يلتقط التنزيلات بنفسه بدلًا من ذلك)، ودرج النظام، والإيقاظ/الإغلاق، ومعالجة الفيديو عبر yt-dlp/ffmpeg، و7z/RAR عبر 7-Zip، وخادم MCP، ومفاتيح سطر الأوامر، وتورنت DHT/uTP/UPnP والبذر في الخلفية، وقوائم الحاسوب المثالية لقارئات الشاشة. إضافات Chrome (الإضافات المدمجة ونصوص المستخدم) تعمل بالفعل، لكنها ما زالت في مرحلة تجريبية: تشغيل/إيقاف فقط. لا شيء هنا يدّعي أن الباقي يعمل."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Non porté : extensions Chrome et hôte de messagerie native du navigateur de bureau (le navigateur intégré capture lui-même les téléchargements), zone de notification, réveil/extinction, traitement vidéo yt-dlp/ffmpeg, 7z/RAR via 7-Zip, serveur MCP, options CLI, torrent DHT/uTP/UPnP et partage en arrière-plan, menus de bureau parfaits pour lecteurs d'écran. Rien ici ne prétend que cela fonctionne."
+            "value": "Non porté : hôte de messagerie native du navigateur de bureau (le navigateur intégré capture lui-même les téléchargements), zone de notification, réveil/extinction, traitement vidéo yt-dlp/ffmpeg, 7z/RAR via 7-Zip, serveur MCP, options CLI, torrent DHT/uTP/UPnP et partage en arrière-plan, menus de bureau parfaits pour lecteurs d'écran. Les extensions Chrome (extensions intégrées et userscripts) fonctionnent déjà, mais sont encore en bêta : marche/arrêt uniquement. Rien ici ne prétend que le reste fonctionne."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nicht portiert: Chrome-Erweiterungen und der Native-Messaging-Host des Desktop-Browsers (der In-App-Browser erfasst Downloads selbst), System-Tray, Aufwecken/Herunterfahren, Videoverarbeitung mit yt-dlp/ffmpeg, 7z/RAR über 7-Zip, MCP-Server, CLI-Schalter, DHT/uTP/UPnP-Torrenting und Seeding im Hintergrund, für Screenreader perfekte Desktop-Menüs. Nichts hier tut so, als würde das funktionieren."
+            "value": "Nicht portiert: der Native-Messaging-Host des Desktop-Browsers (der In-App-Browser erfasst Downloads selbst), System-Tray, Aufwecken/Herunterfahren, Videoverarbeitung mit yt-dlp/ffmpeg, 7z/RAR über 7-Zip, MCP-Server, CLI-Schalter, DHT/uTP/UPnP-Torrenting und Seeding im Hintergrund, für Screenreader perfekte Desktop-Menüs. Chrome-Erweiterungen (integrierte Erweiterungen und Userscripts) funktionieren bereits, sind aber noch Beta: nur ein/aus. Nichts hier tut so, als würde der Rest funktionieren."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "未移植: Chrome拡張機能とデスクトップブラウザのネイティブメッセージングホスト（アプリ内ブラウザが代わりにダウンロードを取り込みます）、システムトレイ、起動/シャットダウン、yt-dlp/ffmpegによる動画処理、7-Zip経由の7z/RAR、MCPサーバー、CLIスイッチ、DHT/uTP/UPnPトレントとバックグラウンドシーディング、スクリーンリーダーに最適なデスクトップメニュー。ここではそれらが動くふりはしません。"
+            "value": "未移植: デスクトップブラウザのネイティブメッセージングホスト（アプリ内ブラウザが代わりにダウンロードを取り込みます）、システムトレイ、起動/シャットダウン、yt-dlp/ffmpegによる動画処理、7-Zip経由の7z/RAR、MCPサーバー、CLIスイッチ、DHT/uTP/UPnPトレントとバックグラウンドシーディング、スクリーンリーダーに最適なデスクトップメニュー。Chrome拡張機能（組み込み拡張機能とユーザースクリプト）はすでに動作しますが、まだベータ版です：オン/オフのみ。ここでは残りが動くふりはしません。"
           }
         }
       }
