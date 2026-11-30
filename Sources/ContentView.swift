@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var confirmDelete: DownloadItem?
     @State private var confirmDeleteMany: Set<UUID>?
     @State private var downloadSelection = Set<UUID>()
+    @State private var downloadPath: [UUID] = []
     @Environment(\.editMode) private var editMode
     private var isDownloadEditing: Bool { editMode?.wrappedValue == .active }
 
@@ -82,7 +83,7 @@ struct ContentView: View {
     private func detailView(for tab: AppTab) -> some View {
         switch tab {
         case .downloads:
-            NavigationStack {
+            NavigationStack(path: $downloadPath) {
                 downloadList
                     .navigationTitle(titleForCategory)
                     .toolbar { toolbarContent }
@@ -193,7 +194,10 @@ struct ContentView: View {
     }
 
     private var downloadList: some View {
-        List(selection: $downloadSelection) {
+        // Plain List: selection is driven by the row Buttons below, not
+        // by List(selection:), which swallowed taps in normal mode and
+        // selected rows instead of navigating to the detail view.
+        List {
             Section {
                 HStack(spacing: 12) {
                     MDMStatCard(icon: "arrow.down.circle", label: "Aktif", value: "\(activeDownloadCount)", accent: .mdmAccent)
@@ -208,8 +212,41 @@ struct ContentView: View {
                 MDMEmptyState(icon: "arrow.down.circle", title: "No downloads", message: "Tap + to add a link, a torrent, or grab a video from a page.")
             }
             ForEach(store.filteredItems()) { item in
-                NavigationLink(value: item.id) {
-                    DownloadRowView(item: item)
+                Button {
+                    if isDownloadEditing {
+                        if downloadSelection.contains(item.id) {
+                            downloadSelection.remove(item.id)
+                        } else {
+                            downloadSelection.insert(item.id)
+                        }
+                    } else {
+                        downloadPath.append(item.id)
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        if isDownloadEditing {
+                            Image(systemName: downloadSelection.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(downloadSelection.contains(item.id) ? Color.mdmAccent : .secondary)
+                                .font(.title3)
+                        }
+                        DownloadRowView(item: item)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !isDownloadEditing {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onLongPressGesture {
+                    // Long press enters selection mode with this row marked,
+                    // the same gesture as Mail/Photos.
+                    if !isDownloadEditing {
+                        editMode?.wrappedValue = .active
+                        downloadSelection.insert(item.id)
+                    }
                 }
                 .contextMenu {
                     if item.state == .downloading { Button("Pause") { store.pause(id: item.id) } }
