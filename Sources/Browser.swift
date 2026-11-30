@@ -1825,7 +1825,26 @@ final class BrowserSession: ObservableObject {
                 if self.selectedID == tabID {
                     self.liveBestAudioURL = nil
                     self.liveBestAudioRank = .max
-                    self.detectedMedia = found
+                    // YouTube rows merged by an earlier extraction must
+                    // survive a rescan: replacing detectedMedia would
+                    // wipe them, and the once-per-tab+video guard would
+                    // block re-extraction, leaving generic rows only
+                    // until the next navigation (the .188 symptom:
+                    // extract rows=7 logged, nothing in the sheet).
+                    // Preserve them only for the same video — a
+                    // different video drops the old rows and the guard
+                    // lets the new video's extraction run.
+                    var keep: [GrabbedMedia] = []
+                    if let baseURL, let vid = YouTubeExtraction.videoID(from: baseURL),
+                       self.extractedYouTubeKey == "\(tabID.uuidString):\(vid)" {
+                        let seen = Set(found.map(\.url))
+                        keep = self.detectedMedia.filter {
+                            !seen.contains($0.url)
+                                && ($0.kind == .youtube
+                                    || ($0.kind == .audio && URL(string: $0.url)?.host?.hasSuffix("googlevideo.com") == true))
+                        }
+                    }
+                    self.detectedMedia = found + keep
                     self.scanMediaDeep(tabID: tabID, baseURL: baseURL)
                 }
             }
