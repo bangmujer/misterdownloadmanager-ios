@@ -18,7 +18,7 @@ struct ToolsHubView: View {
     @State private var showingTerabox = false
 
     private enum HubSheet { case grabber, torrent, adBlock, fileSharing, terabox }
-    private enum HubDestination: Hashable { case apiTester, devTools, passwords, settings(SettingsFocus?) }
+    private enum HubDestination: Hashable { case apiTester, devTools, passwords, diagnosticLog, settings(SettingsFocus?) }
 
     private struct HubCard: Identifiable {
         var id: String { title }
@@ -70,6 +70,8 @@ struct ToolsHubView: View {
                 }
             case .passwords:
                 PasswordsView()
+            case .diagnosticLog:
+                DiagnosticLogView()
             case .settings(let focus):
                 SettingsView(showsDoneButton: false, focus: focus)
             }
@@ -106,6 +108,7 @@ struct ToolsHubView: View {
         return [
             HubCard(icon: "bolt.horizontal.circle", accent: .mdmAccent, title: "API Tester", subtitle: "Compose, send, and re-run HTTP requests", destination: .apiTester, sheet: nil, disabled: false),
             HubCard(icon: "chevron.left.forwardslash.chevron.right", accent: .mdmAccent2, title: "DevTools", subtitle: hasSession ? "Console, Elements, Network, Storage" : "Open the Browser tab first", destination: .devTools, sheet: nil, disabled: !hasSession),
+            HubCard(icon: "list.bullet.rectangle", accent: .mdmWarning, title: "Log Diagnostik", subtitle: "Baris [TB]/[DL] dari diagnostik aplikasi, dibaca di perangkat", destination: .diagnosticLog, sheet: nil, disabled: false),
         ]
     }
 

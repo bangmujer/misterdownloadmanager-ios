@@ -138,7 +138,7 @@ final class TeraboxSession {
             do {
                 let json = try await shorturlinfo()
                 let files = try parseShareResponse(json)
-                print("[TB] resolve OK files=\(files.count)")
+                MDMLog("[TB] resolve OK files=\(files.count)")
                 return files
             } catch let error as TeraboxError where error.errno == 4000023 && attempt == 0 {
                 lastError = error
@@ -184,7 +184,7 @@ final class TeraboxSession {
         if let jsToken { items.append(URLQueryItem(name: "jsToken", value: jsToken)) }
         let json = try await getJSON(path: "/share/download", query: items, referer: baseReferer)
         let errno = Self.intValue(json["errno"])
-        if errno != 0 { print("[TB] download errno=\(errno)") }
+        if errno != 0 { MDMLog("[TB] download errno=\(errno)") }
         guard errno == 0 else { throw Self.error(for: json) }
         // /share/download answers dlink as an ARRAY of objects
         // [{"dlink":"https://…","fs_id":…}], not a top-level string —
@@ -200,10 +200,10 @@ final class TeraboxSession {
         }
         if dlinkString == nil { dlinkString = Self.stringValue(json["dlink"]) }
         guard let dlink = dlinkString, let url = URL(string: dlink) else {
-            print("[TB] download no-dlink errno=\(errno)")
+            MDMLog("[TB] download no-dlink errno=\(errno)")
             throw TeraboxError(errno: Int(errno), message: "Terabox tidak mengembalikan link unduhan (errno \(errno)).")
         }
-        print("[TB] download dlinkHost=\(url.host ?? "-")")
+        MDMLog("[TB] download dlinkHost=\(url.host ?? "-")")
         return url
     }
 
@@ -230,7 +230,7 @@ final class TeraboxSession {
         // Diagnostics only: which session pieces the WAP page actually
         // yielded (booleans, never values), so a phone test can be
         // read honestly. No behavior change.
-        print("[TB] WAP jsToken=\(jsToken != nil) pageParams shareid=\(!shareID.isEmpty) uk=\(!uk.isEmpty) sign=\(!sign.isEmpty) ts=\(!timestamp.isEmpty)")
+        MDMLog("[TB] WAP jsToken=\(jsToken != nil) pageParams shareid=\(!shareID.isEmpty) uk=\(!uk.isEmpty) sign=\(!sign.isEmpty) ts=\(!timestamp.isEmpty)")
     }
 
     private func shorturlinfo() async throws -> [String: Any] {
@@ -238,7 +238,7 @@ final class TeraboxSession {
         items.append(URLQueryItem(name: "root", value: "1"))
         let json = try await getJSON(path: "/api/shorturlinfo", query: items, referer: baseReferer)
         let errno = Self.intValue(json["errno"])
-        if errno != 0 { print("[TB] shorturlinfo errno=\(errno)") }
+        if errno != 0 { MDMLog("[TB] shorturlinfo errno=\(errno)") }
         guard errno == 0 else { throw Self.error(for: json) }
         return json
     }

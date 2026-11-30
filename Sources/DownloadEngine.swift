@@ -58,7 +58,7 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            print("[DL] SEGMENT status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
+            MDMLog("[DL] SEGMENT status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
             responseError = NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
             completionHandler(.cancel)
             return
@@ -90,19 +90,19 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
         // retry. Surfacing the real HTTP error turns that silent
         // fake-pause into a visible failure with the true cause.
         if let responseError {
-            print("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
+            MDMLog("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
             continuation?.resume(throwing: responseError)
         } else if let err = error {
             // A user pause cancels the task (-999); log it as a cancel,
             // not a failure, so phone-test logs read honestly.
             if (err as NSError).code == NSURLErrorCancelled {
-                print("[DL] END bytes=\(bytesWritten) cancelled")
+                MDMLog("[DL] END bytes=\(bytesWritten) cancelled")
             } else {
-                print("[DL] END bytes=\(bytesWritten) error=\(err.localizedDescription)")
+                MDMLog("[DL] END bytes=\(bytesWritten) error=\(err.localizedDescription)")
             }
             continuation?.resume(throwing: err)
         } else {
-            print("[DL] END bytes=\(bytesWritten) done")
+            MDMLog("[DL] END bytes=\(bytesWritten) done")
             continuation?.resume(returning: bytesWritten)
         }
         continuation = nil
@@ -158,7 +158,7 @@ enum DownloadEngine {
             // Diagnostics only: the exact status + mime the CDN answered
             // with, so a phone test can be read honestly (status, bytes,
             // HTML-vs-binary) without guessing. No behavior change.
-            print("[DL] PROBE status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
+            MDMLog("[DL] PROBE status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
             throw NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
         }
         var total: Int64?
@@ -181,7 +181,7 @@ enum DownloadEngine {
         // The 1-byte probe body is already in hand; sniffing its head
         // costs nothing and changes nothing about the download.
         let head = String(data: data.prefix(64), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        print("[DL] PROBE status=\(http.statusCode) mime=\(http.mimeType ?? "-") total=\(total.map(String.init) ?? "-") acceptRanges=\(accept) htmlBody=\(head.hasPrefix("<"))")
+        MDMLog("[DL] PROBE status=\(http.statusCode) mime=\(http.mimeType ?? "-") total=\(total.map(String.init) ?? "-") acceptRanges=\(accept) htmlBody=\(head.hasPrefix("<"))")
         return ProbeResult(totalBytes: total, acceptRanges: accept, fileName: fileName, mimeType: http.mimeType, finalURL: http.url ?? url)
     }
 
