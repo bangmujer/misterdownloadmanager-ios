@@ -729,7 +729,7 @@ final class DownloadStore: ObservableObject {
                     poToken = try await PoTokenService.shared.token(for: vid)
                     MDMLog("[PO] mint ok len=\(poToken?.count ?? 0) videoID=\(vid)")
                 } catch {
-                    MDMLog("[PO] mint gagal, lanjut tanpa token videoID=\(vid)")
+                    MDMLog("[PO] mint gagal (\(error.localizedDescription)), lanjut tanpa token videoID=\(vid)")
                     poToken = nil
                 }
             }

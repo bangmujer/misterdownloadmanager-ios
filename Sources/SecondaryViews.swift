@@ -1154,8 +1154,11 @@ struct DetectedMediaView: View {
     /// paired audio URL), newest first — so the row shows the live
     /// download progress instead of a premature checkmark.
     private func queueItem(for media: GrabbedMedia) -> DownloadItem? {
+        // Match the row's own URL only. Falling back to the audio
+        // URL made every video row of one video show the completed
+        // audio item's state (green checkmark) when the music
+        // finished, although no video file was saved.
         store.items.last(where: { $0.url == media.url })
-            ?? store.items.last(where: { $0.url == media.audioURL })
     }
 
     private func queueStatusText(for item: DownloadItem) -> String {
@@ -1301,7 +1304,7 @@ struct DetectedMediaView: View {
                                 poToken = try await PoTokenService.shared.token(for: vid)
                                 MDMLog("[PO] mint ok len=\(poToken?.count ?? 0) (mux) videoID=\(vid)")
                             } catch {
-                                MDMLog("[PO] mint gagal (mux), lanjut tanpa token videoID=\(vid)")
+                                MDMLog("[PO] mint gagal (mux) (\(error.localizedDescription)), lanjut tanpa token videoID=\(vid)")
                                 poToken = nil
                             }
                         }

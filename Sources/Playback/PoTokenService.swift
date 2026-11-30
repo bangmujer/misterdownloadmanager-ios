@@ -78,7 +78,7 @@ public actor PoTokenService {
                 do {
                     return try await mintOnce(current, videoId: videoId)
                 } catch {
-                    MDMLog("[PO] mint gagal, attest ulang videoID=\(videoId)")
+                    MDMLog("[PO] mint gagal (\(error.localizedDescription)), attest ulang videoID=\(videoId)")
                     await release(current)
                     minter = nil
                 }
