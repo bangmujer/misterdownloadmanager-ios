@@ -1116,6 +1116,32 @@ struct DetectedMediaView: View {
         }
     }
 
+    /// A row the player itself fetched for the same format carries
+    /// the session proof (pot) in its URL; an extracted row for the
+    /// same itag does not, and googlevideo rejects it on the first
+    /// request even when freshly extracted. Prefer the player-solved
+    /// row when one is in the detected list.
+    private func potPreferredMedia(for media: GrabbedMedia) -> GrabbedMedia {
+        guard media.kind == .youtube, !media.url.contains("pot="),
+              let itag = Self.itagOf(media.url) else { return media }
+        for other in session.detectedMedia where other.kind == .youtube && other.url.contains("pot=") {
+            guard Self.itagOf(other.url) == itag else { continue }
+            var copy = other
+            // Keep the tapped row's id: busy/downloaded bookkeeping
+            // in download() is keyed by it, and the copy is local to
+            // this download only (never inserted into detectedMedia).
+            copy.id = media.id
+            if copy.audioURL == nil { copy.audioURL = media.audioURL }
+            if copy.videoTitle == nil { copy.videoTitle = media.videoTitle }
+            return copy
+        }
+        return media
+    }
+
+    private static func itagOf(_ urlString: String) -> String? {
+        URLComponents(string: urlString)?.queryItems?.first(where: { $0.name == "itag" })?.value
+    }
+
     private func fileName(for media: GrabbedMedia) -> String {
         // YouTube: the page-supplied video title makes a readable name
         // ("Judul Video-720p.mp4"); the signed URL itself carries no
@@ -1197,28 +1223,57 @@ struct DetectedMediaView: View {
                     fail = "Gagal mengambil media dari halaman (mungkin tautannya sudah kedaluwarsa — muat ulang halamannya lalu pindai ulang)."
                 }
             } else if media.kind == .youtube {
-                // YouTube: progressive formats are one file (no
-                // audioUrl) and go straight to the queue; adaptive
-                // formats arrive as video-only + audio-only and are
-                // muxed first like DASH, falling back to two separate
-                // queued files when the mux fails. The signed URLs
-                // expire within minutes, so both paths start now.
+                // YouTube: prefer the player-solved URL for the same
+                // format (it carries the session proof; extracted
+                // URLs do not and googlevideo 403s them outright).
+                let media = potPreferredMedia(for: media)
+                // Adaptive formats arrive as video-only + audio-only
+                // and are muxed first like DASH, falling back to two
+                // separate queued files when the mux fails. The
+                // signed URLs expire within minutes, so both paths
+                // start now.
                 if let audioString = media.audioURL,
                    let videoURL = URL(string: media.url),
                    let audioURL = URL(string: audioString) {
                     var muxed = false
+                    // 1) In-page fetch: the request travels exactly as
+                    // the player's own (page session + proof), which
+                    // out-of-page requests lack — googlevideo rejects
+                    // those even when the link is fresh.
                     do {
-                        let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent)
-                        let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent)
-                        let name = store.uniqueDownloadFileName(fileName(for: media))
-                        let dest = store.downloadsDir.appendingPathComponent(name)
-                        try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
-                        try? FileManager.default.removeItem(at: vFile)
-                        try? FileManager.default.removeItem(at: aFile)
-                        await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
-                        muxed = true
+                        if let vData = await session.fetchBlobMedia(media),
+                           let aData = await session.fetchBlobMedia(GrabbedMedia(url: audioString, kind: .youtube, label: media.label)) {
+                            let tmp = FileManager.default.temporaryDirectory
+                            let vFile = tmp.appendingPathComponent(UUID().uuidString + ".tmp")
+                            let aFile = tmp.appendingPathComponent(UUID().uuidString + ".tmp")
+                            try vData.write(to: vFile)
+                            try aData.write(to: aFile)
+                            let name = store.uniqueDownloadFileName(fileName(for: media))
+                            let dest = store.downloadsDir.appendingPathComponent(name)
+                            try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
+                            try? FileManager.default.removeItem(at: vFile)
+                            try? FileManager.default.removeItem(at: aFile)
+                            await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
+                            muxed = true
+                        }
                     } catch {
                         muxed = false
+                    }
+                    // 2) Direct download + mux, as before.
+                    if !muxed {
+                        do {
+                            let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent)
+                            let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent)
+                            let name = store.uniqueDownloadFileName(fileName(for: media))
+                            let dest = store.downloadsDir.appendingPathComponent(name)
+                            try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
+                            try? FileManager.default.removeItem(at: vFile)
+                            try? FileManager.default.removeItem(at: aFile)
+                            await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
+                            muxed = true
+                        } catch {
+                            muxed = false
+                        }
                     }
                     if muxed {
                         ok = true
@@ -1241,8 +1296,22 @@ struct DetectedMediaView: View {
                     }
                     return
                 }
-                await MainActor.run { _ = store.addItem(urlString: media.url, fileName: fileName(for: media), referer: pageURL) }
-                ok = true
+                // Progressive formats are one file: try the in-page
+                // fetch first (same session proof), queue on failure.
+                if let data = await session.fetchBlobMedia(media) {
+                    let name = store.uniqueDownloadFileName(fileName(for: media))
+                    let dest = store.downloadsDir.appendingPathComponent(name)
+                    do {
+                        try data.write(to: dest)
+                        await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
+                        ok = true
+                    } catch {
+                        fail = "Gagal menyimpan file."
+                    }
+                } else {
+                    await MainActor.run { _ = store.addItem(urlString: media.url, fileName: fileName(for: media), referer: pageURL) }
+                    ok = true
+                }
             } else if media.kind == .dash {
                 // Facebook/Instagram DASH: video and audio are separate
                 // Representations. First try the native mux (the
