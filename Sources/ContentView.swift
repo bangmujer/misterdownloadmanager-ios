@@ -81,6 +81,7 @@ struct ContentView: View {
         } message: {
             Text(store.lastImportMessage ?? "")
         }
+        .onAppear { KeyboardDismissTap.installOnce() }
     }
 
     /// One source for the five root views, shared by the iPhone tab bar

@@ -4724,6 +4724,7 @@ struct BrowserView: View {
     @State private var showingPasswords = false
     @State private var showingAutofillPicker = false
     @FocusState private var addressFocused: Bool
+    @FocusState private var findFocused: Bool
 
     var body: some View {
         // GeometryReader reads the REAL bottom safe-area inset (which
@@ -4744,6 +4745,16 @@ struct BrowserView: View {
                     StartPageView(session: session, onOpenShield: { showingAdBlock = true })
                 }
             }
+            // Tap the page (web page or start page) hides the keyboard:
+            // scoped to the page layer only, never the chrome below —
+            // a blanket gesture would also fire on taps in the address
+            // pill and unfocus it instantly (the BrowserAI/AI-tab
+            // lesson). simultaneousGesture keeps the page's own taps
+            // (links, buttons, text selection) working.
+            .simultaneousGesture(TapGesture().onEnded {
+                addressFocused = false
+                findFocused = false
+            })
             // No bottom safe-area inset here on purpose: the page must
             // paint to the physical bottom edge so its content shows
             // through the translucent tab bar. Scroll clearance for the
@@ -5489,6 +5500,7 @@ struct BrowserView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Cari di halaman…", text: $findQuery)
+                .focused($findFocused)
                 .autocapitalization(.none).autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit { runFind(backwards: false) }

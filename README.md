@@ -33,7 +33,7 @@ The installed version is shown in Settings → About. If an older icon lingers i
 
 ## Browser
 
-A WKWebView browser with a Safari-style floating glass navbar (back / address pill / tabs / ⋯ menu) over a Chrome-style tab system. The address pill shows just the host when idle and the full URL when tapped; page-load progress fills the pill itself. Typing in the pill shows matching suggestions from bookmarks and visited pages for every site, including bare host names (typing `github` finds github.com). The ⋯ menu is a Via-style bottom sheet: an icon grid grouped by function, with swipeable pages.
+A WKWebView browser with a Safari-style floating glass navbar (back / address pill / tabs / ⋯ menu) over a Chrome-style tab system. The address pill shows just the host when idle and the full URL when tapped; page-load progress fills the pill itself. Typing in the pill shows matching suggestions from bookmarks and visited pages for every site, including bare host names (typing `github` finds github.com). Tapping empty space anywhere in the app (tabs, sheets, settings) hides the keyboard. The ⋯ menu is a Via-style bottom sheet: an icon grid grouped by function, with swipeable pages.
 
 - **Tabs:** unlimited tabs, live snapshot previews, favicons, search filter, tab overview grid, tab groups (name + colour + favicon collage), incognito tabs with a non-persistent data store, and inactive tabs (unused for 21+ days). Open tabs are restored after the app restarts — they reload fresh; back/forward history and private tabs are not restored
 - **Start page:** search box with voice search, QR scan and Paste Link, favourites grid, and a privacy card with factual stats. Google is the default search engine (DuckDuckGo, Bing, Yahoo, Ecosia and Brave are available)
