@@ -275,7 +275,7 @@ public struct LivePoTokenAttestor: PoTokenAttesting {
     /// The WebPo configuration for the player script YouTube
     /// currently serves for this video. Throws a typed error when
     /// the player fetch fails or the script carries no WebPo values.
-    private static func webPoConfiguration(for videoId: String) async throws -> PlayerProcessing.WebPoConfiguration {
+    private static func webPoConfiguration(for videoId: String) async throws -> PlayerProcessing.Player.WebPoConfiguration {
         let step = "Langkah 1 (challenge)"
         do {
             let model = YouTubeModel()
