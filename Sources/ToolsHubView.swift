@@ -1,6 +1,8 @@
 import SwiftUI
 
 /// Tools hub (Paket B, Fase 4): every tool in one place, grouped by area.
+/// Redesign v1.0.2: mockup-style header + search + category chips +
+/// two-column cards, following the AI tab / File Saya redesigns.
 ///
 /// Presentation rule: views that carry their own NavigationStack + Close
 /// button (Video Grabber, Torrent, AdBlock & Extensions) open as sheets —
@@ -8,24 +10,56 @@ import SwiftUI
 /// Passwords, Settings) open through NavigationLinks in the hub's own
 /// NavigationStack. The hub itself is the Tools tab root on iPhone and the
 /// detail column on iPad.
+///
+/// Honesty rule for status pills: a pill is shown only when it reflects
+/// real state read here (Debrid key count, Remote Control on/off). Tools
+/// with no readable state in this view carry no pill — no invented
+/// "Aktif"/"Selesai" badges.
 struct ToolsHubView: View {
     @EnvironmentObject var store: DownloadStore
     @State private var query = ""
+    @State private var selectedCategory: HubCategory?
+    @State private var sortAlphabetically = false
     @State private var showingGrabber = false
     @State private var showingTorrent = false
     @State private var showingAdBlock = false
     @State private var showingFileSharing = false
     @State private var showingTerabox = false
 
-    private enum HubSheet { case grabber, torrent, adBlock, fileSharing, terabox }
-    private enum HubDestination: Hashable { case apiTester, devTools, passwords, diagnosticLog, settings(SettingsFocus?) }
+    fileprivate enum HubSheet { case grabber, torrent, adBlock, fileSharing, terabox }
+    fileprivate enum HubDestination: Hashable { case apiTester, devTools, passwords, diagnosticLog, settings(SettingsFocus?) }
 
-    private struct HubCard: Identifiable {
+    private enum HubCategory: String, CaseIterable, Identifiable {
+        case unduhan, developer, privasi, jaringan
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .unduhan: return "Unduhan"
+            case .developer: return "Developer"
+            case .privasi: return "Privasi"
+            case .jaringan: return "Jaringan"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .unduhan: return "square.and.arrow.down"
+            case .developer: return "laptopcomputer"
+            case .privasi: return "shield.fill"
+            case .jaringan: return "globe"
+            }
+        }
+    }
+
+    fileprivate struct HubCard: Identifiable {
         var id: String { title }
         let icon: String
+        let iconText: String?
         let accent: Color
         let title: String
         let subtitle: String
+        let pill: String?
+        let pillTint: Color
+        let fullWidth: Bool
         let destination: HubDestination?
         let sheet: HubSheet?
         let disabled: Bool
@@ -33,31 +67,30 @@ struct ToolsHubView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: MDMSpacing.section) {
-                Text("All tools in one place.")
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Semua perkakas dalam satu tempat • \(allCards.count) Alat")
                     .font(.subheadline)
                     .foregroundStyle(Color.mdmMuted)
-                MDMSearchField(text: $query, placeholder: "Search tools")
-                if !visible(unduhanCards).isEmpty {
-                    hubSection(title: "Downloads", cards: unduhanCards)
+                searchCapsule
+                categoryChips
+                if sections.isEmpty {
+                    MDMEmptyState(icon: "magnifyingglass", title: "Tidak ditemukan", message: "Tidak ada perkakas yang cocok dengan pencarian.")
+                        .padding(.top, 24)
+                } else {
+                    ForEach(sections, id: \.category) { section in
+                        hubSection(title: section.category.title, cards: section.cards)
+                    }
                 }
-                if !visible(developerCards).isEmpty {
-                    hubSection(title: "Developer", cards: developerCards)
-                }
-                if !visible(privacyCards).isEmpty {
-                    hubSection(title: "Privacy", cards: privacyCards)
-                }
-                if !visible(networkCards).isEmpty {
-                    hubSection(title: "Network", cards: networkCards)
-                }
-                Text("Torrent and Debrid are experimental. Network Monitor, Activity Center, and Command Palette arrive in Phase 7.")
+                Text("Torrent dan Debrid masih eksperimental. Monitor Jaringan, Pusat Aktivitas, dan Palet Perintah hadir di Fase 7.")
                     .font(.caption)
                     .foregroundStyle(Color.mdmMuted)
             }
-            .padding()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .background(Color.mdmBackground)
-        .navigationTitle("Tools")
+        .navigationTitle("Perkakas")
+        .navigationBarTitleDisplayMode(.large)
         .navigationDestination(for: HubDestination.self) { destination in
             switch destination {
             case .apiTester:
@@ -90,57 +123,179 @@ struct ToolsHubView: View {
         .sheet(isPresented: $showingTerabox) { TeraboxView() }
     }
 
+    // MARK: - Search + categories
+
+    private var searchCapsule: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(Color.mdmMuted)
+            TextField("Cari perkakas...", text: $query)
+                .font(.body)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color.mdmMuted)
+                }
+                .buttonStyle(.plain)
+            }
+            Menu {
+                Button {
+                    sortAlphabetically = false
+                    MDMHaptics.tap()
+                } label: {
+                    HStack {
+                        Text("Urutan bawaan")
+                        if !sortAlphabetically { Image(systemName: "checkmark") }
+                    }
+                }
+                Button {
+                    sortAlphabetically = true
+                    MDMHaptics.tap()
+                } label: {
+                    HStack {
+                        Text("Nama A–Z")
+                        if sortAlphabetically { Image(systemName: "checkmark") }
+                    }
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .foregroundStyle(Color.mdmAccent)
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(4)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.mdmSurface, in: Capsule())
+        .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
+    }
+
+    private var categoryChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                categoryChip(title: "Semua", icon: nil, selected: selectedCategory == nil) {
+                    selectedCategory = nil
+                }
+                ForEach(HubCategory.allCases) { category in
+                    categoryChip(title: category.title, icon: category.icon, selected: selectedCategory == category) {
+                        selectedCategory = category
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func categoryChip(title: String, icon: String?, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            MDMHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                Text(title)
+                    .font(.subheadline)
+                    .fontWeight(selected ? .semibold : .regular)
+            }
+            .foregroundStyle(selected ? .white : Color.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(selected ? Color.mdmAccent : Color.mdmSurface, in: Capsule())
+            .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: selected ? 0 : 1))
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - Cards
+
+    private struct HubSection: Identifiable {
+        var id: String { category.rawValue }
+        let category: HubCategory
+        let cards: [HubCard]
+    }
+
+    private var sections: [HubSection] {
+        let all: [(HubCategory, [HubCard])] = [
+            (.unduhan, unduhanCards),
+            (.developer, developerCards),
+            (.privasi, privacyCards),
+            (.jaringan, networkCards),
+        ]
+        return all.compactMap { category, cards in
+            guard selectedCategory == nil || selectedCategory == category else { return nil }
+            let shown = visible(cards)
+            guard !shown.isEmpty else { return nil }
+            return HubSection(category: category, cards: shown)
+        }
+    }
+
+    private var allCards: [HubCard] {
+        unduhanCards + developerCards + privacyCards + networkCards
+    }
 
     private var unduhanCards: [HubCard] {
         let storedDebrid = DebridService.allCases.filter { MDMSecrets.hasDebridKey(for: $0) }.count
+        let remoteOn = store.settings.remoteControlEnabled
         return [
-            HubCard(icon: "play.rectangle", accent: .mdmAccent, title: "Video Grabber", subtitle: "Find direct media links in a page's HTML", destination: nil, sheet: .grabber, disabled: false),
-            HubCard(icon: "icloud.and.arrow.down", accent: .mdmAccent2, title: "Terabox", subtitle: "Download video & gambar dari link berbagi Terabox, tanpa aplikasi", destination: nil, sheet: .terabox, disabled: false),
-            HubCard(icon: "magnet", accent: .mdmWarning, title: "Add Torrent", subtitle: ".torrent metadata + experimental peer download", destination: nil, sheet: .torrent, disabled: false),
-            HubCard(icon: "key.fill", accent: .mdmSuccess, title: "Debrid", subtitle: "\(storedDebrid) of 5 keys saved in Keychain", destination: .settings(.debrid), sheet: nil, disabled: false),
-            HubCard(icon: "wifi", accent: .mdmAccent2, title: "Remote Control", subtitle: store.settings.remoteControlEnabled ? "On — \(store.remoteAddress ?? "")" : "Off — set up in Settings", destination: .settings(.remote), sheet: nil, disabled: false),
+            HubCard(icon: "play.rectangle", iconText: nil, accent: .mdmAccent, title: "Video Grabber", subtitle: "Temukan link media langsung di HTML", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .grabber, disabled: false),
+            HubCard(icon: "icloud.and.arrow.down", iconText: nil, accent: .mdmAccent2, title: "Terabox", subtitle: "Unduh video & gambar dari link Terabox", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .terabox, disabled: false),
+            HubCard(icon: "magnet", iconText: nil, accent: .mdmWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", pillTint: .mdmWarning, fullWidth: false, destination: nil, sheet: .torrent, disabled: false),
+            HubCard(icon: "key.fill", iconText: nil, accent: .mdmSuccess, title: "Debrid", subtitle: "Akses premium & link debrid", pill: "\(storedDebrid) dari 5 Key", pillTint: .mdmSuccess, fullWidth: false, destination: .settings(.debrid), sheet: nil, disabled: false),
+            HubCard(icon: "wifi", iconText: nil, accent: .mdmAccent2, title: "Remote Control", subtitle: remoteOn ? "Aktif — \(store.remoteAddress ?? "")" : "Kontrol unduhan via jaringan lokal • Atur di Pengaturan", pill: remoteOn ? "Aktif" : "Mati", pillTint: remoteOn ? .mdmSuccess : .mdmMuted, fullWidth: true, destination: .settings(.remote), sheet: nil, disabled: false),
         ]
     }
 
     private var developerCards: [HubCard] {
         let hasSession = store.browserSession != nil
         return [
-            HubCard(icon: "bolt.horizontal.circle", accent: .mdmAccent, title: "API Tester", subtitle: "Compose, send, and re-run HTTP requests", destination: .apiTester, sheet: nil, disabled: false),
-            HubCard(icon: "chevron.left.forwardslash.chevron.right", accent: .mdmAccent2, title: "DevTools", subtitle: hasSession ? "Console, Elements, Network, Storage" : "Open the Browser tab first", destination: .devTools, sheet: nil, disabled: !hasSession),
-            HubCard(icon: "list.bullet.rectangle", accent: .mdmWarning, title: "Log Diagnostik", subtitle: "Baris [TB]/[DL] dari diagnostik aplikasi, dibaca di perangkat", destination: .diagnosticLog, sheet: nil, disabled: false),
+            HubCard(icon: "bolt.horizontal.circle", iconText: "HTTP", accent: .mdmAccent, title: "API Tester", subtitle: "Kirim & uji permintaan HTTP", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .apiTester, sheet: nil, disabled: false),
+            HubCard(icon: "chevron.left.forwardslash.chevron.right", iconText: nil, accent: .mdmAccent2, title: "DevTools", subtitle: hasSession ? "Konsol, elemen, jaringan & penyimpanan" : "Buka tab Browser dulu", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .devTools, sheet: nil, disabled: !hasSession),
+            HubCard(icon: "list.bullet.rectangle", iconText: nil, accent: .mdmWarning, title: "Log Diagnostik", subtitle: "Baris log [TB]/[DL] dari diagnostik aplikasi", pill: nil, pillTint: .mdmAccent, fullWidth: true, destination: .diagnosticLog, sheet: nil, disabled: false),
         ]
     }
 
     private var privacyCards: [HubCard] {
         [
-            HubCard(icon: "shield", accent: .mdmSuccess, title: "AdBlock & Extensions", subtitle: "Ghostery lists, custom filters, userscripts", destination: nil, sheet: .adBlock, disabled: false),
-            HubCard(icon: "key", accent: .mdmAccent, title: "Passwords", subtitle: "Saved logins — Face ID gated, Keychain only", destination: .passwords, sheet: nil, disabled: false),
+            HubCard(icon: "shield", iconText: nil, accent: .mdmSuccess, title: "AdBlock & Ekstensi", subtitle: "Blokir iklan & skrip pengguna", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .adBlock, disabled: false),
+            HubCard(icon: "key", iconText: nil, accent: .mdmAccent, title: "Kata Sandi", subtitle: "Simpan login • Face ID • Keychain", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .passwords, sheet: nil, disabled: false),
         ]
     }
 
     private var networkCards: [HubCard] {
-        [
-            HubCard(icon: "qrcode", accent: .mdmAccent, title: "Berbagi Berkas", subtitle: store.settings.remoteControlEnabled ? "Kode QR + alamat untuk perangkat di WiFi yang sama" : "Belum aktif — ketuk untuk mengatur", destination: nil, sheet: .fileSharing, disabled: false),
-            HubCard(icon: "network", accent: .mdmAccent2, title: "Proxy & DNS", subtitle: "In Settings — Network", destination: .settings(.network), sheet: nil, disabled: false),
+        let remoteOn = store.settings.remoteControlEnabled
+        return [
+            HubCard(icon: "qrcode", iconText: nil, accent: .mdmAccent, title: "Berbagi Berkas", subtitle: remoteOn ? "Kode QR + alamat untuk perangkat di WiFi yang sama" : "Kirim file via Wi-Fi lokal", pill: remoteOn ? "Aktif" : "Tidak Aktif", pillTint: remoteOn ? .mdmSuccess : .mdmMuted, fullWidth: false, destination: nil, sheet: .fileSharing, disabled: false),
+            HubCard(icon: "network", iconText: nil, accent: .mdmAccent2, title: "Proxy & DNS", subtitle: "Pengaturan proxy & DNS jaringan", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .settings(.network), sheet: nil, disabled: false),
         ]
     }
 
     private func visible(_ cards: [HubCard]) -> [HubCard] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return cards }
-        return cards.filter {
-            $0.title.localizedCaseInsensitiveContains(q) || $0.subtitle.localizedCaseInsensitiveContains(q)
+        var shown = cards
+        if !q.isEmpty {
+            shown = shown.filter {
+                $0.title.localizedCaseInsensitiveContains(q) || $0.subtitle.localizedCaseInsensitiveContains(q)
+            }
         }
+        if sortAlphabetically {
+            shown = shown.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        }
+        return shown
     }
 
     @ViewBuilder
     private func hubSection(title: String, cards: [HubCard]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            MDMSectionHeader(title: title)
+            Text(title)
+                .font(.title3)
+                .fontWeight(.semibold)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                ForEach(visible(cards)) { card in
+                ForEach(cards) { card in
                     cardView(card)
+                        .gridCellColumns(card.fullWidth ? 2 : 1)
                 }
             }
         }
@@ -148,7 +303,7 @@ struct ToolsHubView: View {
 
     @ViewBuilder
     private func cardView(_ card: HubCard) -> some View {
-        let label = HubCardLabel(icon: card.icon, accent: card.accent, title: card.title, subtitle: card.subtitle)
+        let label = HubCardLabel(card: card)
         if let destination = card.destination {
             NavigationLink(value: destination) { label }
                 .buttonStyle(.plain)
@@ -176,29 +331,51 @@ struct ToolsHubView: View {
 /// separate from MDMToolCard (which is a Button) so the same label can
 /// sit inside a NavigationLink without a nested button.
 private struct HubCardLabel: View {
-    var icon: String
-    var accent: Color
-    var title: String
-    var subtitle: String
+    var card: ToolsHubView.HubCard
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(accent.opacity(0.16))
-                    .frame(width: 44, height: 44)
-                Image(systemName: icon)
-                    .foregroundStyle(accent)
-                    .font(.system(size: 19, weight: .semibold))
+                Circle()
+                    .fill(card.accent.opacity(0.14))
+                    .frame(width: 48, height: 48)
+                if let iconText = card.iconText {
+                    Text(iconText)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(card.accent)
+                } else {
+                    Image(systemName: card.icon)
+                        .foregroundStyle(card.accent)
+                        .font(.system(size: 20, weight: .semibold))
+                }
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).foregroundStyle(Color.primary)
-                Text(subtitle).font(.caption).foregroundStyle(Color.mdmMuted).lineLimit(2)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(card.title)
+                        .font(.headline)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    if let pill = card.pill {
+                        Text(pill)
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(card.pillTint)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(card.pillTint.opacity(0.14), in: Capsule())
+                    }
+                }
+                Text(card.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(Color.mdmMuted)
+                    .lineLimit(2)
             }
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: MDMRadius.card))
-        .overlay(RoundedRectangle(cornerRadius: MDMRadius.card).stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
     }
 }
