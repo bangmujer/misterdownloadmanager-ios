@@ -287,46 +287,62 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if !downloadSelection.isEmpty {
-                HStack(spacing: 8) {
-                    Text("\(downloadSelection.count) dipilih")
-                        .font(.footnote).fontWeight(.semibold)
-                        .foregroundStyle(Color.mdmMuted)
-                        .lineLimit(1)
-                    Spacer()
-                    Button {
-                        downloadSelection = Set(store.filteredItems().map(\.id))
-                    } label: {
-                        Label("Pilih Semua", systemImage: "checkmark.circle")
-                            .font(.subheadline).fontWeight(.semibold)
-                            .padding(.horizontal, 10).padding(.vertical, 8)
-                            .background(Color.mdmSurfaceMuted, in: Capsule())
+                // Opsi E (lembar aksi bawah): lembar selebar layar yang
+                // menempel di tepi bawah — pegangan, baris jumlah +
+                // Pilih Semua, lalu tombol Hapus lebar penuh + Batal.
+                // Perilaku sama persis dengan bilah sebelumnya: Hapus
+                // membuka konfirmasi yang sama, Batal mengosongkan
+                // pilihan, Pilih Semua menandai semua hasil filter.
+                VStack(spacing: 12) {
+                    Capsule()
+                        .fill(Color.mdmBorder)
+                        .frame(width: 36, height: 4)
+                    HStack {
+                        Text("\(downloadSelection.count) item dipilih")
+                            .font(.headline)
+                            .lineLimit(1)
+                        Spacer()
+                        Button {
+                            downloadSelection = Set(store.filteredItems().map(\.id))
+                        } label: {
+                            Text("Pilih Semua")
+                                .font(.subheadline).fontWeight(.semibold)
+                                .foregroundStyle(Color.mdmAccent)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    Button(role: .destructive) { confirmDeleteMany = downloadSelection } label: {
-                        Label("Hapus", systemImage: "trash")
-                            .font(.subheadline).fontWeight(.semibold)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Color.mdmError, in: Capsule())
-                            .foregroundStyle(.white)
+                    HStack(spacing: 8) {
+                        Button(role: .destructive) { confirmDeleteMany = downloadSelection } label: {
+                            Label("Hapus \(downloadSelection.count) Item", systemImage: "trash")
+                                .font(.subheadline).fontWeight(.semibold)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(Color.mdmError, in: RoundedRectangle(cornerRadius: 14))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            downloadSelection.removeAll()
+                        } label: {
+                            Text("Batal")
+                                .font(.subheadline).fontWeight(.semibold)
+                                .padding(.horizontal, 18).padding(.vertical, 13)
+                                .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    Button {
-                        downloadSelection.removeAll()
-                    } label: {
-                        Label("Batal", systemImage: "xmark")
-                            .font(.subheadline).fontWeight(.semibold)
-                            .padding(.horizontal, 10).padding(.vertical, 8)
-                            .background(Color.mdmSurfaceMuted, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
-                .shadow(radius: 8)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+                .background(Color.mdmSurface)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.mdmBorder)
+                        .frame(height: 1)
+                }
+                .shadow(color: .black.opacity(0.08), radius: 12, y: -4)
             }
         }
     }
@@ -362,14 +378,20 @@ struct DownloadSelectionMark: View {
             Circle()
                 .fill(selected ? Color.mdmAccent : Color.clear)
             Circle()
-                .strokeBorder(selected ? Color.mdmAccent : Color.mdmBorder, lineWidth: 2)
+                .strokeBorder(selected ? Color.mdmAccent : Color.mdmBorder, lineWidth: 2.5)
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.white)
             }
         }
-        .frame(width: 28, height: 28)
+        .frame(width: 30, height: 30)
+        .overlay {
+            // Cincin halo di sekeliling tanda yang aktif (Opsi C/E).
+            Circle()
+                .strokeBorder(Color.mdmAccent.opacity(selected ? 0.22 : 0), lineWidth: 4)
+                .frame(width: 38, height: 38)
+        }
         .scaleEffect(selected ? 1.0 : 0.9)
         .animation(.snappy(duration: 0.25), value: selected)
     }
