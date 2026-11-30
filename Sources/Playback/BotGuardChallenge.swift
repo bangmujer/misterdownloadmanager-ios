@@ -192,14 +192,27 @@ public struct WebAntiAbuseClient: Sendable {
     /// instead of reusing a captured value.
     private static let apiKey = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
 
-    public init() {}
+    /// An API key extracted from the current player script, when
+    /// available. Nil falls back to the specified key below.
+    private let apiKeyOverride: String?
+
+    public init(apiKey: String? = nil) {
+        self.apiKeyOverride = apiKey
+    }
+
+    /// The key actually sent: the extracted one when present, else
+    /// the specified fallback.
+    private var resolvedApiKey: String { apiKeyOverride ?? Self.apiKey }
 
     /// Langkah 1: fetch a BotGuard challenge. When the challenge
     /// carries no inline interpreter script but has an
     /// `interpreterUrl`, the script is fetched and filled in.
-    public func createChallenge() async throws -> BotGuardChallenge {
+    /// The `Create` body is `[requestKey]` — the WebPo request key
+    /// from the current player script. Sending the `/att/get`
+    /// engagement type here made the server answer INVALID_ARGUMENT.
+    public func createChallenge(requestKey: String) async throws -> BotGuardChallenge {
         let step = "Langkah 1 (challenge)"
-        let data = try await post(path: "Create", body: ["ENGAGEMENT_TYPE_UNBOUND"], step: step)
+        let data = try await post(path: "Create", body: [requestKey], step: step)
         var challenge = try BotGuardChallengeParser.parse(data: data)
         if challenge.interpreterJavascript.isEmpty, let urlString = challenge.interpreterUrl {
             let script = try await fetchInterpreterScript(urlString: urlString, step: step)
@@ -209,7 +222,8 @@ public struct WebAntiAbuseClient: Sendable {
     }
 
     /// Langkah 5: trade a `botguardResponse` for an integrity token.
-    /// `requestKey` is `"ENGAGEMENT_TYPE_UNBOUND"` per the protocol.
+    /// `requestKey` is the WebPo request key from the current player
+    /// script (the same value sent to `Create`).
     public func generateIntegrityToken(requestKey: String, botguardResponse: String) async throws -> IntegrityToken {
         let step = "Langkah 5 (GenerateIT)"
         let data = try await post(path: "GenerateIT", body: [requestKey, botguardResponse], step: step)
@@ -245,7 +259,7 @@ public struct WebAntiAbuseClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json+protobuf", forHTTPHeaderField: "content-type")
-        request.setValue(Self.apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.setValue(resolvedApiKey, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("grpc-web-javascript/0.1", forHTTPHeaderField: "x-user-agent")
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "origin")
         request.setValue("https://www.youtube.com/", forHTTPHeaderField: "referer")

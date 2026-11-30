@@ -69,6 +69,15 @@ final class PoTokenServiceTests: XCTestCase {
         XCTAssertEqual(stub.attestCount, 2, "Setelah TTL lewat harus attest ulang.")
     }
 
+    func testAttestReceivesRequestedVideoID() async throws {
+        let clock = ManualClock(Date())
+        let stub = StubAttestor(validUntil: clock.now.addingTimeInterval(100))
+        let service = PoTokenService(attestor: stub, clock: clock.asClosure())
+
+        _ = try await service.token(for: "vid-abc")
+        XCTAssertEqual(stub.attestVideoIDs, ["vid-abc"], "Attestor harus menerima videoID yang diminta untuk ekstraksi WebPo.")
+    }
+
     func testConcurrentCallsAttestOnce() async throws {
         let clock = ManualClock(Date())
         let stub = StubAttestor(validUntil: clock.now.addingTimeInterval(100))
@@ -275,6 +284,7 @@ private final class ManualClock: Sendable {
 private final class StubAttestor: PoTokenAttesting {
     private struct State {
         var attestCount = 0
+        var attestVideoIDs: [String] = []
         var mintResults: [String] = []
         var validUntil: Date = .distantFuture
         var failAttest = false
@@ -291,9 +301,12 @@ private final class StubAttestor: PoTokenAttesting {
 
     var attestCount: Int { state.withLock { $0.attestCount } }
 
-    func attest() async throws -> PoTokenMinter {
+    var attestVideoIDs: [String] { state.withLock { $0.attestVideoIDs } }
+
+    func attest(for videoId: String) async throws -> PoTokenMinter {
         let shouldFail = state.withLock { state -> Bool in
             state.attestCount += 1
+            state.attestVideoIDs.append(videoId)
             return state.failAttest
         }
         if shouldFail { throw PoTokenError.timeout(step: "Langkah 1 (challenge)") }

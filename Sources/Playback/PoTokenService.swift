@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import WebKit
+import YouTubeKit
 
 /// YouTube PO-token (Proof of Origin) service.
 ///
@@ -15,8 +16,9 @@ import WebKit
 /// reused across videos. The expensive attestation is cached and
 /// reused; the cheap mint runs per video.
 ///
-/// No JSContext is used (the runtime is a `WKWebView`), no token is
-/// ever written to disk, and there are no third-party dependencies.
+/// No JSContext is used (the runtime is a `WKWebView`) and no token is
+/// ever written to disk. The WebPo `apiKey`/`requestKey` come from
+/// YouTubeKit's extraction over the current player script.
 public actor PoTokenService {
 
     /// The single service instance used by the download paths. The
@@ -53,7 +55,7 @@ public actor PoTokenService {
         if let until = cooldownUntil, until > clock() {
             throw PoTokenError.notAttested(step: cooldownStep)
         }
-        let current = try await minterForUse()
+        let current = try await minterForUse(for: videoId)
         do {
             return try await mintOnce(current, videoId: videoId)
         } catch {
@@ -91,10 +93,10 @@ public actor PoTokenService {
     /// Returns a usable minter: the cached one inside its TTL, the
     /// in-flight attestation when one is already running, or a fresh
     /// attestation. A failed attestation arms the cooldown.
-    private func minterForUse() async throws -> PoTokenMinter {
+    private func minterForUse(for videoId: String) async throws -> PoTokenMinter {
         if let current = minter, current.validUntil > clock() { return current }
         if let running = inFlight { return try await running.value }
-        let task = Task<PoTokenMinter, Error> { try await self.attestWithTimeout() }
+        let task = Task<PoTokenMinter, Error> { try await self.attestWithTimeout(for: videoId) }
         inFlight = task
         defer { inFlight = nil }
         do {
@@ -131,9 +133,9 @@ public actor PoTokenService {
         return token
     }
 
-    private func attestWithTimeout() async throws -> PoTokenMinter {
+    private func attestWithTimeout(for videoId: String) async throws -> PoTokenMinter {
         try await withStepTimeout(seconds: 30, step: "Langkah 1-6 (attestation)") {
-            try await self.attestor.attest()
+            try await self.attestor.attest(for: videoId)
         }
     }
 
@@ -177,9 +179,10 @@ public struct PoTokenMinter: Sendable {
 
 /// Something that can run the full BotGuard attestation and hand back
 /// a minter. The live implementation drives a hidden `WKWebView`;
-/// tests substitute a stub.
+/// tests substitute a stub. The video ID selects the player script
+/// the WebPo values are extracted from.
 public protocol PoTokenAttesting: Sendable {
-    func attest() async throws -> PoTokenMinter
+    func attest(for videoId: String) async throws -> PoTokenMinter
 }
 
 /// Runs one step with a time budget. The loser is cancelled; the
@@ -233,10 +236,15 @@ func jsStringLiteral(_ value: String) -> String {
 public struct LivePoTokenAttestor: PoTokenAttesting {
     public init() {}
 
-    public func attest() async throws -> PoTokenMinter {
-        let client = WebAntiAbuseClient()
+    public func attest(for videoId: String) async throws -> PoTokenMinter {
+        // Langkah 0: WebPo values from the CURRENT player script
+        // (YouTubeKit extracts them while building the decipher
+        // Player). Only lengths are logged, never the values.
+        let webPo = try await Self.webPoConfiguration(for: videoId)
+        MDMLog("[PO] webpo ok apiKeyLen=\(webPo.apiKey.count) requestKeyLen=\(webPo.requestKey.count)")
+        let client = WebAntiAbuseClient(apiKey: webPo.apiKey)
         // Langkah 1: challenge (challenge + interpreter script).
-        let challenge = try await client.createChallenge()
+        let challenge = try await client.createChallenge(requestKey: webPo.requestKey)
         MDMLog("[PO] challenge ok programLen=\(challenge.program.count) globalNameLen=\(challenge.globalName.count)")
         // Langkah 2-4: runtime, program, snapshot.
         let runner = await PoTokenWebViewRunner()
@@ -246,7 +254,7 @@ public struct LivePoTokenAttestor: PoTokenAttesting {
         let botguardResponse = try await runner.snapshot()
         // Langkah 5: integrity token.
         let integrity = try await client.generateIntegrityToken(
-            requestKey: "ENGAGEMENT_TYPE_UNBOUND",
+            requestKey: webPo.requestKey,
             botguardResponse: botguardResponse
         )
         guard !integrity.token.isEmpty else {
@@ -262,6 +270,26 @@ public struct LivePoTokenAttestor: PoTokenAttesting {
             fallback: integrity.websafeFallbackToken.isEmpty ? nil : integrity.websafeFallbackToken,
             release: { await runner.dispose() }
         )
+    }
+
+    /// The WebPo configuration for the player script YouTube
+    /// currently serves for this video. Throws a typed error when
+    /// the player fetch fails or the script carries no WebPo values.
+    private static func webPoConfiguration(for videoId: String) async throws -> PlayerProcessing.WebPoConfiguration {
+        let step = "Langkah 1 (challenge)"
+        do {
+            let model = YouTubeModel()
+            let video = YTVideo(videoId: videoId)
+            let pre = try await video.fetchStreamingInfosThrowing(youtubeModel: model, useCookies: nil)
+            guard let config = pre.player?.webPoConfiguration else {
+                throw PoTokenError.badResponse(step: step, detail: "webPoConfiguration tidak ditemukan di player JS")
+            }
+            return config
+        } catch let error as PoTokenError {
+            throw error
+        } catch {
+            throw PoTokenError.badResponse(step: step, detail: "gagal memuat player JS")
+        }
     }
 }
 
