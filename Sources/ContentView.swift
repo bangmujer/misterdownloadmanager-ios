@@ -384,19 +384,19 @@ struct DownloadSelectionMark: View {
             Circle()
                 .fill(selected ? Color.mdmAccent : Color.clear)
             Circle()
-                .strokeBorder(selected ? Color.mdmAccent : Color.mdmBorder, lineWidth: 2.5)
+                .strokeBorder(selected ? Color.mdmAccent : Color.mdmBorder, lineWidth: 2)
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.white)
             }
         }
-        .frame(width: 30, height: 30)
+        .frame(width: 24, height: 24)
         .overlay {
-            // Cincin halo di sekeliling tanda yang aktif (Opsi C/E).
+            // Cincin halo tipis di sekeliling tanda yang aktif (Opsi C/E).
             Circle()
-                .strokeBorder(Color.mdmAccent.opacity(selected ? 0.22 : 0), lineWidth: 4)
-                .frame(width: 38, height: 38)
+                .strokeBorder(Color.mdmAccent.opacity(selected ? 0.20 : 0), lineWidth: 3)
+                .frame(width: 30, height: 30)
         }
         .scaleEffect(selected ? 1.0 : 0.9)
         .animation(.snappy(duration: 0.25), value: selected)

@@ -86,11 +86,15 @@ public enum BotGuardChallengeParser {
             return try challengeFromObject(object, step: step)
         }
         guard array.count >= 2,
-              let messageId = array[0] as? String,
-              let scrambled = array[1] as? String else {
+              let scrambled = array[1] as? String, !scrambled.isEmpty else {
             MDMLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
             throw PoTokenError.badResponse(step: step, detail: "bentuk respons tidak dikenal")
         }
+        // The outer first element is the messageId when present, but
+        // the server may send null there ([null, "<scrambled>"], seen
+        // on device in .202, 108041 bytes): the id then lives at
+        // index 0 of the descrambled positional array.
+        let outerMessageId = (array[0] as? String) ?? ""
         let json = try descramble(scrambled)
         guard let jsonData = json.data(using: .utf8) else {
             throw PoTokenError.badResponse(step: step, detail: "hasil descramble bukan UTF-8")
@@ -103,6 +107,10 @@ public enum BotGuardChallengeParser {
         }
         guard let fields = inner as? [Any], fields.count >= 6 else {
             throw PoTokenError.badResponse(step: step, detail: "array challenge kurang dari 6 elemen")
+        }
+        let messageId = outerMessageId.isEmpty ? (firstString(fields[0]) ?? "") : outerMessageId
+        guard !messageId.isEmpty else {
+            throw PoTokenError.badResponse(step: step, detail: "messageId kosong")
         }
         return try challengeFromPositional(fields, messageId: messageId, step: step)
     }
