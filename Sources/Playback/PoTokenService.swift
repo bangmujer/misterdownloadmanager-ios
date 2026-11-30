@@ -411,16 +411,13 @@ final class PoTokenWebViewRunner {
         guard let webView else {
             throw PoTokenError.notAttested(step: "Langkah 2 (runtime)")
         }
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Any, Error>) in
-            webView.callAsyncJavaScript(script) { result in
-                switch result {
-                case .success(let value):
-                    continuation.resume(returning: value)
-                case .failure(let error):
-                    continuation.resume(throwing: error)
-                }
-            }
+        // SDK Xcode 26: callAsyncJavaScript is async/await only, takes
+        // no completion handler, and requires contentWorld explicitly.
+        // It awaits a promise returned by the script.
+        guard let value = try await webView.callAsyncJavaScript(script, contentWorld: .page) else {
+            throw PoTokenError.notAttested(step: "Langkah 2 (runtime)")
         }
+        return value
     }
 
     /// Runs a step, converting untyped failures (WebKit/NSError)
