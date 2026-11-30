@@ -86,7 +86,8 @@ struct ToolsHubView: View {
                     .foregroundStyle(Color.mdmMuted)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 36)
         }
         .background(Color.mdmBackground)
         .navigationTitle("Perkakas")
@@ -242,8 +243,8 @@ struct ToolsHubView: View {
         return [
             HubCard(icon: "play.rectangle", iconText: nil, accent: .mdmAccent, title: "Video Grabber", subtitle: "Temukan link media langsung di HTML", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .grabber, disabled: false),
             HubCard(icon: "icloud.and.arrow.down", iconText: nil, accent: .mdmAccent2, title: "Terabox", subtitle: "Unduh video & gambar dari link Terabox", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .terabox, disabled: false),
-            HubCard(icon: "magnet", iconText: nil, accent: .mdmWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", pillTint: .mdmWarning, fullWidth: false, destination: nil, sheet: .torrent, disabled: false),
-            HubCard(icon: "key.fill", iconText: nil, accent: .mdmSuccess, title: "Debrid", subtitle: "Akses premium & link debrid", pill: "\(storedDebrid) dari 5 Key", pillTint: .mdmSuccess, fullWidth: false, destination: .settings(.debrid), sheet: nil, disabled: false),
+            HubCard(icon: "magnet.fill", iconText: nil, accent: .mdmWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", pillTint: .mdmWarning, fullWidth: false, destination: nil, sheet: .torrent, disabled: false),
+            HubCard(icon: "key.fill", iconText: nil, accent: .mdmSuccess, title: "Debrid", subtitle: "Akses premium & link debrid", pill: "\(storedDebrid)/5 Key", pillTint: .mdmSuccess, fullWidth: false, destination: .settings(.debrid), sheet: nil, disabled: false),
             HubCard(icon: "wifi", iconText: nil, accent: .mdmAccent2, title: "Remote Control", subtitle: remoteOn ? "Aktif — \(store.remoteAddress ?? "")" : "Kontrol unduhan via jaringan lokal • Atur di Pengaturan", pill: remoteOn ? "Aktif" : "Mati", pillTint: remoteOn ? .mdmSuccess : .mdmMuted, fullWidth: true, destination: .settings(.remote), sheet: nil, disabled: false),
         ]
     }
@@ -267,7 +268,9 @@ struct ToolsHubView: View {
     private var networkCards: [HubCard] {
         let remoteOn = store.settings.remoteControlEnabled
         return [
-            HubCard(icon: "qrcode", iconText: nil, accent: .mdmAccent, title: "Berbagi Berkas", subtitle: remoteOn ? "Kode QR + alamat untuk perangkat di WiFi yang sama" : "Kirim file via Wi-Fi lokal", pill: remoteOn ? "Aktif" : "Tidak Aktif", pillTint: remoteOn ? .mdmSuccess : .mdmMuted, fullWidth: false, destination: nil, sheet: .fileSharing, disabled: false),
+            // Tanpa pil: judul + pil tidak muat sebaris di kartu
+            // setengah lebar; keadaan dibawa subjudul ("Belum aktif").
+            HubCard(icon: "qrcode", iconText: nil, accent: .mdmAccent, title: "Berbagi Berkas", subtitle: remoteOn ? "Kode QR + alamat untuk perangkat di WiFi yang sama" : "Belum aktif — kirim file via Wi-Fi lokal", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .fileSharing, disabled: false),
             HubCard(icon: "network", iconText: nil, accent: .mdmAccent2, title: "Proxy & DNS", subtitle: "Pengaturan proxy & DNS jaringan", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .settings(.network), sheet: nil, disabled: false),
         ]
     }
@@ -292,11 +295,18 @@ struct ToolsHubView: View {
             Text(title)
                 .font(.title3)
                 .fontWeight(.semibold)
+            // Grid 2 kolom untuk kartu biasa; kartu fullWidth
+            // (Remote Control, Log Diagnostik — keduanya terakhir di
+            // bagiannya) dirender sebagai baris sendiri. gridCellColumns
+            // tidak jalan di perangkat (.102: Remote tampil setengah
+            // lebar), jadi spanning grid tidak dipakai lagi.
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                ForEach(cards) { card in
+                ForEach(cards.filter { !$0.fullWidth }) { card in
                     cardView(card)
-                        .gridCellColumns(card.fullWidth ? 2 : 1)
                 }
+            }
+            ForEach(cards.filter(\.fullWidth)) { card in
+                cardView(card)
             }
         }
     }
@@ -334,25 +344,25 @@ private struct HubCardLabel: View {
     var card: ToolsHubView.HubCard
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 10) {
             ZStack {
                 Circle()
                     .fill(card.accent.opacity(0.14))
-                    .frame(width: 48, height: 48)
+                    .frame(width: 40, height: 40)
                 if let iconText = card.iconText {
                     Text(iconText)
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(card.accent)
                 } else {
                     Image(systemName: card.icon)
                         .foregroundStyle(card.accent)
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(card.title)
-                        .font(.headline)
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     if let pill = card.pill {
@@ -360,6 +370,11 @@ private struct HubCardLabel: View {
                             .font(.caption2)
                             .fontWeight(.semibold)
                             .foregroundStyle(card.pillTint)
+                            // Pil tidak boleh melipat: di .102 pil
+                            // "0 dari 5 Key" melipat jadi 4 baris dan
+                            // membuat kartunya jauh lebih tinggi.
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(card.pillTint.opacity(0.14), in: Capsule())
@@ -370,12 +385,14 @@ private struct HubCardLabel: View {
                     .foregroundStyle(Color.mdmMuted)
                     .lineLimit(2)
             }
-            .padding(.top, 2)
+            .padding(.top, 1)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+        // Isi tinggi baris grid: semua kartu sebaris sama tinggi,
+        // tidak lagi zig-zag (tengah-bawah) seperti di .102.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(12)
+        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmBorder, lineWidth: 1))
         .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
     }
 }
