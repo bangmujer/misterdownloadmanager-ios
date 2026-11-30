@@ -4799,6 +4799,9 @@ struct BrowserView: View {
                 if let tab = session.selectedTab, let code = tab.loadErrorCode {
                     loadErrorBanner(tab: tab, code: code)
                 }
+                if !addressSuggestions.isEmpty {
+                    addressSuggestionList
+                }
                 floatingNavBar
             }
             // Lift the chrome above the tab bar by the real bottom
@@ -5292,6 +5295,108 @@ struct BrowserView: View {
         session.navigateSelected(to: url)
         addressDraft = collapsedAddressText(for: url.absoluteString)
     }
+
+    /// One row of the address-pill suggestion list: a bookmark, a
+    /// history entry, or a direct host typed by the user.
+    private struct AddressSuggestion: Identifiable {
+        var id: String { urlString }
+        var title: String
+        var urlString: String
+        var isBookmark: Bool
+    }
+
+    /// Matches for what is typed in the address pill, across every
+    /// site: a direct host ("github.com"), a bare host name matched
+    /// against visited hosts ("github" finds github.com), then
+    /// bookmarks, then history most-recent-first. Nothing is faked:
+    /// every row is a real bookmark, a real visited page, or the
+    /// host the user literally typed.
+    private var addressSuggestions: [AddressSuggestion] {
+        guard isEditingAddress else { return [] }
+        let q = addressDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2 else { return [] }
+        let query = q.lowercased()
+        let currentURL = session.selectedTab?.urlString ?? ""
+        var out: [AddressSuggestion] = []
+        var seen = Set<String>()
+        func append(_ title: String, _ url: String, bookmark: Bool) {
+            guard url != currentURL, !seen.contains(url) else { return }
+            seen.insert(url)
+            out.append(AddressSuggestion(title: title, urlString: url, isBookmark: bookmark))
+        }
+        if !q.contains(" ") {
+            if q.contains(".") {
+                let lower = q.lowercased()
+                let normalized = (lower.hasPrefix("http://") || lower.hasPrefix("https://")) ? q : "https://" + q
+                if let url = URL(string: normalized), url.host != nil {
+                    append(q, normalized, bookmark: false)
+                }
+            } else {
+                // Bare name: "github" matches the visited host github.com.
+                let candidates = store.browserSettings.bookmarks.map { ($0.title, $0.urlString) }
+                    + store.browserHistory.map { ($0.title, $0.urlString) }
+                for (title, url) in candidates {
+                    guard let host = URL(string: url)?.host?.lowercased() else { continue }
+                    let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                    let label = bare.split(separator: ".").first.map(String.init) ?? ""
+                    if label == query || label.hasPrefix(query) {
+                        append(title.isEmpty ? host : title, url, bookmark: false)
+                    }
+                    if out.count >= 8 { break }
+                }
+            }
+        }
+        for mark in store.browserSettings.bookmarks {
+            if mark.title.lowercased().contains(query) || mark.urlString.lowercased().contains(query) {
+                append(mark.title, mark.urlString, bookmark: true)
+            }
+            if out.count >= 8 { break }
+        }
+        for entry in store.browserHistory.reversed() {
+            if entry.title.lowercased().contains(query) || entry.urlString.lowercased().contains(query) {
+                let title = entry.title.isEmpty ? (URL(string: entry.urlString)?.host ?? entry.urlString) : entry.title
+                append(title, entry.urlString, bookmark: false)
+            }
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+
+    private var addressSuggestionList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(addressSuggestions.enumerated()), id: \.element.id) { index, suggestion in
+                Button {
+                    addressFocused = false
+                    isEditingAddress = false
+                    if let url = URL(string: suggestion.urlString) {
+                        session.navigateSelected(to: url)
+                        addressDraft = collapsedAddressText(for: suggestion.urlString)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        FaviconView(host: URL(string: suggestion.urlString)?.host ?? "", size: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(suggestion.title).font(.subheadline).lineLimit(1)
+                            Text(suggestion.urlString).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: suggestion.isBookmark ? "bookmark.fill" : "clock")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                }
+                .buttonStyle(.plain)
+                if index < addressSuggestions.count - 1 {
+                    Divider().padding(.leading, 46)
+                }
+            }
+        }
+        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mdmBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        .padding(.horizontal, 12)
+    }
+
 
     /// www-insensitive host-list match (www.contoh.com == contoh.com,
     /// subdomains of a listed host match too).
@@ -5938,6 +6043,9 @@ struct StartPageView: View {
     @State private var query = ""
     @State private var showingAddBookmark = false
     @FocusState private var searchFocused: Bool
+    @State private var editingFavorites = false
+    @State private var showingVoiceSearch = false
+    @State private var showingQRScanner = false
 
     var body: some View {
         ScrollView {
@@ -5951,35 +6059,78 @@ struct StartPageView: View {
                         .background(.ultraThinMaterial, in: Capsule())
                         .padding(.horizontal, 20)
                 }
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Cari dengan \(store.browserSettings.searchEngine) atau masukkan alamat", text: $query)
-                        .focused($searchFocused)
-                        .autocapitalization(.none).autocorrectionDisabled()
-                        .onSubmit { submitSearch() }
-                        .submitLabel(.search)
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Cari dengan \(store.browserSettings.searchEngine)…", text: $query)
+                            .focused($searchFocused)
+                            .autocapitalization(.none).autocorrectionDisabled()
+                            .onSubmit { submitSearch() }
+                            .submitLabel(.search)
+                        if !query.isEmpty {
+                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        }
+                        Button { showingVoiceSearch = true } label: {
+                            Image(systemName: "mic.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        Button { pasteLink() } label: {
+                            Label("Paste Link", systemImage: "doc.on.clipboard")
+                                .font(.subheadline)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Color.mdmSurfaceMuted, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Button { showingQRScanner = true } label: {
+                            Image(systemName: "qrcode.viewfinder").foregroundStyle(.primary)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 13)
+                    .background(Color.mdmSurface, in: Capsule())
+                    .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                    Label("Tempel link unduhan untuk langsung deteksi video/file", systemImage: "lightbulb")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 13)
+                        .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 16))
                 }
-                .padding(.horizontal, 16).padding(.vertical, 13)
-                .background(.ultraThinMaterial, in: Capsule())
-                .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
                 .padding(.horizontal, 20)
 
                 VStack(alignment: .leading, spacing: 12) {
-                    MDMSectionHeader(title: "Favorit")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 16)], spacing: 18) {
+                    HStack {
+                        Text("Situs Favorit").font(.title3.weight(.semibold))
+                        Spacer()
+                        Button(editingFavorites ? "Selesai" : "Edit") { editingFavorites.toggle() }
+                            .foregroundStyle(Color.mdmAccent)
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 18) {
                         ForEach(store.browserSettings.bookmarks) { mark in
                             Button {
-                                if let url = URL(string: mark.urlString) { session.navigateSelected(to: url) }
+                                if !editingFavorites, let url = URL(string: mark.urlString) { session.navigateSelected(to: url) }
                             } label: {
                                 VStack(spacing: 6) {
-                                    FaviconView(host: URL(string: mark.urlString)?.host ?? "", size: 44)
-                                        .padding(10)
-                                        .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 14))
-                                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.mdmBorder, lineWidth: 1))
-                                    Text(mark.title).font(.caption).lineLimit(1)
+                                    ZStack(alignment: .topTrailing) {
+                                        FaviconView(host: URL(string: mark.urlString)?.host ?? "", size: 54)
+                                            .padding(11)
+                                            .frame(width: 76, height: 76)
+                                            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 18))
+                                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmBorder, lineWidth: 1))
+                                        if editingFavorites {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.body)
+                                                .foregroundStyle(.red)
+                                                .background(Color.mdmSurface, in: Circle())
+                                                .offset(x: 7, y: -7)
+                                                .highPriorityGesture(TapGesture().onEnded {
+                                                    store.browserSettings.bookmarks.removeAll { $0.id == mark.id }
+                                                    store.saveBrowserSettings()
+                                                })
+                                        }
+                                    }
+                                    Text(mark.title).font(.subheadline).lineLimit(1)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -5993,10 +6144,12 @@ struct StartPageView: View {
                         Button { showingAddBookmark = true } label: {
                             VStack(spacing: 6) {
                                 Image(systemName: "plus")
-                                    .font(.title3)
-                                    .frame(width: 44, height: 44)
-                                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-                                Text("Tambah").font(.caption)
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(Color.mdmAccent)
+                                    .frame(width: 76, height: 76)
+                                    .background(Color.mdmAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+                                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmAccent.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                                Text("Tambah").font(.subheadline)
                             }
                         }
                         .buttonStyle(.plain)
@@ -6004,45 +6157,54 @@ struct StartPageView: View {
                 }
                 .padding(.horizontal, 20)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("Laporan Privasi", systemImage: "shield.fill").font(.headline)
-                    let settings = store.browserSettings
-                    let active = (settings.adBlockEnabled ? AdBlockRules.builtinPatterns.count : 0)
-                        + (settings.customAdBlockEnabled ? settings.customBlockFilters.count : 0)
+                let settings = store.browserSettings
+                let adBlockOn = settings.adBlockEnabled || settings.customAdBlockEnabled
+                let activeRules = (settings.adBlockEnabled ? AdBlockRules.builtinPatterns.count : 0)
+                    + (settings.customAdBlockEnabled ? settings.customBlockFilters.count : 0)
+                let enabledExtensions = settings.extensions.filter { $0.enabled }.count
+                VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Text("AdBlock")
+                        Image(systemName: "shield.fill").foregroundStyle(Color.mdmAccent)
+                        Text("Laporan Privasi & Proteksi").font(.headline)
                         Spacer()
-                        Text(settings.adBlockEnabled || settings.customAdBlockEnabled ? "Aktif · \(active) aturan" : "Nonaktif")
-                            .foregroundStyle(.secondary)
-                    }.font(.subheadline)
-                    HStack {
-                        Text("Ekstensi aktif")
-                        Spacer()
-                        Text("\(settings.extensions.filter { $0.enabled }.count) dari \(settings.extensions.count)")
-                            .foregroundStyle(.secondary)
-                    }.font(.subheadline)
-                    HStack {
-                        Text("Mesin pencari")
-                        Spacer()
-                        Text(settings.searchEngine).foregroundStyle(.secondary)
-                    }.font(.subheadline)
-                    Button("Kelola AdBlock & ekstensi…") { onOpenShield() }
-                        .font(.subheadline)
+                        Button { onOpenShield() } label: {
+                            HStack(spacing: 4) {
+                                Text("Kelola")
+                                Image(systemName: "arrow.right")
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(Color.mdmAccent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(16)
+                    Divider()
+                    privacyRow(title: "AdBlock & Tracker", pill: adBlockOn ? "Aktif • \(activeRules) aturan" : "Nonaktif", active: adBlockOn)
+                    Divider()
+                    privacyRow(title: "Ekstensi Aktif", pill: "\(enabledExtensions) dari \(settings.extensions.count) Aktif", active: enabledExtensions > 0)
+                    Divider()
+                    privacyRow(title: "Mesin Pencari", pill: settings.searchEngine + (settings.searchEngine == "Google" ? " (Default)" : ""), active: false)
+                    Divider()
+                    privacyRow(title: "Media Detector AI", pill: settings.mediaDetectionEnabled ? "Siap Unduh • Auto-Grab" : "Nonaktif", active: settings.mediaDetectionEnabled)
+                    Divider()
+                    Label("Mode samaran / tab privat tidak menyimpan riwayat & cookie.", systemImage: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.mdmSurfaceMuted)
                 }
-                .padding(16)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
                 .padding(.horizontal, 20)
-
-                Text("Tab privat (samaran) tidak menyimpan riwayat, cookie, atau cache. Buka lewat pengalih tab di bawah.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
                 Spacer().frame(height: 20)
             }
             .padding(.top, 12)
         }
         .background(Color(.systemBackground))
         .sheet(isPresented: $showingAddBookmark) { AddBookmarkView() }
+        .sheet(isPresented: $showingVoiceSearch) { VoiceSearchSheet { text in query = text; submitSearch() } }
+        .sheet(isPresented: $showingQRScanner) { QRScannerView { code in handlePastedOrScannedText(code) } }
     }
 
     private func submitSearch() {
@@ -6050,7 +6212,96 @@ struct StartPageView: View {
         searchFocused = false
         session.navigateSelected(to: url)
     }
+
+    private func pasteLink() {
+        guard let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return }
+        handlePastedOrScannedText(text)
+    }
+
+    /// A pasted or scanned link opens straight in the tab (the
+    /// browser's download capture and media scan run on it, as the
+    /// hint under the search bar promises); other text lands in the
+    /// search field for the user to review and submit.
+    private func handlePastedOrScannedText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let lower = trimmed.lowercased()
+        let looksLikeURL = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+            || (!trimmed.contains(" ") && trimmed.contains("."))
+        if looksLikeURL {
+            let normalized = (lower.hasPrefix("http://") || lower.hasPrefix("https://")) ? trimmed : "https://" + trimmed
+            if let url = URL(string: normalized) {
+                query = ""
+                session.navigateSelected(to: url)
+                return
+            }
+        }
+        query = trimmed
+        searchFocused = true
+    }
+
+    private func privacyRow(title: String, pill: String, active: Bool) -> some View {
+        HStack {
+            Text(title).font(.subheadline)
+            Spacer()
+            Text(pill)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(active ? Color.green.opacity(0.13) : Color.mdmSurfaceMuted, in: Capsule())
+                .foregroundStyle(active ? Color.green : Color.secondary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
 }
+
+/// Voice search for the start page mic button: live Indonesian
+/// transcription flows into the search field; tapping Cari submits it.
+struct VoiceSearchSheet: View {
+    var onSearch: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var transcriber = SpeechTranscriber()
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("Pencarian Suara").font(.headline)
+            Image(systemName: transcriber.isRecording ? "mic.fill" : "mic.slash.fill")
+                .font(.largeTitle)
+                .foregroundStyle(transcriber.isRecording ? Color.mdmAccent : Color.secondary)
+                .frame(width: 72, height: 72)
+                .background(Color.mdmSurfaceMuted, in: Circle())
+            Text(transcriber.liveText.isEmpty ? "Bicara sekarang…" : transcriber.liveText)
+                .font(.title3)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            if let errorMessage = transcriber.errorMessage {
+                Text(errorMessage)
+                    .font(.footnote).foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            HStack(spacing: 12) {
+                Button("Batal") { transcriber.stop(); dismiss() }
+                    .buttonStyle(.bordered)
+                Button(transcriber.isRecording ? "Berhenti" : "Mulai Bicara") { transcriber.toggle() }
+                    .buttonStyle(.bordered)
+                Button("Cari") {
+                    let text = transcriber.liveText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    transcriber.stop()
+                    dismiss()
+                    if !text.isEmpty { onSearch(text) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(transcriber.liveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.vertical, 24)
+        .presentationDetents([.medium])
+        .onAppear { transcriber.toggle() }
+        .onDisappear { transcriber.stop() }
+    }
+}
+
 
 struct AddBookmarkView: View {
     @EnvironmentObject var store: DownloadStore
