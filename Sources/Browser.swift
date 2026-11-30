@@ -1943,12 +1943,15 @@ final class BrowserSession: ObservableObject {
     }
 
     /// Streams a blob: URL's bytes out of the page. Returns nil on
-    /// error, oversize (>200 MB) or a 120s stall.
+    /// error, oversize (>200 MB) or a 12s stall. A fast, explicit
+    /// nil (instead of a 120s hang) lets the caller move on to the
+    /// next download path instead of spinning the sheet.
     func fetchBlobMedia(_ media: GrabbedMedia) async -> Data? {
         let id = media.id.uuidString
         let state = BlobFetchState()
         blobFetches[id] = state
         defer { blobFetches[id] = nil }
+        let started = Date()
         evaluateJS(MediaDetector.blobFetchScript(url: media.url, id: id))
         let result: Data? = await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
             state.lock.lock()
@@ -1956,17 +1959,19 @@ final class BrowserSession: ObservableObject {
             state.lock.unlock()
             state.tryFinish()
             Task {
-                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
                 state.finishNil()
             }
         }
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
         // Diagnostics only: whether the in-page fetch (the path that
         // carries the page session) delivered bytes or fell back
-        // silently. Host + byte count + the page-reported error text
-        // only, never the URL. The error text is what tells a hung
-        // fetch (no error posted) from a rejected one (HTTP status).
+        // silently. Host + byte count + elapsed + the page-reported
+        // error text only, never the URL. The error text is what
+        // tells a hung fetch (no error posted) from a rejected one
+        // (HTTP status).
         let errText = state.error.map { " error=\(String($0.prefix(120)))" } ?? ""
-        MDMLog("[DL] pagefetch host=\(URL(string: media.url)?.host ?? "-") bytes=\(result?.count ?? -1) errored=\(state.error != nil)\(errText)")
+        MDMLog("[DL] pagefetch host=\(URL(string: media.url)?.host ?? "-") bytes=\(result?.count ?? -1) errored=\(state.error != nil) ms=\(elapsed)\(errText)")
         return result
     }
 

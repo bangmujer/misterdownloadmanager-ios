@@ -1297,8 +1297,10 @@ struct DetectedMediaView: View {
                     // like the pre-token behaviour.
                     if !muxed {
                         var poToken: String?
+                        var videoID: String?
                         if let pageURL = URL(string: pageURL),
                            let vid = YouTubeExtraction.videoID(from: pageURL) {
+                            videoID = vid
                             do {
                                 poToken = try await PoTokenService.shared.token(for: vid)
                                 MDMLog("[PO] mint ok len=\(poToken?.count ?? 0) (mux) videoID=\(vid)")
@@ -1308,8 +1310,8 @@ struct DetectedMediaView: View {
                             }
                         }
                         do {
-                            let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent, poToken: poToken)
-                            let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent, poToken: poToken)
+                            let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: pageURL, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
+                            let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
                             let name = store.uniqueDownloadFileName(fileName(for: media))
                             let dest = store.downloadsDir.appendingPathComponent(name)
                             try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)

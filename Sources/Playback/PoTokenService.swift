@@ -474,8 +474,10 @@ final class PoTokenWebViewRunner {
 /// no network, nothing stored.
 ///
 /// Layout: `[0x22, len, rand, rand, 0x00, 0x01, unixBE(4), videoId]`,
-/// with bytes from index 2 XORed by `payload[i] ^= payload[i % 2]`.
-/// Decoding reverses the XOR and recovers the video ID + timestamp.
+/// where `len` is the packet length minus the 2 header bytes and
+/// bytes from index 4 are XORed with the two random key bytes
+/// (`packet[2]`, `packet[3]`, alternating). Decoding reverses the
+/// XOR and recovers the video ID + timestamp.
 public enum PoTokenColdStart {
     public static func make(
         videoId: String,
@@ -490,9 +492,9 @@ public enum PoTokenColdStart {
             UInt8((unix >> 8) & 0xFF), UInt8(unix & 0xFF),
         ]
         packet += Array(videoId.utf8)
-        packet[1] = UInt8(truncatingIfNeeded: packet.count)
-        for i in 2..<packet.count {
-            packet[i] ^= packet[i % 2]
+        packet[1] = UInt8(truncatingIfNeeded: packet.count - 2)
+        for i in 4..<packet.count {
+            packet[i] ^= packet[(i - 2) % 2 + 2]
         }
         return Base64URL.encode(Data(packet))
     }
@@ -500,9 +502,10 @@ public enum PoTokenColdStart {
     public static func decode(_ token: String) -> (videoId: String, timestamp: Date)? {
         guard let data = Base64URL.decode(token), data.count >= 10 else { return nil }
         var bytes = [UInt8](data)
-        guard bytes[0] == 0x22 else { return nil }
-        for i in 2..<bytes.count {
-            bytes[i] ^= bytes[i % 2]
+        guard bytes[0] == 0x22,
+              bytes[1] == UInt8(truncatingIfNeeded: bytes.count - 2) else { return nil }
+        for i in 4..<bytes.count {
+            bytes[i] ^= bytes[(i - 2) % 2 + 2]
         }
         guard bytes[4] == 0x00, bytes[5] == 0x01 else { return nil }
         let unix = (UInt32(bytes[6]) << 24) | (UInt32(bytes[7]) << 16)

@@ -231,6 +231,21 @@ final class PoTokenServiceTests: XCTestCase {
             .replacingOccurrences(of: "=", with: "")
         XCTAssertNil(PoTokenColdStart.decode(encoded))
     }
+
+    func testColdStartRoundTripKeepsKeysAndLength() {
+        let token = PoTokenColdStart.make(videoId: "226qBcvRSOg", randomBytes: (0x11, 0x22))
+        var base64 = token
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = base64.count % 4
+        if remainder != 0 { base64 += String(repeating: "=", count: 4 - remainder) }
+        guard let data = Data(base64Encoded: base64) else { return XCTFail("decode gagal") }
+        let raw = [UInt8](data)
+        XCTAssertEqual(Int(raw[1]), raw.count - 2)
+        XCTAssertEqual(raw[2], 0x11)
+        XCTAssertEqual(raw[3], 0x22)
+        XCTAssertEqual(PoTokenColdStart.decode(token)?.videoId, "226qBcvRSOg")
+    }
 }
 
 // MARK: - Test doubles
