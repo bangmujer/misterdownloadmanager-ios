@@ -1047,15 +1047,23 @@ struct DetectedMediaView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(media.label).font(.subheadline).lineLimit(1)
                                 Text(kindText(for: media)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                if let q = queueItem(for: media), q.state == .failed, let err = q.errorMessage, !err.isEmpty {
+                                    Text(err).font(.caption).foregroundStyle(.red).lineLimit(2)
+                                }
                             }
                             Spacer()
-                            if busy.contains(media.id) {
+                            if let q = queueItem(for: media), q.state == .downloading || q.state == .queued || q.state == .paused || q.state == .verifying {
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    ProgressView(value: q.progress).frame(width: 60)
+                                    Text(queueStatusText(for: q)).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            } else if busy.contains(media.id) {
                                 if let progress = session.blobProgress[media.id.uuidString], progress > 0 {
                                     ProgressView(value: progress).frame(width: 60)
                                 } else {
                                     ProgressView().controlSize(.small)
                                 }
-                            } else if downloaded.contains(media.id) {
+                            } else if downloaded.contains(media.id) || queueItem(for: media)?.state == .completed {
                                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                             } else {
                                 Button("Unduh") { download(media) }
@@ -1142,6 +1150,22 @@ struct DetectedMediaView: View {
         URLComponents(string: urlString)?.queryItems?.first(where: { $0.name == "itag" })?.value
     }
 
+    /// The store item this row queued (video URL first, then its
+    /// paired audio URL), newest first — so the row shows the live
+    /// download progress instead of a premature checkmark.
+    private func queueItem(for media: GrabbedMedia) -> DownloadItem? {
+        store.items.last(where: { $0.url == media.url })
+            ?? store.items.last(where: { $0.url == media.audioURL })
+    }
+
+    private func queueStatusText(for item: DownloadItem) -> String {
+        switch item.state {
+        case .queued: return item.totalBytes == nil ? "Antre…" : "\(Int(item.progress * 100))%"
+        case .paused: return "Jeda \(Int(item.progress * 100))%"
+        default: return "\(Int(item.progress * 100))%"
+        }
+    }
+
     private func fileName(for media: GrabbedMedia) -> String {
         // YouTube: the page-supplied video title makes a readable name
         // ("Judul Video-720p.mp4"); the signed URL itself carries no
@@ -1208,6 +1232,10 @@ struct DetectedMediaView: View {
         Task {
             var ok = false
             var fail = ""
+            // Queued (not finished) downloads report their live
+            // progress through the store item instead of the
+            // premature checkmark below.
+            var queued = false
             if media.isBlob {
                 if let data = await session.fetchBlobMedia(media) {
                     let name = store.uniqueDownloadFileName(fileName(for: media))
@@ -1291,7 +1319,6 @@ struct DetectedMediaView: View {
                     ok = true
                     await MainActor.run {
                         busy.remove(media.id)
-                        downloaded.insert(media.id)
                         note = "Video & audio YouTube masuk antrean terpisah — penggabungan gagal, coba unduh ulang."
                     }
                     return
@@ -1311,6 +1338,7 @@ struct DetectedMediaView: View {
                 } else {
                     await MainActor.run { _ = store.addItem(urlString: media.url, fileName: fileName(for: media), referer: pageURL) }
                     ok = true
+                    queued = true
                 }
             } else if media.kind == .dash {
                 // Facebook/Instagram DASH: video and audio are separate
@@ -1368,7 +1396,6 @@ struct DetectedMediaView: View {
                 ok = true
                 await MainActor.run {
                     busy.remove(media.id)
-                    downloaded.insert(media.id)
                     note = videos.first != nil && audios.first != nil
                         ? "Video & audio DASH masuk antrean terpisah — penggabungan gagal, coba unduh ulang."
                         : ""
@@ -1387,10 +1414,11 @@ struct DetectedMediaView: View {
             } else {
                 await MainActor.run { _ = store.addItem(urlString: media.url, fileName: fileName(for: media), referer: pageURL) }
                 ok = true
+                queued = true
             }
             await MainActor.run {
                 busy.remove(media.id)
-                if ok { downloaded.insert(media.id) } else { note = fail }
+                if ok && !queued { downloaded.insert(media.id) } else { note = fail }
             }
         }
     }
