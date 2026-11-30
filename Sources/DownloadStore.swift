@@ -212,6 +212,17 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 11
             seeded = true
         }
+        // Feed ad hider (v1.0.10): new builtin — append to saved
+        // settings that predate it. A copy deleted by the user stays
+        // deleted: this block only runs once per install.
+        if decoded.builtinSeedVersion < 12,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Sembunyikan Iklan Feed" }) {
+            if !decoded.extensions.contains(where: { $0.name == builtin.name }) {
+                decoded.extensions.append(builtin)
+            }
+            decoded.builtinSeedVersion = 12
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }

@@ -352,6 +352,160 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     })();
     """ }
 
+    /// Menyembunyikan postingan bersponsor/iklan di feed web
+    /// Facebook, Instagram, Threads, X, TikTok, YouTube (kartu
+    /// feed saja, bukan iklan di dalam pemutar video) dan Reddit.
+    /// Hanya menyembunyikan elemen halaman (display:none) dari
+    /// label "Disponsori"/"Sponsored"/"Ad"/"Iklan" — tidak
+    /// memblokir domain apa pun. Label Facebook berubah-ubah,
+    /// jadi ini best-effort dan perlu dicek di HP.
+    static func feedAdHiderSource() -> String { return """
+(function () {
+  var LABELS = ['sponsored', 'disponsori', 'bersponsor', 'promoted', 'dipromosikan', 'ad', 'iklan'];
+  var RULES = [
+    { host: 'facebook.com', depth: 7 },
+    { host: 'instagram.com', depth: 6 },
+    { host: 'threads.net', depth: 8 },
+    { host: 'threads.com', depth: 8 },
+    { host: 'x.com', depth: 6 },
+    { host: 'twitter.com', depth: 6 },
+    { host: 'tiktok.com', depth: 7 },
+    { host: 'youtube.com', depth: 8 },
+    { host: 'reddit.com', depth: 8 }
+  ];
+  var CONTAINER_SELECTORS = 'article, [data-testid="tweet"], [data-e2e="recommend-list-item-container"], ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, shreddit-post, [data-testid="post-container"]';
+
+  function hostRule() {
+    var h = location.hostname.toLowerCase();
+    for (var i = 0; i < RULES.length; i++) {
+      if (h === RULES[i].host || h.endsWith('.' + RULES[i].host)) return RULES[i];
+    }
+    return null;
+  }
+
+  function trimText(s) {
+    var start = 0, end = s.length;
+    while (start < end && s.charAt(start) <= ' ') start++;
+    while (end > start && s.charAt(end - 1) <= ' ') end--;
+    return s.slice(start, end);
+  }
+
+  function isLabel(t) {
+    if (t.length === 0 || t.length > 24) return false;
+    return LABELS.indexOf(t) !== -1;
+  }
+
+  function findPost(el, rule) {
+    var node = el;
+    var depth = 0;
+    while (node && node !== document.body && node.parentElement) {
+      node = node.parentElement;
+      depth++;
+      if (node.matches) {
+        try {
+          if (node.matches(CONTAINER_SELECTORS)) return { node: node, trusted: true };
+        } catch (e) { }
+      }
+      if (node.getAttribute && node.getAttribute('role') === 'article') return { node: node, trusted: true };
+      if (depth >= rule.depth) return { node: node, trusted: false };
+    }
+    return null;
+  }
+
+  function hide(found) {
+    var node = found.node;
+    if (!node || node === document.body || node === document.documentElement) return;
+    if (node.dataset && node.dataset.mdmFeedAd === '1') return;
+    var tag = node.tagName;
+    if (tag === 'MAIN' || tag === 'BODY' || tag === 'HTML') return;
+    if (node.getAttribute && (node.getAttribute('role') === 'main' || node.getAttribute('role') === 'feed')) return;
+    if (!found.trusted) {
+      var r = node.getBoundingClientRect();
+      if (r.height > window.innerHeight * 2.5 && r.height > 0) return;
+    }
+    node.style.display = 'none';
+    if (node.dataset) node.dataset.mdmFeedAd = '1';
+    window.__mdmFeedAdsHidden = (window.__mdmFeedAdsHidden || 0) + 1;
+  }
+
+  function scanRoot(root, rule) {
+    if (!root || root.nodeType !== 1) return;
+    if (root.closest && root.closest('[data-mdm-feed-ad="1"]')) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var textNode;
+    var checked = 0;
+    while ((textNode = walker.nextNode())) {
+      if (checked > 8000) break;
+      checked++;
+      var t = trimText(textNode.data).toLowerCase();
+      if (!isLabel(t)) continue;
+      var holder = textNode.parentElement;
+      if (!holder) continue;
+      if (holder.closest && holder.closest('[data-mdm-feed-ad="1"]')) continue;
+      var found = findPost(holder, rule);
+      if (found) hide(found);
+    }
+  }
+
+  var rule = hostRule();
+  if (!rule) return;
+  var pending = [];
+  function scheduleScanFor(node) {
+    pending.push(node);
+    if (window.__mdmFeedAdTimer) return;
+    window.__mdmFeedAdTimer = setTimeout(function () {
+      window.__mdmFeedAdTimer = 0;
+      var roots = pending;
+      pending = [];
+      for (var i = 0; i < roots.length; i++) {
+        if (roots[i].isConnected) scanRoot(roots[i], rule);
+      }
+    }, 250);
+  }
+
+  function start() {
+    scanRoot(document.body, rule);
+    setTimeout(function () { scanRoot(document.body, rule); }, 1500);
+    setTimeout(function () { scanRoot(document.body, rule); }, 4000);
+    var observer = new MutationObserver(function (mutations) {
+      var needsScan = false;
+      for (var i = 0; i < mutations.length; i++) {
+        var m = mutations[i];
+        if (m.type === 'characterData') {
+          var t = trimText(m.target.data || '').toLowerCase();
+          if (isLabel(t) && m.target.parentElement) {
+            var found = findPost(m.target.parentElement, rule);
+            if (found) hide(found);
+          }
+        } else if (m.addedNodes && m.addedNodes.length) {
+          for (var j = 0; j < m.addedNodes.length; j++) {
+            if (m.addedNodes[j].nodeType === 1) {
+              pending.push(m.addedNodes[j]);
+              needsScan = true;
+            }
+          }
+        }
+      }
+      if (needsScan && !window.__mdmFeedAdTimer) {
+        window.__mdmFeedAdTimer = setTimeout(function () {
+          window.__mdmFeedAdTimer = 0;
+          var roots = pending;
+          pending = [];
+          for (var k = 0; k < roots.length; k++) {
+            if (roots[k].isConnected) scanRoot(roots[k], rule);
+          }
+        }, 250);
+      }
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  }
+
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', function () { start(); });
+})();
+
+    """ }
+
     static let builtins: [BrowserExtension] = [
         BrowserExtension(
             name: "Hide cookie banners",
@@ -371,6 +525,13 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
             enabled: true,
             atDocumentStart: true,
             matches: ["*://*/*"],
+            builtin: true
+        ),
+        BrowserExtension(
+            name: "Sembunyikan Iklan Feed",
+            source: BrowserExtension.feedAdHiderSource(),
+            enabled: true,
+            matches: ["*://*.facebook.com/*", "*://*.instagram.com/*", "*://*.threads.net/*", "*://*.threads.com/*", "*://*.x.com/*", "*://*.twitter.com/*", "*://*.tiktok.com/*", "*://*.youtube.com/*", "*://*.reddit.com/*"],
             builtin: true
         ),
     ]
