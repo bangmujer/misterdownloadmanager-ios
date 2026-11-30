@@ -81,11 +81,18 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         try? fileHandle.close()
-        if let err = error {
+        // A recorded response error MUST win over the task error: when
+        // didReceive cancelled the task for a non-2xx response (e.g. a
+        // signed googlevideo URL expiring mid-download -> HTTP 403),
+        // the task error is just NSURLErrorCancelled (-999), which
+        // callers read as "user paused" and retry logic refuses to
+        // retry. Surfacing the real HTTP error turns that silent
+        // fake-pause into a visible failure with the true cause.
+        if let responseError {
+            continuation?.resume(throwing: responseError)
+        } else if let err = error {
             // Cancellation surfaces as NSURLErrorCancelled (-999); keep it as-is so callers can tell pause apart.
             continuation?.resume(throwing: err)
-        } else if let responseError {
-            continuation?.resume(throwing: responseError)
         } else {
             continuation?.resume(returning: bytesWritten)
         }
