@@ -165,6 +165,7 @@ struct SettingsView: View {
     /// button is hidden; as a sheet it stays.
     var showsDoneButton: Bool = true
     var focus: SettingsFocus? = nil
+    @State private var settingsQuery = ""
     @State private var cacheBytes: Int64 = 0
     @State private var cacheMessage: String?
     @State private var editingDebrid: DebridService?
@@ -182,7 +183,19 @@ struct SettingsView: View {
         // stack (and the Done button) stays.
         Group {
             if showsDoneButton {
-                NavigationStack { settingsForm }
+                NavigationStack { settingsContent }
+            } else {
+                settingsContent
+            }
+        }
+    }
+
+    /// Hub vs slice: focus == nil shows the redesigned hub; a focus
+    /// shows only that slice's form.
+    private var settingsContent: some View {
+        Group {
+            if focus == nil {
+                settingsHub
             } else {
                 settingsForm
             }
@@ -191,9 +204,6 @@ struct SettingsView: View {
 
     private var settingsForm: some View {
         Form {
-            if focus == nil {
-                settingsMenu
-            }
             if focus == .download {
                 Section("Download") {
                     HStack {
@@ -378,36 +388,203 @@ struct SettingsView: View {
             .onReceive(store.$browserSettings.dropFirst()) { _ in store.saveBrowserSettings() }
             .scrollContentBackground(.hidden)
             .background(Color.mdmBackground)
+            // Pushed slices always show the bar (back button), even
+            // when the hub hid it in sheet mode.
+            .toolbar(.visible, for: .navigationBar)
             .sheet(isPresented: $showingFileSharing) { FileSharingView() }
     }
 
-    /// Options menu (focus == nil): a short category list instead of
-    /// one long form stacked down to About. Each row drills into the
-    /// same form filtered to that group.
-    private var settingsMenu: some View {
-        Section {
-            menuRow(icon: "arrow.down.circle", title: "Download", detail: "Koneksi, antrean, scheduler, penyimpanan", focus: .download)
-            menuRow(icon: "key", title: "Debrid", detail: "API key di Keychain", focus: .debrid)
-            menuRow(icon: "network", title: "Proxy & DNS", detail: "Proxy dan DNS", focus: .network)
-            menuRow(icon: "paintbrush", title: "Tampilan & Bahasa", detail: "Tema, bahasa, notifikasi", focus: .appearance)
-            menuRow(icon: "wifi", title: "Remote Control", detail: "Kontrol via WiFi", focus: .remote)
-            menuRow(icon: "globe", title: "Browser", detail: "AdBlock, media, konten, kata sandi", focus: .browser)
-            menuRow(icon: "info.circle", title: "Tentang", detail: "Tentang app & batasan", focus: .about)
+    // MARK: - Redesigned hub (focus == nil, v1.0.3)
+
+    /// The app's real short version string, for the header pill, the
+    /// identity card, and the footer. Never a hardcoded number.
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    private struct HubEntry {
+        let icon: String
+        let tint: Color
+        let title: String
+        let detail: String
+        let focus: SettingsFocus
+    }
+
+    private var hubGroups: [(header: String, entries: [HubEntry])] {
+        [
+            ("PENGATURAN UNDUHAN", [
+                HubEntry(icon: "square.and.arrow.down", tint: .mdmAccent, title: "Download", detail: "Koneksi, antrean, scheduler, penyimpanan", focus: .download),
+                HubEntry(icon: "key.fill", tint: .mdmSuccess, title: "Debrid", detail: "API Key, status Keychain, & autentikasi", focus: .debrid),
+                HubEntry(icon: "globe", tint: .purple, title: "Proxy & DNS", detail: "Konfigurasi server proxy & DNS kustom", focus: .network),
+            ]),
+            ("PREFERENSI APLIKASI", [
+                HubEntry(icon: "paintpalette.fill", tint: .purple, title: "Tampilan & Bahasa", detail: "Tema gelap/terang, bahasa, notifikasi", focus: .appearance),
+                HubEntry(icon: "wifi", tint: .mdmWarning, title: "Remote Control", detail: "Kontrol unduhan dari jaringan lokal", focus: .remote),
+                HubEntry(icon: "globe", tint: .mdmAccent2, title: "Browser", detail: "AdBlock, media, konten, kata sandi", focus: .browser),
+            ]),
+            ("INFORMASI & LAINNYA", [
+                HubEntry(icon: "info.circle.fill", tint: .gray, title: "Tentang Aplikasi", detail: "Tentang app & batasan", focus: .about),
+            ]),
+        ]
+    }
+
+    private var visibleHubGroups: [(header: String, entries: [HubEntry])] {
+        let q = settingsQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return hubGroups }
+        return hubGroups.compactMap { group in
+            let entries = group.entries.filter {
+                $0.title.localizedCaseInsensitiveContains(q) || $0.detail.localizedCaseInsensitiveContains(q)
+            }
+            guard !entries.isEmpty else { return nil }
+            return (header: group.header, entries: entries)
         }
     }
 
-    private func menuRow(icon: String, title: String, detail: String, focus: SettingsFocus) -> some View {
-        NavigationLink(destination: SettingsView(showsDoneButton: false, focus: focus)) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.title3)
-                    .frame(width: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
+    /// Options hub (focus == nil): search + identity card + grouped
+    /// cards instead of one long form. Each row drills into the same
+    /// focused slice as before; no setting moved or changed.
+    private var settingsHub: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if showsDoneButton {
+                    HStack {
+                        Label("v\(appVersion)", systemImage: "checkmark.seal.fill")
+                            .font(.subheadline)
+                            .fontWeight(.medium)
+                            .foregroundStyle(Color.mdmAccent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.mdmSurfaceMuted, in: Capsule())
+                        Spacer()
+                        Text("Pengaturan")
+                            .font(.headline)
+                        Spacer()
+                        Button("Selesai") { store.save(); dismiss() }
+                            .font(.headline)
+                            .foregroundStyle(Color.mdmAccent)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 7)
+                            .background(Color.mdmSurface, in: Capsule())
+                            .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
+                    }
                 }
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(Color.mdmMuted)
+                    TextField("Cari pengaturan...", text: $settingsQuery)
+                        .font(.body)
+                    if !settingsQuery.isEmpty {
+                        Button { settingsQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(Color.mdmMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.mdmSurfaceMuted, in: Capsule())
+                NavigationLink(destination: SettingsView(showsDoneButton: false, focus: .about)) {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(Color.mdmAccent.opacity(0.15))
+                                .frame(width: 48, height: 48)
+                            Image(systemName: "arrow.down.to.line")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(Color.mdmAccent)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Mister Download Manager")
+                                .font(.headline)
+                                .foregroundStyle(Color.primary)
+                            Text("Versi \(appVersion)")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.mdmMuted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.mdmMuted)
+                    }
+                    .padding(14)
+                    .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                if visibleHubGroups.isEmpty {
+                    MDMEmptyState(icon: "magnifyingglass", title: "Tidak ditemukan", message: "Tidak ada pengaturan yang cocok dengan pencarian.")
+                        .padding(.top, 8)
+                } else {
+                    ForEach(visibleHubGroups, id: \.header) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(group.header)
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.mdmMuted)
+                                .padding(.leading, 4)
+                            VStack(spacing: 0) {
+                                ForEach(Array(group.entries.enumerated()), id: \.element.title) { index, entry in
+                                    hubRow(entry)
+                                    if index < group.entries.count - 1 {
+                                        Divider().padding(.leading, 68)
+                                    }
+                                }
+                            }
+                            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                        }
+                    }
+                }
+                HStack(spacing: 4) {
+                    Text("Mister Download Manager v\(appVersion) • Buatan Indonesia")
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 10))
+                }
+                .font(.caption)
+                .foregroundStyle(Color.mdmMuted)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
+        .background(Color.mdmBackground)
+        .toolbar {
+            ToolbarItem(placement: .principal) { Text("Pengaturan") }
+        }
+        .toolbar(showsDoneButton ? .hidden : .visible, for: .navigationBar)
+    }
+
+    private func hubRow(_ entry: HubEntry) -> some View {
+        NavigationLink(destination: SettingsView(showsDoneButton: false, focus: entry.focus)) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(entry.tint)
+                        .frame(width: 40, height: 40)
+                    Image(systemName: entry.icon)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title)
+                        .font(.body)
+                        .foregroundStyle(Color.primary)
+                    Text(entry.detail)
+                        .font(.caption)
+                        .foregroundStyle(Color.mdmMuted)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.mdmMuted)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+        }
+        .buttonStyle(.plain)
     }
 
     /// One debrid service's Keychain row: saved status + edit/save/delete.
