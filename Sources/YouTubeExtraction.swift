@@ -113,6 +113,13 @@ enum YouTubeExtraction {
             seenLabels.insert(media.label)
             if rows.count >= 8 { break }
         }
+        // The audio track also gets its own row so it appears in the
+        // Musik tab on its own (pisah) instead of only riding along
+        // paired with the video rows.
+        if let audioURL {
+            rows.append(GrabbedMedia(url: audioURL, kind: .audio,
+                                     label: "YouTube Audio", videoTitle: title))
+        }
         return rows
     }
 }

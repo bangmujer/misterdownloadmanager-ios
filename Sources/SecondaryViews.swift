@@ -1169,13 +1169,15 @@ struct DetectedMediaView: View {
     private func fileName(for media: GrabbedMedia) -> String {
         // YouTube: the page-supplied video title makes a readable name
         // ("Judul Video-720p.mp4"); the signed URL itself carries no
-        // file name at all.
-        if media.kind == .youtube,
+        // file name at all. The separate "YouTube Audio" row names
+        // itself the same way ("Judul Video-Audio.m4a").
+        if (media.kind == .youtube || media.label == "YouTube Audio"),
            let title = media.videoTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             let quality = media.label.replacingOccurrences(of: "YouTube ", with: "")
             let stem = DownloadStore.cleanFileName(title)
             let short = String(stem.prefix(60))
-            if !short.isEmpty { return "\(short)-\(quality).mp4" }
+            let ext = media.kind == .audio ? "m4a" : "mp4"
+            if !short.isEmpty { return "\(short)-\(quality).\(ext)" }
         }
         if let raw = URL(string: media.url)?.lastPathComponent,
            !raw.isEmpty, raw != "/", raw.contains(".") {
@@ -1412,9 +1414,26 @@ struct DetectedMediaView: View {
                     fail = error.localizedDescription
                 }
             } else {
-                await MainActor.run { _ = store.addItem(urlString: media.url, fileName: fileName(for: media), referer: pageURL) }
-                ok = true
-                queued = true
+                // Direct rows (video/image/audio): googlevideo URLs
+                // go through the page session first, like the YouTube
+                // rows — the same first-request 403 hits them too.
+                let host = URL(string: media.url)?.host ?? ""
+                if host.hasSuffix("googlevideo.com"),
+                   let data = await session.fetchBlobMedia(media) {
+                    let name = store.uniqueDownloadFileName(fileName(for: media))
+                    let dest = store.downloadsDir.appendingPathComponent(name)
+                    do {
+                        try data.write(to: dest)
+                        await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
+                        ok = true
+                    } catch {
+                        fail = "Gagal menyimpan file."
+                    }
+                } else {
+                    await MainActor.run { _ = store.addItem(urlString: media.url, fileName: fileName(for: media), referer: pageURL) }
+                    ok = true
+                    queued = true
+                }
             }
             await MainActor.run {
                 busy.remove(media.id)
