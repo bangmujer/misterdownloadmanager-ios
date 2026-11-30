@@ -11,14 +11,15 @@ import Foundation
 /// 4. `GET /share/download?…&fid_list=[fs_id]` — a signed `dlink` for
 ///    one file, handed to the normal segmented download queue.
 ///
-/// Verified live (dummy surl, 29 Nov 2026): `/api/shorturlinfo`
-/// answers JSON `{"errno":105,"show_msg":"share link error stat"}`,
-/// which is the error shape this client parses. A real share link
-/// was never available to test against, so step 2–4 follow the
-/// published terabox-cli / Alist parameter flow and every failure
-/// surfaces Terabox's own errno + message instead of a faked link.
-/// Shares that need a Terabox login, are region-blocked (errno 9000),
-/// or have expired return that error to the user.
+/// Verified live (real 7-file share, 30 Nov 2026, from this VM):
+/// the WAP page embeds shareid/uk/sign/timestamp and shorturlinfo
+/// answers errno 0 + the root file list ONLY when those page values
+/// are sent as input (errno 2 without them). /share/download still
+/// answered errno 2 from this VM under every parameter variant tried
+/// (POST, surl instead of shorturl, fresh timestamp, pcftoken/CSRF,
+/// path) — whether it works from a phone session is decided by the
+/// on-device test, not by this VM. /share/list likewise still errno 2;
+/// flat shares resolve through shorturlinfo's root list instead.
 struct TeraboxFile: Identifiable, Hashable {
     var id: String { "\(fsID)-\(path)" }
     let fsID: Int64
@@ -203,6 +204,17 @@ final class TeraboxSession {
         let (data, _) = try await getData(url: url, referer: baseReferer)
         let body = String(data: data, encoding: .utf8) ?? ""
         jsToken = Self.extractJsToken(from: body)
+        // The WAP page embeds the share's own sign/timestamp/shareid/uk
+        // in its initial state JSON. /api/shorturlinfo REQUIRES them as
+        // input — without them it answers errno 2 even for a live
+        // share (verified 30 Nov 2026 on a real 7-file share: errno 2
+        // without page params, errno 0 with them). baseQueryItems()
+        // sends whatever is stored, so fill the fields here.
+        let page = Self.extractPageParams(from: body)
+        if let value = page.shareID, !value.isEmpty { shareID = value }
+        if let value = page.uk, !value.isEmpty { uk = value }
+        if let value = page.sign, !value.isEmpty { sign = value }
+        if let value = page.timestamp, !value.isEmpty { timestamp = value }
     }
 
     private func shorturlinfo() async throws -> [String: Any] {
@@ -215,10 +227,13 @@ final class TeraboxSession {
     }
 
     private func parseShareResponse(_ json: [String: Any]) throws -> [TeraboxFile] {
-        sign = Self.stringValue(json["sign"]) ?? ""
-        timestamp = Self.stringValue(json["timestamp"]) ?? ""
-        shareID = Self.stringValue(json["shareid"]) ?? ""
-        uk = Self.stringValue(json["uk"]) ?? ""
+        // Prefer the response's fresh values, but keep the page
+        // values when the response omits one (the page values are
+        // what made shorturlinfo answer errno 0 in the first place).
+        if let value = Self.stringValue(json["sign"]), !value.isEmpty { sign = value }
+        if let value = Self.stringValue(json["timestamp"]), !value.isEmpty { timestamp = value }
+        if let value = Self.stringValue(json["shareid"]), !value.isEmpty { shareID = value }
+        if let value = Self.stringValue(json["uk"]), !value.isEmpty { uk = value }
         guard !sign.isEmpty, !shareID.isEmpty else {
             throw TeraboxError(errno: -1, message: "Terabox tidak mengembalikan tanda tangan berbagi (sign/shareid). Coba buka linknya di tab Browser dulu, lalu ulangi.")
         }
@@ -305,6 +320,26 @@ final class TeraboxSession {
               let range = Range(match.range(at: 1), in: body) else { return nil }
         let token = String(body[range])
         return token.isEmpty ? nil : token
+    }
+
+    /// The share's sign/timestamp/shareid/uk as embedded in the WAP
+    /// page's initial-state JSON (`"shareid":…,"uk":…` and
+    /// `"sign":"…","timestamp":…`). First matches win: on the live
+    /// page the share state precedes the generic app-shell fields.
+    static func extractPageParams(from body: String) -> (shareID: String?, uk: String?, sign: String?, timestamp: String?) {
+        func first(_ pattern: String) -> String? {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+                  let match = regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
+                  match.numberOfRanges > 1,
+                  let range = Range(match.range(at: 1), in: body) else { return nil }
+            let value = String(body[range])
+            return value.isEmpty ? nil : value
+        }
+        let shareID = first(#""shareid":(\d+)"#)
+        let uk = first(#""shareid":\d+,"uk":(\d+)"#) ?? first(#""uk":([1-9]\d*)"#)
+        let sign = first(#""sign":"([0-9a-f]+)""#)
+        let timestamp = first(#""timestamp":(\d+)"#)
+        return (shareID, uk, sign, timestamp)
     }
 
     static func files(from json: [String: Any]) -> [TeraboxFile] {
