@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import AVFoundation
 
 // MARK: - AI chat tab
 //
@@ -58,41 +59,101 @@ struct AIChatView: View {
     @State private var exportingSession: AIChatSession?
     @State private var exportShareText: String?
     @State private var exportNotice: String?
+    @State private var shareText: String?
+    @StateObject private var speaker = MisterAISpeaker()
     @FocusState private var inputFocused: Bool
 
-    private var providerPillText: String {
-        let name: String
-        switch provider {
-        case .gemini: name = "Gemini"
-        case .chatgpt: name = "ChatGPT"
-        case .claude: name = "Claude"
-        case .balitech: name = "Balitech"
-        case .custom: name = "Custom"
-        case .meta: name = "Meta"
-        }
-        return model.isEmpty ? name : "\(name) • \(model)"
+    /// Nama model yang ramah dibaca: nama katalog kalau modelnya ada
+    /// di katalog provider, kalau tidak id mentahnya apa adanya.
+    private var modelDisplayName: String {
+        let id = model.isEmpty ? provider.defaultModel : model
+        return provider.catalogEntries.first(where: { $0.id == id })?.name ?? id
     }
 
     var body: some View {
         ZStack(alignment: .leading) {
             NavigationStack {
             VStack(spacing: 0) {
-                // AI Studio header pill: provider + model + key status.
-                // Tapping opens the quick model picker sheet; the gear
-                // in the toolbar still opens the full settings.
-                Button { showingModelPicker = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                        Text(providerPillText).font(.subheadline).fontWeight(.medium).lineLimit(1)
-                        Circle().fill(keySaved ? Color.mdmSuccess : Color.mdmWarning).frame(width: 8, height: 8)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                // Header ala mockup: tombol riwayat (lencana = jumlah
+                // chat tersimpan), judul + status model, tombol
+                // pengaturan (titik biru kalau kunci belum diisi).
+                HStack {
+                    Button { showingSidebar = true } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "sidebar.left")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Color.mdmAccent)
+                                .frame(width: 44, height: 44)
+                                .background(Color.mdmSurface, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                            if chatStore.sessions.count > 0 {
+                                Text("\(chatStore.sessions.count)")
+                                    .font(.caption2).fontWeight(.bold)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5).padding(.vertical, 2)
+                                    .background(Color.mdmAccent, in: Capsule())
+                                    .offset(x: 4, y: -4)
+                            }
+                        }
                     }
-                    .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(Color.mdmSurfaceMuted, in: Capsule())
+                    .buttonStyle(.plain)
+                    Spacer()
+                    VStack(spacing: 2) {
+                        Text("AI Asisten").font(.headline)
+                        Text("Model: \(modelDisplayName) • \(keySaved ? "Online" : "Kunci belum diisi")")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Button { showingSettings = true } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Color.mdmAccent)
+                                .frame(width: 44, height: 44)
+                                .background(Color.mdmSurface, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                            if !keySaved {
+                                Circle().fill(Color.mdmAccent).frame(width: 10, height: 10)
+                                    .overlay(Circle().strokeBorder(Color.mdmSurface, lineWidth: 2))
+                                    .offset(x: -2, y: 2)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16).padding(.top, 10)
+                // Kartu pemilih model: ketuk untuk membuka pemilih
+                // model cepat. Pil modenya menunjukkan Mode Agen
+                // (perkakas aktif) atau Fast Mode (jawab langsung
+                // tanpa perkakas).
+                Button { showingModelPicker = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(LinearGradient(colors: [Color.mdmAccent, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 5) {
+                                Text(modelDisplayName).font(.headline).lineLimit(1)
+                                Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
+                                Circle().fill(keySaved ? Color.mdmSuccess : Color.mdmWarning).frame(width: 8, height: 8)
+                            }
+                            Text(agentToolsActive ? "Mode Agen" : "Fast Mode")
+                                .font(.caption).fontWeight(.semibold)
+                                .foregroundStyle(Color.mdmSuccess)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Color.mdmSuccess.opacity(0.12), in: Capsule())
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mdmBorder, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 10)
+                .padding(.horizontal, 16).padding(.top, 12)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
@@ -101,6 +162,11 @@ struct AIChatView: View {
                             } else {
                                 ForEach(messages) { message in
                                     bubble(message)
+                                }
+                                // Saran lanjutan di bawah jawaban
+                                // terakhir — ketuk untuk mengirim.
+                                if let last = messages.last, last.role == "assistant", !last.text.isEmpty, !isLoading {
+                                    suggestionChipsRow
                                 }
                             }
                             if isLoading, messages.first(where: { $0.id == streamingID }) == nil {
@@ -236,8 +302,11 @@ struct AIChatView: View {
                             .frame(width: 34, height: 34)
                         } else if canSend {
                             Button { send() } label: {
-                                Image(systemName: editingMessageID == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill")
-                                    .font(.system(size: 30))
+                                Image(systemName: editingMessageID == nil ? "arrow.up" : "checkmark")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.mdmAccent, in: Circle())
                             }
                         } else {
                             Button { toggleDictation() } label: {
@@ -262,20 +331,7 @@ struct AIChatView: View {
             // bar-height measurement) floated it far above the bar.
             .padding(.bottom, 12)
             .background(Color.mdmBackground)
-            .navigationTitle("AI")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button { showingSidebar = true } label: {
-                        Label("Daftar chat", systemImage: "sidebar.left")
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { showingSettings = true } label: {
-                        Label("Pengaturan AI", systemImage: "gearshape")
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingSettings) {
                 AIChatSettingsView(provider: $provider, model: $model, endpoint: $endpoint, apiKey: $apiKey, keySaved: $keySaved)
             }
@@ -306,6 +362,11 @@ struct AIChatView: View {
                     ActivityView(activityItems: [exportShareText])
                 }
             }
+            .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
+                if let shareText {
+                    ActivityView(activityItems: [shareText])
+                }
+            }
             .confirmationDialog("Ekspor chat", isPresented: Binding(get: { exportingSession != nil }, set: { if !$0 { exportingSession = nil } })) {
                 Button("Simpan ke File Saya (.md)") { exportSession(saveToFiles: true) }
                 Button("Bagikan (.md)") { exportSession(saveToFiles: false) }
@@ -321,6 +382,7 @@ struct AIChatView: View {
             inputFocused = false
             requestTask?.cancel()
             transcriber.stop()
+            speaker.stop()
         }
         .onChange(of: transcriber.liveText) { text in
             guard transcriber.isRecording else { return }
@@ -419,33 +481,107 @@ struct AIChatView: View {
         .animation(.default, value: showingSidebar)
     }
 
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(.blue)
-            Text("Tanya apa saja").font(.headline)
-            Text("\(provider.displayName) · \(model.isEmpty ? provider.defaultModel : model)")
-                .font(.subheadline).foregroundStyle(.secondary)
-            if provider == .custom {
-                Text(endpoint.isEmpty ? "Endpoint belum diisi." : endpoint)
-                    .font(.caption).foregroundStyle(.secondary)
+    /// Saran cepat: ketuk untuk langsung mengirim promptnya.
+    private var suggestionPrompts: [(icon: String, text: String)] {
+        [
+            (icon: "lightbulb", text: "Cara unduh file?"),
+            (icon: "folder", text: "Cek file saya"),
+            (icon: "film", text: "Unduh dari medsos"),
+            (icon: "bolt", text: "Optimasi kecepatan"),
+        ]
+    }
+
+    private func sendSuggestion(_ text: String) {
+        draft = text
+        send()
+    }
+
+    /// Baris chip saran lanjutan di bawah jawaban terakhir.
+    private var suggestionChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(suggestionPrompts.indices, id: \.self) { i in
+                    let suggestion = suggestionPrompts[i]
+                    Button { sendSuggestion(suggestion.text) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: suggestion.icon).font(.caption)
+                            Text(suggestion.text).font(.subheadline)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.mdmSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoading)
+                }
             }
-            if apiKey.isEmpty {
-                Button("Isi API key dulu") { showingSettings = true }
-                    .font(.subheadline)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Color(.secondarySystemBackground), in: Capsule())
-            }
-            Text("Chat tersimpan di perangkat ini — buka sidebar untuk melihat proyek dan chat lama.")
-                .font(.caption).foregroundStyle(.secondary)
-            if agentToolsActive {
-                Text("Mode agen aktif: AI bisa memeriksa file, download, dan tab browser lewat perkakas.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            // Build stamp, so a screenshot always proves which build is installed.
-            Text("Build \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")")
-                .font(.caption2).foregroundStyle(.tertiary)
+            .padding(.vertical, 2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            // Identitas asisten: avatar robot + status online.
+            ZStack(alignment: .bottomTrailing) {
+                MisterAIAvatar(size: 72)
+                Circle().fill(keySaved ? Color.mdmSuccess : Color.mdmWarning)
+                    .frame(width: 16, height: 16)
+                    .overlay(Circle().strokeBorder(Color.mdmBackground, lineWidth: 3))
+                    .offset(x: -2, y: -2)
+            }
+            VStack(spacing: 4) {
+                Text("Mister AI").font(.title3).fontWeight(.bold)
+                Text(keySaved ? "Online • Siap membantu" : "Kunci API belum diisi")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text("Halo! Ada yang bisa saya bantu hari ini?")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+            // Kartu saran cepat untuk chat baru.
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                ForEach(suggestionPrompts.indices, id: \.self) { i in
+                    let suggestion = suggestionPrompts[i]
+                    Button { sendSuggestion(suggestion.text) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: suggestion.icon).foregroundStyle(Color.mdmAccent)
+                            Text(suggestion.text).font(.subheadline).lineLimit(2)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 12)
+                        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.mdmBorder, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoading)
+                }
+            }
+            VStack(spacing: 6) {
+                Text("\(provider.displayName) · \(modelDisplayName)")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if provider == .custom {
+                    Text(endpoint.isEmpty ? "Endpoint belum diisi." : endpoint)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if apiKey.isEmpty {
+                    Button("Isi API key dulu") { showingSettings = true }
+                        .font(.subheadline)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color(.secondarySystemBackground), in: Capsule())
+                }
+                Text("Chat tersimpan di perangkat ini — buka sidebar untuk melihat proyek dan chat lama.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                if agentToolsActive {
+                    Text("Mode agen aktif: AI bisa memeriksa file, download, dan tab browser lewat perkakas.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                // Build stamp, so a screenshot always proves which build is installed.
+                Text("Build \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")")
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity)
         .padding(.top, 24)
     }
 
@@ -666,9 +802,15 @@ struct AIChatView: View {
 
     private func bubble(_ message: AIChatMessage) -> some View {
         VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 4) {
-            HStack {
+            HStack(alignment: .top, spacing: 10) {
                 if message.role == "user" { Spacer(minLength: 48) }
+                if message.role == "assistant" {
+                    MisterAIAvatar(size: 36)
+                }
             VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 6) {
+                if message.role == "assistant" {
+                    Text("Mister AI").font(.subheadline).fontWeight(.semibold)
+                }
                 if let att = message.attachment {
                     if att.isImage, let uiImage = UIImage(data: att.data) {
                         Image(uiImage: uiImage).resizable().scaledToFit()
@@ -718,15 +860,61 @@ struct AIChatView: View {
                         MarkdownChatView(text: message.text)
                             .textSelection(.enabled)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mdmBorder, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.05), radius: 4, y: 1)
                     .foregroundStyle(.primary)
                 } else {
                     Text(message.text)
                         .textSelection(.enabled)
                         .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
+                        .background(
+                            LinearGradient(colors: [Color.mdmAccent, Color.indigo], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 20)
+                        )
                         .foregroundStyle(.white)
+                }
+                // Token usage the provider reported, when it reported
+                // any: a chip under the bubble, tapping opens the
+                // breakdown.
+                if message.role == "assistant", let usage = message.usage, usage.hasData {
+                    Button { usageMessage = message } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bolt.fill")
+                            Text(usage.caption)
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Color.mdmSurfaceMuted, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                // Tombol fungsional di bawah jawaban: salin, buat
+                // ulang, bagikan, dan dengarkan (text-to-speech).
+                if message.role == "assistant", !message.text.isEmpty {
+                    HStack(spacing: 20) {
+                        Button { UIPasteboard.general.string = message.text } label: {
+                            Label("Salin", systemImage: "doc.on.doc")
+                        }
+                        Button { regenerate(message) } label: {
+                            Label("Buat ulang", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(isLoading)
+                        Button { shareText = message.text } label: {
+                            Label("Bagikan", systemImage: "square.and.arrow.up")
+                        }
+                        Button { toggleSpeak(message) } label: {
+                            Label(speaker.speakingID == message.id ? "Berhenti" : "Dengarkan", systemImage: speaker.speakingID == message.id ? "speaker.wave.2.fill" : "speaker.wave.2")
+                        }
+                        .disabled(isLoading && streamingID == message.id)
+                        .foregroundStyle(speaker.speakingID == message.id ? Color.mdmAccent : Color.secondary)
+                    }
+                    .labelStyle(.iconOnly)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
                 }
             }
                 if message.role == "assistant" { Spacer(minLength: 48) }
@@ -739,20 +927,6 @@ struct AIChatView: View {
                         .disabled(isLoading)
                 }
                 .font(.caption)
-            }
-            // Token usage the provider reported, when it reported any:
-            // a caption under the bubble, tapping opens the breakdown.
-            if message.role == "assistant", let usage = message.usage, usage.hasData {
-                Button { usageMessage = message } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chart.bar.fill")
-                        Text(usage.caption)
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
@@ -919,6 +1093,7 @@ struct AIChatView: View {
 
     private func send() {
         transcriber.stop()
+        speaker.stop()
         composerActionsExpanded = false
         // Confirming an edit re-sends the edited message instead of
         // appending a new one.
@@ -1052,6 +1227,39 @@ struct AIChatView: View {
         startRequest(for: messages[idx])
     }
 
+    /// Buat ulang jawaban: jawaban lama (dan apa pun setelahnya)
+    /// dibuang, lalu pesan user sebelumnya dikirim ulang — pola
+    /// yang sama dengan retry(_:).
+    private func regenerate(_ message: AIChatMessage) {
+        guard !isLoading,
+              let idx = messages.firstIndex(where: { $0.id == message.id }),
+              let userIdx = messages[..<idx].lastIndex(where: { $0.role == "user" }) else { return }
+        let droppedIDs = messages[userIdx...].map(\.id)
+        failedIDs.subtract(droppedIDs)
+        if speaker.speakingID == message.id { speaker.stop() }
+        messages = Array(messages[...userIdx])
+        startRequest(for: messages[userIdx])
+    }
+
+    /// Bicara/diam untuk satu jawaban: teks Markdown dibersihkan
+    /// dulu supaya yang dibaca kalimatnya, bukan sintaksnya.
+    private func toggleSpeak(_ message: AIChatMessage) {
+        if speaker.speakingID == message.id {
+            speaker.stop()
+        } else {
+            speaker.speak(id: message.id, text: spokenText(from: message.text))
+        }
+    }
+
+    private func spokenText(from markdown: String) -> String {
+        markdown
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .replacingOccurrences(of: "#", with: "")
+            .replacingOccurrences(of: "> ", with: "")
+    }
+
     private func beginEdit(_ message: AIChatMessage) {
         guard !isLoading else { return }
         stashedDraft = draft
@@ -1084,6 +1292,73 @@ struct AIChatView: View {
         stashedDraft = ""
         editingMessageID = nil
         startRequest(for: messages[idx])
+    }
+}
+
+/// Pembaca jawaban dengan suara (AVSpeech): satu ujaran dalam satu
+/// waktu, id-ID, dihentikan saat pesan baru dikirim atau jawabannya
+/// dibuat ulang.
+private final class MisterAISpeaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    @Published private(set) var speakingID: UUID?
+    private let synthesizer = AVSpeechSynthesizer()
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    func speak(id: UUID, text: String) {
+        synthesizer.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "id-ID")
+        speakingID = id
+        synthesizer.speak(utterance)
+    }
+
+    func stop() {
+        synthesizer.stopSpeaking(at: .immediate)
+        speakingID = nil
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in self?.speakingID = nil }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in self?.speakingID = nil }
+    }
+}
+
+/// Avatar "Mister AI": kepala robot putih di atas cakram gradasi
+/// biru-ungu — identitas asisten di tab AI.
+private struct MisterAIAvatar: View {
+    var size: CGFloat = 36
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(LinearGradient(colors: [Color.mdmAccent, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing))
+            VStack(spacing: 0) {
+                // Antena: titik, lalu tangkai.
+                Circle().fill(.white).frame(width: size * 0.09, height: size * 0.09)
+                RoundedRectangle(cornerRadius: size * 0.02)
+                    .fill(.white)
+                    .frame(width: size * 0.045, height: size * 0.1)
+                    .padding(.bottom, size * 0.02)
+                // Kepala + mata.
+                ZStack {
+                    RoundedRectangle(cornerRadius: size * 0.14)
+                        .fill(.white)
+                        .frame(width: size * 0.58, height: size * 0.42)
+                    HStack(spacing: size * 0.14) {
+                        Circle().fill(Color.indigo).frame(width: size * 0.085, height: size * 0.085)
+                        Circle().fill(Color.indigo).frame(width: size * 0.085, height: size * 0.085)
+                    }
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
     }
 }
 

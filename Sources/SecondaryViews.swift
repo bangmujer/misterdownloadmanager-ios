@@ -673,11 +673,28 @@ struct WQDirView: View {
     @EnvironmentObject var store: DownloadStore
     @Environment(\.editMode) private var editMode
     private var isEditing: Bool { editMode?.wrappedValue == .active }
+    /// Filter jenis file dari chip (Media/Arsip): folder selalu
+    /// lolos supaya navigasi tidak putus.
+    @State private var kindFilter: WQKindFilter?
+
+    private enum WQKindFilter {
+        case media, archive
+        var extensions: Set<String> {
+            switch self {
+            case .media: return ["png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "bmp", "tiff", "mp4", "mov", "m4v", "mkv", "avi", "webm", "mp3", "m4a", "wav", "flac", "aac", "ogg"]
+            case .archive: return ["zip", "ipa", "rar", "7z", "tar", "gz", "xz", "bz2"]
+            }
+        }
+        func matches(_ url: URL) -> Bool {
+            wqIsDirectory(url) || extensions.contains(url.pathExtension.lowercased())
+        }
+    }
 
     private var items: [URL] {
         _ = browser.refreshTick
         let contents = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey])) ?? []
-        let filtered = browser.searchText.isEmpty ? contents : contents.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(browser.searchText) }
+        let searched = browser.searchText.isEmpty ? contents : contents.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(browser.searchText) }
+        let filtered = kindFilter.map { kind in searched.filter { kind.matches($0) } } ?? searched
         return wqSortContents(filtered, by: browser.sort, ascending: browser.ascending)
     }
     private var isRoot: Bool { dir == root }
@@ -690,38 +707,110 @@ struct WQDirView: View {
         (try? FileManager.default.attributesOfFileSystem(forPath: dir.path)[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
     }
 
+    private var totalSpaceBytes: Int64 {
+        (try? FileManager.default.attributesOfFileSystem(forPath: dir.path)[.systemSize] as? NSNumber)?.int64Value ?? 0
+    }
+
+    private var folderCount: Int {
+        let contents = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return contents.filter { wqIsDirectory($0) }.count
+    }
+
     var body: some View {
-        List {
-            Section {
-                HStack(spacing: 12) {
-                    MDMStatCard(icon: "folder", label: "Item", value: "\(items.count)", accent: .mdmAccent)
-                    MDMStatCard(icon: "internaldrive", label: "Ukuran", value: formatBytes(folderTotalBytes), accent: .mdmAccent2)
-                    MDMStatCard(icon: "externaldrive", label: "Kosong", value: formatBytes(freeSpaceBytes), accent: .mdmSuccess)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                // Subjudul: jumlah + ruang kosong perangkat.
+                Text(isRoot ? "\(folderCount) Folder • \(formatBytes(freeSpaceBytes)) Tersedia" : "\(items.count) Item • \(formatBytes(freeSpaceBytes)) Tersedia")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if isRoot {
+                    storageCard
                 }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 4, trailing: 16))
-                .listRowSeparator(.hidden)
-            }
-            if isRoot {
-                let favorites = WQFavorites.all()
-                if !favorites.isEmpty {
-                    Section("Favorit") {
-                        ForEach(favorites, id: \.self) { fav in
-                            row(fav, isFavorite: true)
+                // Cari di dalam folder ini (menggantikan .searchable).
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Cari folder atau file…", text: $browser.searchText)
+                        .autocapitalization(.none).autocorrectionDisabled()
+                    if !browser.searchText.isEmpty {
+                        Button { browser.searchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(Color.mdmSurfaceMuted, in: Capsule())
+                // Chip lokasi + jenis file. Chip lokasi pindah ke
+                // akar lokasi itu; chip jenis memfilter daftar file
+                // di folder ini (folder selalu tampil).
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        filterChip(icon: "arrow.down.circle.fill", title: "Unduhan", selected: browser.location == .downloads && kindFilter == nil) {
+                            browser.location = .downloads
+                            browser.path.removeAll()
+                            kindFilter = nil
+                        }
+                        filterChip(icon: "doc.fill", title: "Dokumen", selected: browser.location == .documents && kindFilter == nil) {
+                            browser.location = .documents
+                            browser.path.removeAll()
+                            kindFilter = nil
+                        }
+                        filterChip(icon: "photo.fill", title: "Media / Foto", selected: kindFilter == .media) {
+                            kindFilter = kindFilter == .media ? nil : .media
+                        }
+                        filterChip(icon: "archivebox.fill", title: "Arsip (ZIP/IPA)", selected: kindFilter == .archive) {
+                            kindFilter = kindFilter == .archive ? nil : .archive
+                        }
+                        filterChip(icon: "gearshape", title: "Library", selected: browser.location == .library && kindFilter == nil) {
+                            browser.location = .library
+                            browser.path.removeAll()
+                            kindFilter = nil
                         }
                     }
                 }
+                if isRoot {
+                    let favorites = WQFavorites.all()
+                    if !favorites.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Favorit").font(.title3).fontWeight(.bold)
+                            ForEach(favorites, id: \.self) { fav in
+                                row(fav, isFavorite: true)
+                            }
+                        }
+                    }
+                }
+                // Kepala daftar + pil urutan.
+                HStack {
+                    Text("Semua File").font(.title3).fontWeight(.bold)
+                    Spacer()
+                    Menu {
+                        Picker("Urutkan", selection: $browser.sort) {
+                            ForEach(WQSort.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        Button(browser.ascending ? "Z ke A / Terbaru dulu" : "A ke Z / Terlama dulu") { browser.ascending.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.arrow.down").font(.caption)
+                            Text("\(browser.sort.label) • \(browser.ascending ? "Menaik" : "Menurun")").font(.subheadline)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Color.mdmSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                    }
+                }
+                if items.isEmpty {
+                    MDMEmptyState(icon: "folder", title: "Folder kosong", message: "File hasil download dan file yang diimpor muncul di sini.")
+                        .frame(maxWidth: .infinity)
+                }
+                ForEach(items, id: \.self) { url in
+                    row(url, isFavorite: false)
+                }
             }
-            if items.isEmpty {
-                MDMEmptyState(icon: "folder", title: "Folder kosong", message: "File hasil download dan file yang diimpor muncul di sini.")
-            }
-            ForEach(items, id: \.self) { url in
-                row(url, isFavorite: false)
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
-        .navigationTitle(isRoot ? "My Files" : dir.lastPathComponent)
-        .searchable(text: $browser.searchText, prompt: "Cari di folder ini")
-        .scrollContentBackground(.hidden)
+        .navigationTitle(isRoot ? "File Saya" : dir.lastPathComponent)
+        .navigationBarTitleDisplayMode(.large)
         .background(Color.mdmBackground)
         .safeAreaInset(edge: .top) {
             if !browser.path.isEmpty {
@@ -744,19 +833,42 @@ struct WQDirView: View {
             if !editing { browser.selection.removeAll() }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { EditButton() }
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    withAnimation { editMode?.wrappedValue = isEditing ? .inactive : .active }
+                } label: {
+                    Text(isEditing ? "Selesai" : "Edit")
+                        .font(.subheadline).fontWeight(.medium)
+                        .foregroundStyle(Color.mdmAccent)
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(Color.mdmSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if !browser.selection.isEmpty {
-                    Menu("Pilihan (\(browser.selection.count))") {
-                        Button("Pindahkan…") {
-                            browser.moveItems = Array(browser.selection)
-                            browser.selection.removeAll()
-                        }
-                        Button("Kompres jadi ZIP") { compress(Array(browser.selection)) }
-                        Button("Hapus", role: .destructive) { browser.pendingDeleteMany = Array(browser.selection) }
-                    }
+                Menu {
+                    Button("Folder baru") { browser.showCreateFolder = true }
+                    Button("Impor file…") { browser.showImporter = true }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.mdmAccent)
+                        .frame(width: 34, height: 34)
+                        .background(Color.mdmSurface, in: Circle())
+                        .overlay(Circle().strokeBorder(Color.mdmBorder, lineWidth: 1))
                 }
                 Menu {
+                    if !browser.selection.isEmpty {
+                        Section("Pilihan (\(browser.selection.count))") {
+                            Button("Pindahkan…") {
+                                browser.moveItems = Array(browser.selection)
+                                browser.selection.removeAll()
+                            }
+                            Button("Kompres jadi ZIP") { compress(Array(browser.selection)) }
+                            Button("Hapus", role: .destructive) { browser.pendingDeleteMany = Array(browser.selection) }
+                        }
+                        Divider()
+                    }
                     Picker("Urutkan", selection: $browser.sort) {
                         ForEach(WQSort.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
@@ -772,10 +884,20 @@ struct WQDirView: View {
                         ForEach(WQLocation.allCases) { Text($0.label).tag($0) }
                     }
                     Button("Cadangan & Baru dihapus") { browser.sheet = .backups }
-                } label: { Image(systemName: "ellipsis.circle") }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.mdmAccent)
+                        .frame(width: 34, height: 34)
+                        .background(Color.mdmSurface, in: Circle())
+                        .overlay(Circle().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                }
             }
         }
-        .onChange(of: browser.location) { _ in browser.path.removeAll() }
+        .onChange(of: browser.location) { _ in
+            browser.path.removeAll()
+            kindFilter = nil
+        }
         .safeAreaInset(edge: .bottom) {
             if let moving = browser.moveItems {
                 HStack {
@@ -789,6 +911,59 @@ struct WQDirView: View {
                 .background(.thinMaterial)
             }
         }
+    }
+
+    /// Kartu penyimpanan perangkat: total + kosong dari atribut
+    /// filesystem (angka nyata), bilah terpakai, tiga statistik.
+    private var storageCard: some View {
+        let used = max(0, totalSpaceBytes - freeSpaceBytes)
+        let fraction = totalSpaceBytes > 0 ? Double(used) / Double(totalSpaceBytes) : 0
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Penyimpanan Perangkat").font(.headline)
+            Text("\(formatBytes(freeSpaceBytes)) Tersedia dari \(formatBytes(totalSpaceBytes))")
+                .font(.subheadline).foregroundStyle(.secondary)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.mdmSurfaceMuted)
+                    Capsule()
+                        .fill(LinearGradient(colors: [Color.mdmAccent, Color.mdmAccent2], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(0, geo.size.width * fraction))
+                }
+            }
+            .frame(height: 8)
+            HStack {
+                storageStat(label: "Total Folder", value: "\(folderCount)")
+                Spacer()
+                storageStat(label: "Ukuran", value: formatBytes(folderTotalBytes))
+                Spacer()
+                storageStat(label: "Bebas", value: formatBytes(freeSpaceBytes))
+            }
+        }
+        .padding(16)
+        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mdmBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
+    }
+
+    private func storageStat(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.headline).lineLimit(1)
+        }
+    }
+
+    private func filterChip(icon: String, title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.subheadline)
+                Text(title).font(.subheadline).fontWeight(selected ? .semibold : .regular)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(selected ? Color.mdmAccent : Color.mdmSurface, in: Capsule())
+            .foregroundStyle(selected ? .white : Color.primary)
+            .overlay(Capsule().strokeBorder(Color.mdmBorder.opacity(selected ? 0 : 1), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private func row(_ url: URL, isFavorite: Bool) -> some View {
@@ -818,6 +993,7 @@ struct WQDirView: View {
                         openDefault(url)
                     }
                 } label: { rowLabel(url, isDir: false) }
+                .buttonStyle(.plain)
             }
         }
         .contextMenu {
@@ -847,9 +1023,6 @@ struct WQDirView: View {
             Button("Ubah nama") { browser.renameTarget = url; browser.renameText = url.lastPathComponent }
             Button("Hapus", role: .destructive) { browser.pendingDelete = url }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Hapus", role: .destructive) { browser.pendingDelete = url }
-        }
     }
 
     /// Imports a script file already in My Files as a browser userscript,
@@ -864,35 +1037,96 @@ struct WQDirView: View {
         browser.notice = store.importUserscript(source: source, fileName: url.lastPathComponent)
     }
 
+    /// Kartu baris ala mockup: ubin ikon, nama + metadata
+    /// (jumlah isi folder / ukuran file + tanggal diubah), menu
+    /// "•••", chevron untuk folder, pratinjau untuk file.
     private func rowLabel(_ url: URL, isDir: Bool) -> some View {
-        HStack {
+        let selected = browser.selection.contains(url)
+        return HStack(spacing: 12) {
             if isEditing {
-                Image(systemName: browser.selection.contains(url) ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(browser.selection.contains(url) ? Color.accentColor : Color.secondary)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .font(.title3)
             }
-            Image(systemName: isDir ? "folder.fill" : iconFor(url))
-                .foregroundStyle(isDir ? Color.mdmAccent : DownloadCategory.from(fileName: url.lastPathComponent, mime: nil).mdmTint)
-            VStack(alignment: .leading) {
-                Text(url.lastPathComponent).lineLimit(1)
-                Text(isDir ? "Folder" : fileSize(url)).font(.caption).foregroundStyle(.secondary)
+            ZStack {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color.mdmSurfaceMuted)
+                    .frame(width: 52, height: 52)
+                if isDir {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(LinearGradient(colors: [Color.mdmAccent, Color.indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
+                } else {
+                    Image(systemName: iconFor(url))
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(DownloadCategory.from(fileName: url.lastPathComponent, mime: nil).mdmTint)
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(url.lastPathComponent).font(.subheadline).fontWeight(.semibold).lineLimit(2)
+                Text(rowMeta(url, isDir: isDir)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
+            Menu {
+                Button("Info") { browser.sheet = .info(url) }
+                Button(WQFavorites.contains(url) ? "Hapus dari Favorit" : "Tambah ke Favorit") {
+                    WQFavorites.toggle(url)
+                    browser.bump()
+                }
+                if !isDir {
+                    ShareLink(item: url) { Text("Bagikan") }
+                    Button("Duplikat") { duplicate(url) }
+                    Button("Kompres jadi ZIP") { compress([url]) }
+                    if ArchiveExtractor.isSupportedArchive(url.lastPathComponent) {
+                        Button("Ekstrak di sini") { browser.pendingExtract = url }
+                    }
+                }
+                Button("Ubah nama") { browser.renameTarget = url; browser.renameText = url.lastPathComponent }
+                Button("Hapus", role: .destructive) { browser.pendingDelete = url }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.subheadline).fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .background(Color.mdmSurfaceMuted, in: Circle())
+            }
+            .buttonStyle(.plain)
             if isDir {
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            if !isDir {
-                Button { browser.previewURL = url } label: { Image(systemName: "eye") }.buttonStyle(.plain)
-                ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }.buttonStyle(.plain)
+            } else {
+                Button { browser.previewURL = url } label: {
+                    Image(systemName: "eye").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
             }
         }
+        .padding(12)
+        .background(selected && isEditing ? Color.mdmAccent.opacity(0.08) : Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(selected && isEditing ? Color.mdmAccent : Color.mdmBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(0.04), radius: 4, y: 1)
+        .contentShape(RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func rowMeta(_ url: URL, isDir: Bool) -> String {
+        let date = modifiedLabel(url)
+        if isDir {
+            let count = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil))?.count ?? 0
+            return "Folder • \(count) item • Diubah \(date)"
+        }
+        return "\(formatBytes(wqFileSize(url))) • Diubah \(date)"
+    }
+
+    private func modifiedLabel(_ url: URL) -> String {
+        let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date.distantPast
+        let calendar = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return "Hari ini, \(time)" }
+        if calendar.isDateInYesterday(date) { return "Kemarin, \(time)" }
+        return date.formatted(date: .abbreviated, time: .omitted)
     }
 
     private func iconFor(_ url: URL) -> String {
         DownloadCategory.from(fileName: url.lastPathComponent, mime: nil).systemImage
-    }
-
-    private func fileSize(_ url: URL) -> String {
-        formatBytes(wqFileSize(url))
     }
 
     private func openDefault(_ url: URL) {
