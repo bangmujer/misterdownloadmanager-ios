@@ -104,6 +104,13 @@ struct DownloadItem: Identifiable, Codable {
     /// signed URL for the SAME format instead of failing outright.
     var youTubeVideoID: String? = nil
     var youTubeItag: Int? = nil
+    /// The original URL that was queued, before the first probe
+    /// followed redirects to a signed/CDN URL and overwrote `url`.
+    /// Probing this again yields a fresh signed URL, so a 403/410
+    /// on an expired signed URL can be recovered without losing
+    /// the bytes already on disk. Nil for items created before
+    /// v1.0.28 (their original URL was already overwritten).
+    var sourceURL: String? = nil
 
     var progress: Double {
         guard let total = totalBytes, total > 0 else { return 0 }

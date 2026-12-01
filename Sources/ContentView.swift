@@ -632,6 +632,10 @@ struct DownloadDetailView: View {
     var item: DownloadItem
     @State private var extracted: [URL] = []
     @State private var extractMessage = ""
+    @State private var showingRelink = false
+    @State private var relinkURL = ""
+    @State private var relinkMessage = ""
+    @State private var relinkBusy = false
 
     var body: some View {
         Form {
@@ -674,6 +678,13 @@ struct DownloadDetailView: View {
                 if item.state == .downloading { Button("Pause") { store.pause(id: item.id) } }
                 if item.state != .downloading && item.state != .completed { Button("Start / Resume") { store.start(id: item.id) } }
                 Button("Retry from scratch") { store.retry(id: item.id) }
+                if item.state == .failed && !item.isTorrent {
+                    Button("Tempel URL baru") {
+                        relinkURL = item.sourceURL ?? ""
+                        relinkMessage = ""
+                        showingRelink = true
+                    }
+                }
                 if item.state == .completed {
                     ShareLink(item: store.downloadsDir.appendingPathComponent(item.fileName)) { Label("Share file", systemImage: "square.and.arrow.up") }
                     if ArchiveExtractor.isSupportedArchive(item.fileName) {
@@ -698,6 +709,53 @@ struct DownloadDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .scrollContentBackground(.hidden)
         .background(Color.mdmBackground)
+        .sheet(isPresented: $showingRelink) {
+            NavigationStack {
+                Form {
+                    Section {
+                        Text("Tempel tautan ASAL unduhan ini — tautan halaman atau tautan yang pertama kali ditempel — bukan alamat hasil redirect yang sudah kedaluwarsa. Progres \(Int(item.progress * 100))% yang sudah terunduh dipertahankan kalau ukuran filenya sama.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("https://…", text: $relinkURL)
+                            .disableAutocorrection(true)
+                            .textInputAutocapitalization(.never)
+                        Button("Tempel dari clipboard") {
+                            if let pasted = UIPasteboard.general.string {
+                                relinkURL = pasted
+                            }
+                        }
+                        if relinkBusy { ProgressView() }
+                        if !relinkMessage.isEmpty {
+                            Text(relinkMessage).font(.caption).foregroundStyle(.red)
+                        }
+                        Button("Simpan & periksa tautan") {
+                            relinkBusy = true
+                            relinkMessage = ""
+                            let id = item.id
+                            let text = relinkURL
+                            Task {
+                                let err = await store.relinkItem(id: id, urlString: text)
+                                relinkBusy = false
+                                if let err {
+                                    relinkMessage = err
+                                } else {
+                                    showingRelink = false
+                                }
+                            }
+                        }
+                        .disabled(relinkBusy || relinkURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .navigationTitle("URL baru")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Batal") { showingRelink = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
     }
 
     private var detailStatusTone: MDMStatusTone {

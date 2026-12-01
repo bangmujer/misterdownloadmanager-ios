@@ -506,7 +506,7 @@ final class DownloadStore: ObservableObject {
             name = DownloadStore.cleanFileName(cdName)
         }
         let cat = category ?? DownloadCategory.from(fileName: name, mime: nil)
-        var item = DownloadItem(url: trimmed, fileName: name, category: cat, state: settings.startPaused ? .paused : .queued, connections: connections ?? settings.maxConnections, referer: referer, userAgent: settings.userAgent, checksumType: checksumType, checksumValue: checksumValue, site: url.host)
+        var item = DownloadItem(url: trimmed, fileName: name, category: cat, state: settings.startPaused ? .paused : .queued, connections: connections ?? settings.maxConnections, referer: referer, userAgent: settings.userAgent, checksumType: checksumType, checksumValue: checksumValue, site: url.host, sourceURL: trimmed)
         item.userAgent = settings.userAgent
         // YouTube refresh keys: the watch id from the referer plus the
         // format itag from the signed URL itself (googlevideo URLs
@@ -679,10 +679,12 @@ final class DownloadStore: ObservableObject {
     }
 
     /// One download run, with at most ONE signed-URL refresh: when an
-    /// attempt dies with HTTP 403/410 on a YouTube item, the signed
-    /// URL is re-extracted for the same format (same itag) and the
-    /// attempt runs again against the fresh URL. Anything else, and
-    /// the attempt's own failed/paused handling stands.
+    /// attempt dies with HTTP 403/410, the URL is refreshed and the
+    /// attempt runs again against the fresh URL — re-extracted for
+    /// the same format (same itag) on a YouTube item, or re-probed
+    /// from the stored original URL on any other item whose signed
+    /// URL expired. Anything else, and the attempt's own
+    /// failed/paused handling stands.
     private func runDownload(id: UUID) async {
         var refreshed = false
         attemptLoop: while true {
@@ -699,6 +701,7 @@ final class DownloadStore: ObservableObject {
                 }
                 refreshed = true
                 if await applyFreshYouTubeURL(id: id) { continue attemptLoop }
+                if await applyFreshSignedURL(id: id) { continue attemptLoop }
                 await MainActor.run {
                     self.updateItem(id) { $0.state = .failed; $0.errorMessage = error.localizedDescription; $0.speedBytesPerSec = 0 }
                 }
@@ -731,11 +734,98 @@ final class DownloadStore: ObservableObject {
         return true
     }
 
-    private func isRefreshableYouTubeError(_ error: Error, id: UUID) -> Bool {
+    /// Refreshes a 403'd/410'd non-YouTube item by re-probing its
+    /// stored original URL: the probe follows the redirect again
+    /// and yields a fresh signed URL. On-disk segment bytes are
+    /// kept when the fresh total matches (see probeAndAdoptFreshURL).
+    /// False when there is no stored original URL, the probe fails,
+    /// or it yields the URL already stored.
+    private func applyFreshSignedURL(id: UUID) async -> Bool {
+        guard let item = item(id), let source = item.sourceURL,
+              let probeURL = URL(string: source) else { return false }
+        return await probeAndAdoptFreshURL(id: id, probeURL: probeURL)
+    }
+
+    /// Probes `probeURL` (an original, pre-redirect URL) and adopts
+    /// the fresh final URL it redirects to. Segment files are kept
+    /// only when the fresh total equals the stored total and the
+    /// server still supports ranges; otherwise the segments are
+    /// dropped so the next attempt rebuilds them against the new
+    /// URL instead of merging bytes from a different file. A stale
+    /// stored filename carrying "; filename=..." is cleaned only
+    /// when segments are kept: the single-stream .part file is
+    /// named after the filename, so renaming there would orphan
+    /// the bytes already downloaded. Only hosts are logged, never
+    /// URL values (signed URLs carry tokens).
+    private func probeAndAdoptFreshURL(id: UUID, probeURL: URL) async -> Bool {
+        guard let item = item(id) else { return false }
+        let oldTotal = item.totalBytes
+        let oldSegments = item.segments
+        let oldHost = URL(string: item.url)?.host ?? "-"
+        let probe: ProbeResult
+        do {
+            probe = try await DownloadEngine.probe(url: probeURL, settings: settings, referer: item.referer)
+        } catch {
+            return false
+        }
+        let freshURLString = probe.finalURL.absoluteString
+        guard freshURLString != item.url else { return false }
+        let keepSegments = oldTotal != nil && probe.totalBytes == oldTotal && probe.acceptRanges && !oldSegments.isEmpty
+        let newHost = probe.finalURL.host ?? "-"
+        await MainActor.run {
+            self.updateItem(id) {
+                $0.url = freshURLString
+                $0.totalBytes = probe.totalBytes
+                $0.resumeSupported = probe.acceptRanges
+                $0.mimeType = probe.mimeType
+                $0.errorMessage = nil
+                if keepSegments {
+                    $0.fileName = DownloadStore.cleanFileName($0.fileName)
+                }
+                if !keepSegments { $0.segments = [] }
+            }
+        }
+        if !keepSegments, !oldSegments.isEmpty { removeSegmentFiles(id: id) }
+        MDMLog("[DL] refresh url \(oldHost) -> \(newHost) segmenDipertahankan=\(keepSegments)")
+        return true
+    }
+
+    /// Manual recovery for a failed item whose stored URL is dead
+    /// and whose original URL was never saved (items created before
+    /// v1.0.28): the user pastes the original link, it is probed
+    /// for a fresh URL, and on-disk segment bytes are kept when the
+    /// total matches. Returns an error message when the link cannot
+    /// be used, nil on success. The item is left paused; the user
+    /// resumes it explicitly.
+    func relinkItem(id: UUID, urlString: String) async -> String? {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let probeURL = URL(string: trimmed), probeURL.scheme == "http" || probeURL.scheme == "https" else {
+            return "URL tidak valid. Pakai http(s)://."
+        }
+        guard let item = item(id) else { return "Unduhan tidak ditemukan." }
+        if trimmed == item.url {
+            return "URL ini sama dengan alamat yang tersimpan (yang sudah 403). Tempel tautan ASAL halaman unduhannya, bukan alamat hasil redirect."
+        }
+        guard await probeAndAdoptFreshURL(id: id, probeURL: probeURL) else {
+            return "Tautan ini tidak memberi alamat unduhan yang segar. Periksa tautannya, lalu coba lagi."
+        }
+        await MainActor.run {
+            self.updateItem(id) {
+                $0.sourceURL = trimmed
+                if $0.state == .failed { $0.state = .paused }
+            }
+        }
+        return nil
+    }
+
+    private func isRefreshableURLError(_ error: Error, id: UUID) -> Bool {
         let nsErr = error as NSError
         guard nsErr.domain == "MDMDownload", nsErr.code == 403 || nsErr.code == 410 else { return false }
-        guard let item = item(id), item.youTubeVideoID != nil, item.youTubeItag != nil else { return false }
-        return true
+        guard let item = item(id) else { return false }
+        if item.youTubeVideoID != nil, item.youTubeItag != nil { return true }
+        // A non-YouTube item is recoverable when its original URL
+        // is stored: re-probing it yields a fresh signed URL.
+        return item.sourceURL != nil
     }
 
     private func runDownloadAttempt(id: UUID) async -> DownloadAttemptOutcome {
@@ -858,7 +948,13 @@ final class DownloadStore: ObservableObject {
             // player-like shape. If one stream also 403s, the lever
             // left is the in-page fetch, not request shape.
             let isGoogleVideo = effectiveURL.host?.hasSuffix("googlevideo.com") == true
-            let connections = isGoogleVideo ? 1 : max(1, min(60, item.connections))
+            let wanted = isGoogleVideo ? 1 : max(1, min(60, item.connections))
+            // Jangan pecah file kecil jadi puluhan segmen: segmen di
+            // bawah ~2 MB hanya menambah handshake dan tugas daemon
+            // tanpa menambah kecepatan — unduhan 5 MB dengan 60
+            // koneksi terasa putus-putus di perangkat, sementara
+            // file besar tetap memakai sampai 60 segmen.
+            let connections = max(1, min(wanted, Int(total / 2_097_152)))
             var segments = item.segments
             if isGoogleVideo && segments.count > connections {
                 // Segments built under the old 8-connection layout do
@@ -951,7 +1047,7 @@ final class DownloadStore: ObservableObject {
                 await MainActor.run { self.updateItem(id) { if $0.state == .downloading { $0.state = .paused } } }
                 return .done
             }
-            if isRefreshableYouTubeError(error, id: id) {
+            if isRefreshableURLError(error, id: id) {
                 return .needsRefresh(error)
             }
             await MainActor.run {
