@@ -2772,7 +2772,10 @@ final class BrowserSession: ObservableObject {
       dead = (cb > -Infinity) ? Math.max(0, r0.bottom - cb) : 0;
       el.setAttribute(DEAD_PX, String(dead));
     }
-    var eff = Math.max(0, px + 8 - dead);
+    // Dead space may shave at most 8px off the lift: a bar whose
+    // empty tail is its own glass card must clear the pill with its
+    // visible body, not tuck 80+px of card underneath it.
+    var eff = Math.max(0, px + 8 - Math.min(dead, 8));
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
     if (prevPx !== null && prevBottom !== null && Math.abs(parseFloat(prevPx) - eff) <= 0.5) {
@@ -4929,7 +4932,7 @@ struct BrowserView: View {
                 if let tab = session.selectedTab {
                     BrowserWebView(session: session, tabID: tab.id, settings: store.browserSettings, interfaceStyle: BrowserSession.webInterfaceStyle(for: store.settings.themeName))
                         .id(tab.id)
-                        .background(GeometryReader { proxy in Color.clear.preference(key: WebViewFrameKey.self, value: proxy.frame(in: .named("browserSpace"))) })
+                        .background(GeometryReader { proxy in Color.clear.preference(key: WebViewFrameKey.self, value: proxy.frame(in: .global)) })
                 }
                 if let tab = session.selectedTab, let code = tab.httpErrorCode, tab.showsStartPage != true {
                     httpErrorView(tab: tab, code: code)
@@ -5040,7 +5043,6 @@ struct BrowserView: View {
         // paints to the physical bottom edge with no white band; the
         // navbar VStack above is lifted clear of the tab bar.
         .ignoresSafeArea(edges: .bottom)
-        .coordinateSpace(name: "browserSpace")
         .overlay(alignment: .top) {
             if let notice = capturedNotice {
                 Text(notice)
@@ -5329,7 +5331,7 @@ struct BrowserView: View {
         // Measure the navbar only (not the DevTools row or cards above
         // it): the bottom-bar lift only has to clear the pill, and
         // measuring the whole stack floated the page bar too high.
-        .background(GeometryReader { proxy in Color.clear.preference(key: ChromeStackHeightKey.self, value: proxy.size.height).preference(key: NavBarFrameKey.self, value: proxy.frame(in: .named("browserSpace"))) })
+        .background(GeometryReader { proxy in Color.clear.preference(key: ChromeStackHeightKey.self, value: proxy.size.height).preference(key: NavBarFrameKey.self, value: proxy.frame(in: .global)) })
     }
 
     /// Via-style site popup from the shield button: the site's title and
@@ -5422,10 +5424,26 @@ struct BrowserView: View {
     /// stays the pushed value.
     private func refreshChromeOverlap() {
         guard webViewFrame.height > 0, navBarFrame.height > 0 else { return }
-        let lift = max(0, webViewFrame.maxY - navBarFrame.minY + 8)
-        guard abs(lift - session.chromeLiftPx) > 0.5 else { return }
-        session.chromeLiftPx = lift
+        // The bar's natural bottom is the layout viewport's bottom edge:
+        // the web view's bounds minus its bottom safe-area inset (the
+        // dock zone the page never paints into). Measure the overlap
+        // in the web view's own coordinates: convert the pill's window
+        // frame into the web view, so no SwiftUI coordinate-space
+        // mismatch can under-read the overlap (v1.0.42 read ~0 while
+        // the pill covered the bar by ~15px).
         let id = session.selectedID
+        if let webView = session.webViews[id], webView.window != nil {
+            let pillInWebView = webView.convert(navBarFrame, from: nil)
+            let viewportBottom = webView.bounds.height - webView.safeAreaInsets.bottom
+            let overlap = viewportBottom - pillInWebView.minY
+            let lift = max(0, overlap + 20)
+            guard abs(lift - session.chromeLiftPx) > 0.5 else { return }
+            session.chromeLiftPx = lift
+            session.pushBottomBarLift(to: webView)
+            return
+        }
+        guard abs(session.bottomScrollInset - session.chromeLiftPx) > 0.5 else { return }
+        session.chromeLiftPx = session.bottomScrollInset
         if let webView = session.webViews[id] {
             session.pushBottomBarLift(to: webView)
         }
