@@ -2253,6 +2253,7 @@ final class BrowserSession: ObservableObject {
   var ORIG_TRANSFORM = 'data-mdm-orig-transform';
   var LIFT_PX = 'data-mdm-lift-px';
   var DEAD_PX = 'data-mdm-dead-px';
+  var LIFT_KIND_DIALOG = 'data-mdm-lift-dialog';
   var ORIG_BG = 'data-mdm-orig-bg';
   var ORIG_SHADOW = 'data-mdm-orig-shadow';
   var ORIG_GLASS = 'data-mdm-glass';
@@ -2394,6 +2395,58 @@ final class BrowserSession: ObservableObject {
     if (px > 0 && Math.abs(r.bottom - (vh - px)) <= 70) return true;
     return false;
   }
+  // Centered modal dialogs whose action button sits under the pill:
+  // a tall panel inside a fullscreen fixed overlay (or fixed itself),
+  // or a short real modal (dialog role, aria-modal, or overlay
+  // child), whose bottom edge lies in the pill's occlusion zone with
+  // a visible control occluded down there. Lifts like a sheet:
+  // position only, opaque background kept. Short nav bars never
+  // qualify (no modal role, no overlay ancestor), so the glass-bar
+  // treatment for YouTube/Vidio bars is untouched; panels holding
+  // a password field never move (login forms stay put).
+  function isOccludedDialog(el, px, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    if (el.querySelector('input[type="password"]')) return false;
+    var vh = window.innerHeight;
+    var vw = window.innerWidth;
+    var r = cssRect(el, z);
+    if (r.height <= 0 || r.width < 40) return false;
+    if (r.height >= vh * 0.95 && r.width >= vw * 0.95) return false;
+    if (r.top >= vh || r.bottom <= 0) return false;
+    var occludeLine = vh - px - 8;
+    if (r.bottom <= occludeLine || r.bottom > vh + 70) return false;
+    var role = (el.getAttribute('role') || '').toLowerCase();
+    var modalRole = role === 'dialog' || role === 'alertdialog' || role === 'alert' || el.getAttribute('aria-modal') === 'true';
+    var pos = cs.position;
+    var selfAnchored = pos === 'fixed' || pos === 'sticky' || pos === 'absolute';
+    var overlayAncestor = false;
+    var node = el.parentElement;
+    var depth = 0;
+    while (node && depth < 5) {
+      var pcs = window.getComputedStyle(node);
+      if (pcs.position === 'fixed') {
+        var pr = cssRect(node, z);
+        if (pr.height >= vh * 0.95 && pr.width >= vw * 0.95) { overlayAncestor = true; break; }
+      }
+      node = node.parentElement;
+      depth++;
+    }
+    var tall = r.height > vh * 0.45;
+    if (tall) { if (!selfAnchored && !overlayAncestor) return false; }
+    else { if (!modalRole && !overlayAncestor) return false; }
+    var ctrls = el.querySelectorAll('button, a[href], input, select, textarea, [role="button"]');
+    for (var i = 0; i < ctrls.length; i++) {
+      var c = ctrls[i];
+      var ccs = window.getComputedStyle(c);
+      if (ccs.display === 'none' || ccs.visibility === 'hidden') continue;
+      var cr = cssRect(c, z);
+      if (cr.height <= 0 || cr.width <= 0) continue;
+      if (cr.bottom > occludeLine) return true;
+    }
+    return false;
+  }
   function parentOf(el) {
     if (el.parentElement) return el.parentElement;
     var root = el.getRootNode ? el.getRootNode() : null;
@@ -2425,7 +2478,7 @@ final class BrowserSession: ObservableObject {
     var node = el;
     var found = null;
     while (node && node !== document.documentElement) {
-      if (node instanceof HTMLElement && (isBottomBar(node, px, 70, z) || isBottomSheet(node, px, z))) found = node;
+      if (node instanceof HTMLElement && (isBottomBar(node, px, 70, z) || isBottomSheet(node, px, z) || isOccludedDialog(node, px, z))) found = node;
       node = parentOf(node);
     }
     return found;
@@ -2633,6 +2686,7 @@ final class BrowserSession: ObservableObject {
     el.style.bottom = el.getAttribute(ORIG_BOTTOM) || '';
     el.style.transform = el.getAttribute(ORIG_TRANSFORM) || '';
     el.removeAttribute(LIFT_PX);
+    el.removeAttribute(LIFT_KIND_DIALOG);
     el.removeAttribute(DEAD_PX);
     el.removeAttribute(ORIG_BOTTOM);
     el.removeAttribute(ORIG_TRANSFORM);
@@ -2738,7 +2792,7 @@ final class BrowserSession: ObservableObject {
     for (var i = 0; i < lifted.length; i++) {
       var prev = lifted[i];
       var pcs = window.getComputedStyle(prev);
-      if (prev.isConnected && pcs.display !== 'none' && pcs.visibility !== 'hidden') { if (isBottomSheet(prev, px, z)) { liftSheet(prev, px, z); } else { lift(prev, px, z); } kept.push(prev); }
+      if (prev.isConnected && pcs.display !== 'none' && pcs.visibility !== 'hidden') { if (isBottomSheet(prev, px, z) || prev.hasAttribute(LIFT_KIND_DIALOG)) { liftSheet(prev, px, z); } else { lift(prev, px, z); } kept.push(prev); }
       else { restore(prev); log('restore ' + describe(prev)); }
     }
     lifted = kept;
@@ -2751,7 +2805,7 @@ final class BrowserSession: ObservableObject {
         if (!hit) continue;
         hit = deepestAtPoint(hit, xs[k], ys[a]);
         var bar = barFromHit(hit, px, z);
-        if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var sheet = isBottomSheet(bar, px, z); var eff = sheet ? liftSheet(bar, px, z) : lift(bar, px, z); log((sheet ? 'liftSheet ' : 'lift ') + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
+        if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
