@@ -2772,10 +2772,13 @@ final class BrowserSession: ObservableObject {
       dead = (cb > -Infinity) ? Math.max(0, r0.bottom - cb) : 0;
       el.setAttribute(DEAD_PX, String(dead));
     }
-    // Dead space may shave at most 8px off the lift: a bar whose
-    // empty tail is its own glass card must clear the pill with its
-    // visible body, not tuck 80+px of card underneath it.
-    var eff = Math.max(0, px + 8 - Math.min(dead, 8));
+    // The dead tail is subtracted in full: it is transparent
+    // safe-area padding, so it may slide under the pill. Capping the
+    // subtraction at 8px (v1.0.43) lifted the whole bar by px and
+    // floated the icons 128px up (probe 22:29 WIT: bot=128px).
+    // With px=128 and dead=83 the full subtraction gives eff=53:
+    // the buttons sit ~28px above the pill, the 22:11 target height.
+    var eff = Math.max(0, px + 8 - dead);
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
     if (prevPx !== null && prevBottom !== null && Math.abs(parseFloat(prevPx) - eff) <= 0.5) {
