@@ -66,7 +66,10 @@ struct DownloadLiveActivityWidget: Widget {
         // persen besar, bar progres tebal, baris tiga info
         // (kecepatan · sisa waktu · ukuran).
         let state = context.state
-        VStack(alignment: .leading, spacing: 8) {
+        // `return` eksplisit: body multi-statement (let + VStack)
+        // tidak bisa implicit return — ini yang menggagalkan
+        // compile run #290 (v1.0.21).
+        return VStack(alignment: .leading, spacing: 8) {
             Text(state.stateText)
                 .font(.caption2.bold())
                 .padding(.horizontal, 8)
