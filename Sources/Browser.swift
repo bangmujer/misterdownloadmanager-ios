@@ -4195,12 +4195,12 @@ final class BrowserSession: ObservableObject {
     }
 
     /// On-device page translation via Apple's Translation framework
-    /// (iOS 18+). The source language is detected on device with
+    /// (iOS 26+). The source language is detected on device with
     /// NaturalLanguage because the direct TranslationSession
     /// initializer requires a known, already-installed source
     /// language; the session is reused while the (source, target)
     /// pair stays the same.
-    @available(iOS 18.0, *)
+    @available(iOS 26.0, *)
     final class PageTranslator {
         enum Failure: Error { case sourceNotDetected }
 
@@ -4213,7 +4213,7 @@ final class BrowserSession: ObservableObject {
                 throw Failure.sourceNotDetected
             }
             if session == nil || sessionSource != source || sessionTarget != target {
-                session = try TranslationSession(installedSource: source, target: target)
+                session = TranslationSession(installedSource: source, target: target)
                 sessionSource = source
                 sessionTarget = target
             }
@@ -5118,7 +5118,7 @@ struct BrowserView: View {
         if translatedTab == tab?.id {
             tools.append(MenuGridItem(label: "Tampilkan halaman asli", systemImage: "arrow.uturn.backward") { showOriginalPage() })
         } else {
-            if #available(iOS 18.0, *) {
+            if #available(iOS 26.0, *) {
                 tools.append(MenuGridItem(label: "Terjemahkan halaman", systemImage: "translate", isEnabled: !isStart) { showingTranslate = true })
             }
         }
@@ -6141,8 +6141,8 @@ struct BrowserView: View {
     }
 
     private func openTranslate(lang: String, name: String) {
-        guard #available(iOS 18.0, *) else {
-            capturedNotice = "Terjemahan Apple membutuhkan iOS 18 atau lebih baru."
+        guard #available(iOS 26.0, *) else {
+            capturedNotice = "Terjemahan Apple membutuhkan iOS 26 atau lebih baru."
             return
         }
         capturedNotice = "Menyiapkan terjemahan ke \(name)…"
@@ -6159,14 +6159,14 @@ struct BrowserView: View {
                 return
             }
             Task { @MainActor in
-                if #available(iOS 18.0, *) {
+                if #available(iOS 26.0, *) {
                     await self.runAppleTranslation(texts: texts, lang: lang, name: name)
                 }
             }
         }
     }
 
-    @available(iOS 18.0, *)
+    @available(iOS 26.0, *)
     private func runAppleTranslation(texts: [String], lang: String, name: String) async {
         do {
             let target = Locale.Language(identifier: Self.appleLocaleIdentifier(for: lang))
@@ -7884,7 +7884,7 @@ struct TranslateView: View {
                     }
                 }
                 Section {
-                    Text("Halaman diterjemahkan di perangkat dengan Apple Translation — tanpa logo, tanpa server, dan tetap bisa dipakai luring setelah model bahasa terunduh. URL-nya tetap sama. Muat ulang halaman untuk kembali ke bahasa aslinya. Sebagian halaman yang sangat interaktif mungkin hanya terterjemah sebagian. Membutuhkan iOS 18 atau lebih baru.")
+                    Text("Halaman diterjemahkan di perangkat dengan Apple Translation — tanpa logo, tanpa server, dan tetap bisa dipakai luring setelah model bahasa terunduh. URL-nya tetap sama. Muat ulang halaman untuk kembali ke bahasa aslinya. Sebagian halaman yang sangat interaktif mungkin hanya terterjemah sebagian. Membutuhkan iOS 26 atau lebih baru.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
