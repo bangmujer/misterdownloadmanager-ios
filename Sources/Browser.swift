@@ -2,6 +2,7 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
+import Translation
 
 // MARK: - Browser, ad-block, tab groups & "Ask AI"
 //
@@ -4140,42 +4141,77 @@ final class BrowserSession: ObservableObject {
         return String(json.dropFirst().dropLast())
     }
 
-    /// Page translation via Google's in-page Translate element: the page
-    /// itself is translated in place, the URL stays the same, and the
-    /// browser's scripts keep working. Page text goes through Google's
-    /// servers. Reloading the tab restores the original page.
-    static func translateScript(lang: String) -> String {
-        """
+    /// Collects the page's text nodes for on-device Apple translation:
+    /// stores the nodes, installs `window.__mdmApplyTranslations(list)`,
+    /// and returns the texts as a JSON array. Reloading the tab
+    /// restores the original page. No server, no branding.
+    static func appleTranslateCollectScript() -> String {
+        \"\"\"
         (function() {
           if (window.__mdmTranslateOn) return 'already';
+          if (!document.body) return '[]';
           window.__mdmTranslateOn = true;
-          var el = document.getElementById('google_translate_element');
-          if (!el) {
-            el = document.createElement('div');
-            el.id = 'google_translate_element';
-            el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#fff;border-bottom:1px solid #ccc;padding:4px 8px;font:12px sans-serif;';
-            document.body.appendChild(el);
+          var skip = {SCRIPT:1, STYLE:1, NOSCRIPT:1, TEXTAREA:1, OPTION:1, SELECT:1, INPUT:1, IFRAME:1};
+          var nodes = [];
+          var texts = [];
+          var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          var n;
+          while ((n = walker.nextNode())) {
+            var p = n.parentElement;
+            if (!p || skip[p.tagName]) continue;
+            var t = n.nodeValue;
+            if (!t || !t.trim()) continue;
+            if (nodes.length >= 3000) break;
+            nodes.push(n);
+            texts.push(t);
           }
-          window.googleTranslateElementInit = function() {
-            try {
-              new google.translate.TranslateElement({pageLanguage: 'auto', includedLanguages: 'id,en,ms,zh-CN,zh-TW,ja,ko,ar,nl,es,fr,de,pt,ru,hi,th,vi', layout: google.translate.TranslateElement.InlineLayout.SIMPLE}, 'google_translate_element');
-            } catch (e) {}
-            var tries = 0;
-            var iv = setInterval(function() {
-              var combo = document.querySelector('.goog-te-combo');
-              if (combo) {
-                combo.value = '\(lang)';
-                try { combo.dispatchEvent(new Event('change')); } catch (e2) {}
-                clearInterval(iv);
-              } else if (++tries > 30) { clearInterval(iv); }
-            }, 300);
+          window.__mdmTranslateNodes = nodes;
+          window.__mdmApplyTranslations = function(list) {
+            var done = 0;
+            for (var i = 0; i < list.length && i < nodes.length; i++) {
+              if (list[i]) { nodes[i].nodeValue = list[i]; done++; }
+            }
+            return done;
           };
-          var s = document.createElement('script');
-          s.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
-          document.head.appendChild(s);
-          return 'ok';
+          return JSON.stringify(texts);
         })()
-        """
+        \"\"\"
+    }
+
+    /// On-device page translation via Apple's Translation framework
+    /// (iOS 17.4+). The system downloads the language models once;
+    /// translation then runs fully on device. The source language
+    /// is auto-detected; the session is reused while the target
+    /// language stays the same.
+    @available(iOS 17.4, *)
+    final class PageTranslator {
+        private var session: TranslationSession?
+        private var sessionTarget: Locale.Language?
+
+        func translate(texts: [String], to target: Locale.Language) async throws -> [String] {
+            if session == nil || sessionTarget != target {
+                session = TranslationSession(configuration: TranslationSession.Configuration(source: nil, target: target))
+                sessionTarget = target
+            }
+            guard let session else { return texts }
+            try await session.prepareTranslation()
+            var out: [String] = []
+            out.reserveCapacity(texts.count)
+            for start in stride(from: 0, to: texts.count, by: 8) {
+                let end = min(start + 8, texts.count)
+                let batch = Array(texts[start..<end])
+                let translated = try await withThrowingTaskGroup(of: (Int, String).self) { group in
+                    for (i, t) in batch.enumerated() {
+                        group.addTask { (i, try await session.translate(t).targetText) }
+                    }
+                    var ordered = Array(repeating: "", count: batch.count)
+                    for try await (i, text) in group { ordered[i] = text }
+                    return ordered
+                }
+                out.append(contentsOf: translated)
+            }
+            return out
+        }
     }
 
     func findInPage(query: String, backwards: Bool, completion: ((Bool) -> Void)? = nil) {
@@ -5037,7 +5073,9 @@ struct BrowserView: View {
         if translatedTab == tab?.id {
             tools.append(MenuGridItem(label: "Tampilkan halaman asli", systemImage: "arrow.uturn.backward") { showOriginalPage() })
         } else {
-            tools.append(MenuGridItem(label: "Terjemahkan halaman", systemImage: "translate", isEnabled: !isStart) { showingTranslate = true })
+            if #available(iOS 17.4, *) {
+                tools.append(MenuGridItem(label: "Terjemahkan halaman", systemImage: "translate", isEnabled: !isStart) { showingTranslate = true })
+            }
         }
         tools.append(MenuGridItem(label: "Mode Baca", systemImage: "book", isEnabled: !isStart) { openReaderMode() })
         if store.browserSettings.showDevToolsButton {
@@ -6049,11 +6087,58 @@ struct BrowserView: View {
     }
 
     private func openTranslate(lang: String, name: String) {
-        session.evaluateJS(BrowserSession.translateScript(lang: lang)) { _, _ in
-            DispatchQueue.main.async {
-                translatedTab = session.selectedID
-                capturedNotice = "Halaman diterjemahkan ke \(name). Muat ulang untuk kembali ke aslinya."
+        guard #available(iOS 17.4, *) else {
+            capturedNotice = "Terjemahan Apple membutuhkan iOS 17.4 atau lebih baru."
+            return
+        }
+        capturedNotice = "Menyiapkan terjemahan ke \(name)…"
+        session.evaluateJS(BrowserSession.appleTranslateCollectScript()) { result, _ in
+            guard let json = result as? String, json != "already",
+                  let data = json.data(using: .utf8),
+                  let texts = try? JSONSerialization.jsonObject(with: data) as? [String],
+                  !texts.isEmpty else {
+                DispatchQueue.main.async {
+                    self.capturedNotice = (result as? String) == "already"
+                        ? "Halaman ini sudah diterjemahkan. Muat ulang untuk kembali ke aslinya."
+                        : "Tidak ada teks yang bisa diterjemahkan di halaman ini."
+                }
+                return
             }
+            Task { @MainActor in
+                if #available(iOS 17.4, *) {
+                    await self.runAppleTranslation(texts: texts, lang: lang, name: name)
+                }
+            }
+        }
+    }
+
+    @available(iOS 17.4, *)
+    private func runAppleTranslation(texts: [String], lang: String, name: String) async {
+        do {
+            let target = Locale.Language(identifier: Self.appleLocaleIdentifier(for: lang))
+            let translated = try await BrowserSession.PageTranslator().translate(texts: texts, to: target)
+            guard let payload = try? JSONSerialization.data(withJSONObject: translated, options: []),
+                  let payloadString = String(data: payload, encoding: .utf8) else { return }
+            session.evaluateJS("window.__mdmApplyTranslations && window.__mdmApplyTranslations(\(payloadString))") { _, _ in
+                Task { @MainActor in
+                    self.translatedTab = self.session.selectedID
+                    self.capturedNotice = "Halaman diterjemahkan ke \(name). Muat ulang untuk kembali ke aslinya."
+                }
+            }
+        } catch {
+            await MainActor.run {
+                self.capturedNotice = "Terjemahan gagal disiapkan (model bahasa mungkin belum terunduh — coba lagi saat online)."
+            }
+        }
+    }
+
+    /// BCP 47 identifiers for Apple's Translation framework: the sheet
+    /// uses zh-CN/zh-TW, the framework wants zh-Hans/zh-Hant.
+    private static func appleLocaleIdentifier(for code: String) -> String {
+        switch code {
+        case "zh-CN": return "zh-Hans"
+        case "zh-TW": return "zh-Hant"
+        default: return code
         }
     }
 
@@ -7599,13 +7684,15 @@ struct TranslateView: View {
     var onTranslate: (String, String) -> Void
     @Environment(\.dismiss) var dismiss
 
+    // Languages Apple's on-device Translation supports. Malay and
+    // Hindi are NOT supported by Apple, so they are not offered.
     static let languages: [(code: String, name: String)] = [
-        ("id", "Indonesia"), ("en", "English"), ("ms", "Melayu"),
+        ("id", "Indonesia"), ("en", "English"),
         ("zh-CN", "Mandarin (Sederhana)"), ("zh-TW", "Mandarin (Tradisional)"),
         ("ja", "Jepang"), ("ko", "Korea"), ("ar", "Arab"),
         ("nl", "Belanda"), ("es", "Spanyol"), ("fr", "Prancis"),
         ("de", "Jerman"), ("pt", "Portugis"), ("ru", "Rusia"),
-        ("hi", "Hindi"), ("th", "Thailand"), ("vi", "Vietnam"),
+        ("pl", "Polandia"), ("th", "Thailand"), ("vi", "Vietnam"),
     ]
 
     var body: some View {
@@ -7619,7 +7706,7 @@ struct TranslateView: View {
                     }
                 }
                 Section {
-                    Text("Halaman diterjemahkan di tempat lewat Google Translate — URL-nya tetap sama. Teks halaman dikirim ke server Google untuk diterjemahkan. Muat ulang halaman untuk kembali ke bahasa aslinya. Sebagian halaman yang sangat interaktif mungkin hanya terterjemah sebagian.")
+                    Text("Halaman diterjemahkan di perangkat dengan Apple Translation — tanpa logo, tanpa server, dan tetap bisa dipakai luring setelah model bahasa terunduh. URL-nya tetap sama. Muat ulang halaman untuk kembali ke bahasa aslinya. Sebagian halaman yang sangat interaktif mungkin hanya terterjemah sebagian. Membutuhkan iOS 17.4 atau lebih baru.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
