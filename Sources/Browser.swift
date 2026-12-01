@@ -6475,7 +6475,8 @@ struct StartPageView: View {
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+                        .background(Color.mdmSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
                         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
