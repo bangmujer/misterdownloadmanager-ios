@@ -561,7 +561,9 @@ struct StartPageSectionConfig: Identifiable, Codable, Equatable {
         StartPageSectionConfig(id: "favorites"),
         StartPageSectionConfig(id: "privacy"),
         StartPageSectionConfig(id: "reading"),
-        StartPageSectionConfig(id: "saran"),
+        StartPageSectionConfig(id: "recent"),
+        StartPageSectionConfig(id: "frequent"),
+        StartPageSectionConfig(id: "recommended"),
     ]
 
     var title: String {
@@ -569,6 +571,9 @@ struct StartPageSectionConfig: Identifiable, Codable, Equatable {
         case "favorites": return "Favorit"
         case "privacy": return "Laporan Privasi"
         case "reading": return "Daftar Bacaan"
+        case "recent": return "Terakhir Dikunjungi"
+        case "frequent": return "Sering Dikunjungi"
+        case "recommended": return "Rekomendasi"
         case "saran": return "Saran"
         default: return id
         }
@@ -578,6 +583,9 @@ struct StartPageSectionConfig: Identifiable, Codable, Equatable {
         case "favorites": return "star"
         case "privacy": return "shield.lefthalf.filled"
         case "reading": return "glasses"
+        case "recent": return "clock"
+        case "frequent": return "chart.bar.fill"
+        case "recommended": return "sparkles"
         case "saran": return "globe"
         default: return "square.grid.2x2"
         }
@@ -714,12 +722,10 @@ struct BrowserSettings: Codable {
     var gestureHardReload: Bool = true
     var bookmarks: [BrowserBookmark] = BrowserBookmark.defaults
     /// Urutan + visibilitas seksi halaman awal (Favorit, Laporan
-    /// Privasi, Daftar Bacaan, Saran), diatur dari tombol Edit di
+    /// Privasi, Daftar Bacaan, Terakhir Dikunjungi, Sering
+    /// Dikunjungi, Rekomendasi), diatur dari tombol Edit di
     /// halaman awal. ID yang tidak dikenal diabaikan saat render.
     var startPageSections: [StartPageSectionConfig] = StartPageSectionConfig.defaults
-    /// Kartu Saran diurutkan dari yang paling sering dikunjungi
-    /// (true) atau yang terbaru (false).
-    var saranFrequentFirst: Bool = true
     // Ask AI: provider id ("Gemini", "ChatGPT", "Claude", "Muse", "Custom") + model per provider.
     // API keys are NOT stored here — see KeychainHelper in BrowserAI.swift.
     // "Custom" is any OpenAI-compatible chat/completions endpoint (own
@@ -1304,6 +1310,7 @@ final class BrowserSession: ObservableObject {
     // (like the DevTools logs) so the script callback never captures
     // the browser view itself.
     var onLoginMessage: ((UUID, [String: Any]) -> Void)?
+    var onBlockStatsMessage: ((UUID, [String: Any]) -> Void)?
     @Published var pendingSavePrompt: SaveLoginPrompt?
     @Published var autofillOffer: AutofillOffer?
     /// True after the user fills from, or dismisses, the autofill offer
@@ -1867,6 +1874,14 @@ final class BrowserSession: ObservableObject {
         // scale locks; the layout at load is unchanged.
         ucc.addUserScript(WKUserScript(
             source: BrowserSession.pinchZoomScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true))
+        // Block stats: always present so failed tracker/ad loads are
+        // counted on every page; the native side only records loads
+        // matching MDM's tracker/ad host lists, and only while
+        // AdBlock is on.
+        ucc.addUserScript(WKUserScript(
+            source: BlockStats.script,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true))
         // Live media sniffer (UltimateBrowser port): hooks the page's
@@ -4318,6 +4333,8 @@ struct BrowserWebView: UIViewRepresentable {
         // Lift geometry: the lift script reports the highest lifted
         // bar edge so the floating buttons hug the web navbar.
         config.userContentController.add(context.coordinator, name: "mdmLiftGeometry")
+        // Block stats: failed tracker/ad loads reported by the page.
+        config.userContentController.add(context.coordinator, name: "mdmBlockStats")
         config.userContentController.addUserScript(WKUserScript(
             source: PasswordStore.detectionScript,
             injectionTime: .atDocumentEnd,
@@ -4328,6 +4345,10 @@ struct BrowserWebView: UIViewRepresentable {
             forMainFrameOnly: true))
         config.userContentController.addUserScript(WKUserScript(
             source: DevToolsBridge.script,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(
+            source: BlockStats.script,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true))
         // Background playback: keep the page "visible" so players do not
@@ -4816,6 +4837,11 @@ struct BrowserWebView: UIViewRepresentable {
             if message.name == "mdmMediaBlob" {
                 guard let body = message.body as? [String: Any] else { return }
                 session.onBlobMessage(body)
+                return
+            }
+            if message.name == "mdmBlockStats" {
+                guard let body = message.body as? [String: Any] else { return }
+                session.onBlockStatsMessage?(tabID, body)
                 return
             }
             if message.name == "mdmLogin" {
@@ -5390,6 +5416,15 @@ struct BrowserView: View {
                 if let prompt = session.pendingSavePrompt,
                    prompt.host == host, prompt.username == username, prompt.password == password { return }
                 session.pendingSavePrompt = SaveLoginPrompt(host: host, username: username, password: password)
+            }
+            session.onBlockStatsMessage = { [weak session, weak store] tabID, body in
+                guard let session, let store else { return }
+                if session.tabs.first(where: { $0.id == tabID })?.isIncognito == true { return }
+                guard store.browserSettings.adBlockEnabled else { return }
+                guard let urlString = body["url"] as? String,
+                      let pageHost = body["page"] as? String, !pageHost.isEmpty,
+                      let url = URL(string: urlString) else { return }
+                store.blockStats.recordIfBlocked(pageHost: pageHost, url: url, settings: store.browserSettings)
             }
             session.onHistoryRecord = { [weak store] title, url in
                 store?.recordHistory(title: title, urlString: url)
@@ -6763,30 +6798,26 @@ struct StartPageView: View {
     private var adBlockOn: Bool {
         store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled
     }
-    private var activeRuleCount: Int {
-        let s = store.browserSettings
-        return (s.adBlockEnabled ? AdBlockRules.builtinPatterns.count : 0)
-            + (s.customAdBlockEnabled ? s.customBlockFilters.count : 0)
-    }
     private var distinctHostsLast7Days: Int {
         let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
         return Set(store.browserHistory.filter { $0.date >= cutoff }.compactMap { mdmHost($0.urlString) }).count
     }
 
-    /// Kartu Laporan Privasi gaya Safari: ringkasan 7 hari terakhir,
-    /// diketuk membuka detail. Angkanya dihitung dari riwayat di
-    /// perangkat ini — bukan angka pelacak (WebKit tidak
-    /// melaporkannya).
+    /// Kartu Laporan Privasi: jumlah pelacak & iklan yang
+    /// TERDETEKSI diblokir dalam 7 hari terakhir, dihitung dari
+    /// beban halaman yang gagal dan cocok dengan daftar host
+    /// pelacak/iklan MDM — bukan angka dari WebKit (WebKit tidak
+    /// melaporkannya) dan bukan ilustrasi.
     private var privacySection: some View {
         Button { showingPrivacyReport = true } label: {
             HStack(spacing: 12) {
                 HStack(spacing: 4) {
                     Image(systemName: "shield.lefthalf.filled")
                         .font(.title2)
-                    Text("\(distinctHostsLast7Days)")
+                    Text("\(store.blockStats.snapshot.blocked7)")
                         .font(.title2.weight(.semibold))
                 }
-                Text("Dalam tujuh hari terakhir, Anda mengunjungi \(distinctHostsLast7Days) situs web. AdBlock \(adBlockOn ? "aktif" : "nonaktif") dengan \(activeRuleCount) aturan pemblokir.")
+                Text(privacyCardText)
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
             }
@@ -6796,6 +6827,14 @@ struct StartPageView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 20)
+    }
+
+    private var privacyCardText: String {
+        let snap = store.blockStats.snapshot
+        if store.browserSettings.adBlockEnabled {
+            return "Dalam tujuh hari terakhir, \(snap.blocked7) pelacak & iklan terdeteksi diblokir di \(snap.sites7) situs web. AdBlock aktif dengan daftar Ghostery dan \(store.browserSettings.customBlockFilters.count) filter kustom."
+        }
+        return "Dalam tujuh hari terakhir, Anda mengunjungi \(distinctHostsLast7Days) situs web. AdBlock nonaktif — nyalakan untuk memblokir pelacak & iklan."
     }
 
     private var readingSection: some View {
@@ -6829,9 +6868,24 @@ struct StartPageView: View {
         .padding(.horizontal, 20)
     }
 
-    /// Kartu Saran gaya Safari: satu kartu per situs (judul, host,
-    /// tanggal relatif), dari riwayat di perangkat ini.
-    private var saranItems: [BrowserHistoryEntry] {
+    /// Entri riwayat terbaru per host: satu kartu per situs, yang
+    /// terakhir dikunjungi.
+    private var recentItems: [BrowserHistoryEntry] {
+        var latestByHost: [String: BrowserHistoryEntry] = [:]
+        for entry in store.browserHistory {
+            guard let host = mdmHost(entry.urlString) else { continue }
+            if let current = latestByHost[host] {
+                if entry.date > current.date { latestByHost[host] = entry }
+            } else {
+                latestByHost[host] = entry
+            }
+        }
+        return Array(latestByHost.values.sorted { $0.date > $1.date }.prefix(4))
+    }
+
+    /// Situs yang paling sering dikunjungi: dihitung dari seluruh
+    /// riwayat, satu kartu per host dengan jumlah kunjungannya.
+    private var frequentItems: [(entry: BrowserHistoryEntry, count: Int)] {
         var latestByHost: [String: BrowserHistoryEntry] = [:]
         var counts: [String: Int] = [:]
         for entry in store.browserHistory {
@@ -6843,25 +6897,19 @@ struct StartPageView: View {
                 latestByHost[host] = entry
             }
         }
-        var items = Array(latestByHost.values)
-        if store.browserSettings.saranFrequentFirst {
-            items.sort {
-                let ca = counts[mdmHost($0.urlString) ?? ""] ?? 0
-                let cb = counts[mdmHost($1.urlString) ?? ""] ?? 0
-                if ca != cb { return ca > cb }
-                return $0.date > $1.date
-            }
-        } else {
-            items.sort { $0.date > $1.date }
-        }
-        return Array(items.prefix(4))
+        let items = latestByHost.map { (entry: $0.value, count: counts[$0.key] ?? 0) }
+        return Array(items.sorted {
+            if $0.count != $1.count { return $0.count > $1.count }
+            return $0.entry.date > $1.entry.date
+        }.prefix(4))
     }
 
-    private var saranSection: some View {
+    private func historyCardGrid(title: String, cards: [(entry: BrowserHistoryEntry, footnote: String)]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Saran").font(.title3.weight(.semibold))
+            Text(title).font(.title3.weight(.semibold))
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                ForEach(saranItems) { item in
+                ForEach(cards.indices, id: \.self) { i in
+                    let item = cards[i].entry
                     let host = mdmHost(item.urlString) ?? item.urlString
                     Button {
                         if let url = URL(string: item.urlString) { session.navigateSelected(to: url) }
@@ -6876,7 +6924,62 @@ struct StartPageView: View {
                                 Text(item.title.isEmpty ? host : item.title)
                                     .font(.subheadline.weight(.semibold)).lineLimit(2)
                                 Text(host).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                Text(relativeDayString(item.date)).font(.subheadline).foregroundStyle(.secondary)
+                                Text(cards[i].footnote).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .background(Color.mdmSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var recentSection: some View {
+        historyCardGrid(title: "Terakhir Dikunjungi", cards: recentItems.map { (entry: $0, footnote: relativeDayString($0.date)) })
+    }
+
+    private var frequentSection: some View {
+        historyCardGrid(title: "Sering Dikunjungi", cards: frequentItems.map { (entry: $0.entry, footnote: "\($0.count) kunjungan") })
+    }
+
+    /// Daftar kurasi bawaan — saran statis, bukan data. Tidak ada
+    /// sinkronisasi atau rekomendasi berbasis perilaku.
+    private static let recommendedSites: [(title: String, host: String, url: String)] = [
+        ("Wikipedia", "id.wikipedia.org", "https://id.wikipedia.org"),
+        ("YouTube", "www.youtube.com", "https://www.youtube.com"),
+        ("GitHub", "github.com", "https://github.com"),
+        ("Stack Overflow", "stackoverflow.com", "https://stackoverflow.com"),
+        ("MDN Web Docs", "developer.mozilla.org", "https://developer.mozilla.org"),
+        ("Kompas", "www.kompas.com", "https://www.kompas.com"),
+        ("detikcom", "www.detik.com", "https://www.detik.com"),
+        ("Tokopedia", "www.tokopedia.com", "https://www.tokopedia.com"),
+    ]
+
+    private var recommendedSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Rekomendasi").font(.title3.weight(.semibold))
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                ForEach(Self.recommendedSites.indices, id: \.self) { i in
+                    let site = Self.recommendedSites[i]
+                    Button {
+                        if let url = URL(string: site.url) { session.navigateSelected(to: url) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ZStack {
+                                Color.mdmSurfaceMuted
+                                FaviconView(host: site.host, size: 44)
+                            }
+                            .frame(height: 96)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(site.title)
+                                    .font(.subheadline.weight(.semibold)).lineLimit(2)
+                                Text(site.host).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -6913,8 +7016,12 @@ struct StartPageView: View {
             privacySection
         case "reading":
             if !store.readingList.isEmpty { readingSection }
-        case "saran":
-            if !saranItems.isEmpty { saranSection }
+        case "recent":
+            if !recentItems.isEmpty { recentSection }
+        case "frequent":
+            if !frequentItems.isEmpty { frequentSection }
+        case "recommended":
+            recommendedSection
         default:
             EmptyView()
         }
@@ -7122,11 +7229,11 @@ private func mdmHost(_ urlString: String) -> String? {
     return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
 }
 
-/// Detail Laporan Privasi gaya Safari: statistik 30 hari terakhir
-/// yang dihitung dari riwayat di perangkat ini (bukan dari server),
-/// plus situs yang paling sering dikunjungi. Tidak ada angka
-/// pelacak yang dicegah: WebKit tidak melaporkan berapa request
-/// yang diblokir daftar aturan, jadi angka itu tidak dibuat-buat.
+/// Detail Laporan Privasi gaya Safari: statistik pemblokiran yang
+/// terdeteksi dari halaman (beban gagal yang cocok dengan daftar
+/// host pelacak/iklan MDM — WebKit tidak melaporkan pemblokiran,
+/// jadi tidak ada hitungan resmi) plus statistik 30 hari terakhir
+/// dari riwayat di perangkat ini. Tidak ada angka yang dibuat-buat.
 struct PrivacyReportDetailView: View {
     @EnvironmentObject var store: DownloadStore
     @Environment(\.dismiss) var dismiss
@@ -7134,12 +7241,7 @@ struct PrivacyReportDetailView: View {
     private var cutoff30: Date { Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast }
     private var recentHistory: [BrowserHistoryEntry] { store.browserHistory.filter { $0.date >= cutoff30 } }
     private var distinctHosts: Int { Set(recentHistory.compactMap { mdmHost($0.urlString) }).count }
-    private var activeRuleCount: Int {
-        let s = store.browserSettings
-        return (s.adBlockEnabled ? AdBlockRules.builtinPatterns.count : 0)
-            + (s.customAdBlockEnabled ? s.customBlockFilters.count : 0)
-    }
-    private var topHosts: [(host: String, count: Int)] {
+    private var mostVisitedHosts: [(host: String, count: Int)] {
         var counts: [String: Int] = [:]
         for entry in recentHistory {
             if let h = mdmHost(entry.urlString) { counts[h, default: 0] += 1 }
@@ -7151,25 +7253,86 @@ struct PrivacyReportDetailView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text("AdBlock MDM memblokir iklan dan pelacak berdasarkan daftar aturan Ghostery dan filter kustom Anda. Statistik di bawah dihitung dari riwayat di perangkat ini dan tidak dikirim ke mana pun.")
+                    Text("AdBlock MDM memblokir iklan dan pelacak berdasarkan daftar aturan Ghostery dan filter kustom Anda. Jumlah diblokir dihitung dari beban halaman yang gagal dan cocok dengan daftar host pelacak/iklan — terdeteksi dari halaman, karena WebKit tidak melaporkan pemblokirannya. Semua data disimpan di perangkat ini dan tidak dikirim ke mana pun.")
                         .font(.subheadline)
+                    Text("7 hari terakhir")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    HStack(spacing: 0) {
+                        statBox(label: "Pelacak & iklan diblokir", value: "\(store.blockStats.snapshot.blocked7)")
+                        Divider().frame(height: 44)
+                        statBox(label: "Situs dengan blokir", value: "\(store.blockStats.snapshot.sites7)")
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Pelacak & iklan paling sering diblokir")
+                            .font(.headline)
+                        if store.blockStats.snapshot.topHosts.isEmpty {
+                            Text("Belum ada blokir terdeteksi. Buka beberapa situs dengan AdBlock aktif.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(store.blockStats.snapshot.topHosts.prefix(5), id: \.host) { item in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.host).font(.subheadline)
+                                        Text("Diblokir oleh Pelindung").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text("\(item.count)").font(.subheadline.weight(.semibold))
+                                }
+                            }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Situs dengan blokir paling banyak")
+                            .font(.headline)
+                        if store.blockStats.snapshot.topPages.isEmpty {
+                            Text("Belum ada blokir terdeteksi.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(store.blockStats.snapshot.topPages.prefix(5), id: \.host) { item in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.host).font(.subheadline)
+                                        Text(blockedPageSubtitle(item)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text("\(item.count)").font(.subheadline.weight(.semibold))
+                                }
+                            }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Daftar sepanjang waktu")
+                            .font(.headline)
+                        if store.blockStats.snapshot.topHosts.isEmpty {
+                            Text("Belum ada data.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(store.blockStats.snapshot.topHosts, id: \.host) { item in
+                                HStack {
+                                    Text(item.host).font(.subheadline)
+                                    Spacer()
+                                    Text("\(item.count)").font(.subheadline.weight(.semibold))
+                                }
+                            }
+                        }
+                    }
                     Text("30 hari terakhir")
                         .font(.subheadline).foregroundStyle(.secondary)
                     HStack(spacing: 0) {
                         statBox(label: "Situs web dikunjungi", value: "\(distinctHosts)")
                         Divider().frame(height: 44)
-                        statBox(label: "Aturan pemblokir aktif", value: "\(activeRuleCount)")
+                        statBox(label: "Filter kustom", value: "\(store.browserSettings.customBlockFilters.count)")
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Situs web yang paling sering dikunjungi")
                             .font(.headline)
-                        if topHosts.isEmpty {
+                        if mostVisitedHosts.isEmpty {
                             Text("Belum ada riwayat 30 hari terakhir.")
                                 .font(.subheadline).foregroundStyle(.secondary)
                         } else {
-                            let maxCount = max(1, topHosts.map { $0.count }.max() ?? 1)
-                            ForEach(topHosts.indices, id: \.self) { i in
-                                let item = topHosts[i]
+                            let maxCount = max(1, mostVisitedHosts.map { $0.count }.max() ?? 1)
+                            ForEach(mostVisitedHosts.indices, id: \.self) { i in
+                                let item = mostVisitedHosts[i]
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(item.host).font(.subheadline)
                                     HStack(spacing: 8) {
@@ -7199,6 +7362,14 @@ struct PrivacyReportDetailView: View {
                 }
             }
         }
+    }
+
+    private func blockedPageSubtitle(_ item: (host: String, count: Int)) -> String {
+        let visits = recentHistory.filter { mdmHost($0.urlString) == item.host }.count
+        if visits > 0 {
+            return String(format: "Rata-rata %.1f diblokir per kunjungan", Double(item.count) / Double(visits))
+        }
+        return "\(item.count) diblokir"
     }
 
     private func statBox(label: String, value: String) -> some View {
@@ -7239,21 +7410,6 @@ struct CustomizeStartPageView: View {
                 } footer: {
                     Text("Matikan seksi untuk menyembunyikannya dari halaman awal. Seret gagang di kanan untuk mengubah urutan tampilnya.")
                 }
-                Section {
-                    HStack(spacing: 12) {
-                        Image(systemName: "clock")
-                            .font(.title3)
-                            .frame(width: 28)
-                        Text("Sering Dikunjungi")
-                        Spacer()
-                        Toggle("", isOn: $store.browserSettings.saranFrequentFirst)
-                            .labelsHidden()
-                    }
-                } header: {
-                    Text("Tampilkan di Saran")
-                } footer: {
-                    Text("Kalau aktif, kartu Saran diurutkan dari situs yang paling sering dikunjungi; kalau mati, dari yang terbaru.")
-                }
             }
             .environment(\.editMode, .constant(EditMode.active))
             .navigationTitle("Sesuaikan Laman Mulai")
@@ -7268,7 +7424,6 @@ struct CustomizeStartPageView: View {
                 }
             }
             .onChange(of: store.browserSettings.startPageSections) { _ in store.saveBrowserSettings() }
-            .onChange(of: store.browserSettings.saranFrequentFirst) { _ in store.saveBrowserSettings() }
         }
     }
 }

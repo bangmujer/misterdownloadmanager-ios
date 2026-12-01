@@ -50,6 +50,8 @@ final class DownloadStore: ObservableObject {
     weak var browserSession: BrowserSession?
     weak var apiTester: ApiTesterStore?
     @Published var browserHistory: [BrowserHistoryEntry] = []
+    /// Measured tracker/ad-block stats (see BlockStats.swift).
+    let blockStats = BlockStatsStore()
     /// Saved website logins (passwords live in the Keychain, metadata in
     /// a JSON file). Changes forward to this store's objectWillChange so
     /// views observing the DownloadStore refresh when logins change.
@@ -247,6 +249,23 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 13
             seeded = true
         }
+        // Start-page split (v1.0.55): the single "Saran" section becomes
+        // three — Terakhir Dikunjungi, Sering Dikunjungi, Rekomendasi —
+        // keeping its position and visibility.
+        if let saranIdx = decoded.startPageSections.firstIndex(where: { $0.id == "saran" }) {
+            let visible = decoded.startPageSections[saranIdx].visible
+            let hasNew = decoded.startPageSections.contains(where: { ["recent", "frequent", "recommended"].contains($0.id) })
+            if !hasNew {
+                decoded.startPageSections.replaceSubrange(saranIdx...saranIdx, with: [
+                    StartPageSectionConfig(id: "recent", visible: visible),
+                    StartPageSectionConfig(id: "frequent", visible: visible),
+                    StartPageSectionConfig(id: "recommended", visible: visible),
+                ])
+            } else {
+                decoded.startPageSections.remove(at: saranIdx)
+            }
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }
@@ -378,6 +397,7 @@ final class DownloadStore: ObservableObject {
 
     init() {
         passwords.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        blockStats.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         load()
         loadBrowserSettings()
         loadBrowserHistory()
