@@ -1000,6 +1000,20 @@ final class DownloadStore: ObservableObject {
                 segments[i].downloaded = min(size, segments[i].end - segments[i].start + 1)
                 segments[i].isDone = segments[i].downloaded >= (segments[i].end - segments[i].start + 1)
             }
+            // Pemulihan: merge sebelumnya selesai menulis .part
+            // lengkap tapi app membeku/terbunuh sebelum
+            // finishDownload — segmen sudah dihapus, .part utuh.
+            // Jangan unduh ulang semuanya: selesaikan dari .part.
+            let existingPartURL = downloadsDir.appendingPathComponent(item.fileName + ".part")
+            let existingPartSize = (try? FileManager.default.attributesOfItem(atPath: existingPartURL.path)[.size] as? Int64) ?? 0
+            if existingPartSize >= total {
+                let anySegmentFileExists = segments.contains { FileManager.default.fileExists(atPath: segmentsDir.appendingPathComponent($0.fileName).path) }
+                if !anySegmentFileExists {
+                    MDMLog("[DL] RECOVER part lengkap (\(existingPartSize)/\(total)) tanpa segmen, selesaikan langsung")
+                    try await finishDownload(id: id, partURL: existingPartURL)
+                    return .done
+                }
+            }
             await MainActor.run { self.updateItem(id) { $0.segments = segments } }
             // Baseline progres dari disk, bukan dari nilai tersimpan
             // yang bisa membengkak oleh byte temp yang dibatalkan.
@@ -1070,27 +1084,21 @@ final class DownloadStore: ObservableObject {
                     throw NSError(domain: "MDMDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Segmen tidak lengkap (\(size)/\(expected) byte); unduhan gagal, bukan selesai."])
                 }
             }
-            // Merge segments in order.
+            // Merge segments in order — DI LUAR main actor.
+            // DownloadStore is @MainActor, jadi salinan 2,64 GB yang
+            // inline di sini membekukan seluruh UI tepat di 100%
+            // (laporan perangkat 1 Des 2026: app tak bisa disentuh,
+            // unduhan tak pernah selesai). Salinan kini jalan
+            // detached; UI tetap responsif dan jeda tetap bekerja
+            // selama merge berjalan.
             let partURL = downloadsDir.appendingPathComponent(item.fileName + ".part")
-            if FileManager.default.fileExists(atPath: partURL.path) { try? FileManager.default.removeItem(at: partURL) }
-            FileManager.default.createFile(atPath: partURL.path, contents: nil)
-            let outHandle = try FileHandle(forWritingTo: partURL)
-            for seg in segments {
-                let segURL = segmentsDir.appendingPathComponent(seg.fileName)
-                let inHandle = try FileHandle(forReadingFrom: segURL)
-                // Tulis tepat sepanjang segmen: file segmen yang
-                // kebablasan (server mengabaikan Range) tidak boleh
-                // menggandakan byte ke hasil gabungan.
-                var remaining = seg.end - seg.start + 1
-                while remaining > 0 {
-                    let chunk = try inHandle.read(upToCount: Int(min(1_048_576, remaining))) ?? Data()
-                    if chunk.isEmpty { break }
-                    try outHandle.write(contentsOf: chunk)
-                    remaining -= Int64(chunk.count)
-                }
-                try inHandle.close()
-            }
-            try outHandle.close()
+            MDMLog("[DL] MERGE start segments=\(segments.count) total=\(total)")
+            let mergeSegURLs = segments.map { segmentsDir.appendingPathComponent($0.fileName) }
+            let mergeSegLens = segments.map { $0.end - $0.start + 1 }
+            try await Task.detached(priority: .userInitiated) {
+                try DownloadStore.mergeSegments(mergeSegURLs, lengths: mergeSegLens, into: partURL)
+            }.value
+            MDMLog("[DL] MERGE done partBytes=\((try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? -1)")
             removeSegmentFiles(id: id)
             try await finishDownload(id: id, partURL: partURL)
         } catch is CancellationError {
@@ -1115,6 +1123,30 @@ final class DownloadStore: ObservableObject {
             return .done
         }
         return .done
+    }
+
+    /// Gabung file segmen ke .part, DI LUAR main actor: salinan
+    /// besar di main actor membekukan seluruh UI tepat di 100%.
+    /// Dipanggil lewat Task.detached dari runDownloadAttempt.
+    nonisolated static func mergeSegments(_ segURLs: [URL], lengths: [Int64], into partURL: URL) throws {
+        if FileManager.default.fileExists(atPath: partURL.path) { try? FileManager.default.removeItem(at: partURL) }
+        FileManager.default.createFile(atPath: partURL.path, contents: nil)
+        let outHandle = try FileHandle(forWritingTo: partURL)
+        for (segURL, expected) in zip(segURLs, lengths) {
+            let inHandle = try FileHandle(forReadingFrom: segURL)
+            // Tulis tepat sepanjang segmen: file segmen yang
+            // kebablasan (server mengabaikan Range) tidak boleh
+            // menggandakan byte ke hasil gabungan.
+            var remaining = expected
+            while remaining > 0 {
+                let chunk = try inHandle.read(upToCount: Int(min(4_194_304, remaining))) ?? Data()
+                if chunk.isEmpty { break }
+                try outHandle.write(contentsOf: chunk)
+                remaining -= Int64(chunk.count)
+            }
+            try inHandle.close()
+        }
+        try outHandle.close()
     }
 
     private func finishDownload(id: UUID, partURL: URL) async throws {
