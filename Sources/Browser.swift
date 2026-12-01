@@ -5033,24 +5033,24 @@ struct BrowserView: View {
             VStack(spacing: 8) {
                 if showingFind { findBar }
                 // Floating buttons above the pill (media + DevTools):
-                // wrapped in their own stack with 100pt clearance
-                // below it, so the buttons never cover a page bottom
-                // bar the lift script raised above the pill (a lifted
-                // bar occupies the band directly above the pill, where
-                // the buttons used to sit). 100pt = lift (chrome + 8)
+                // side by side in one row, with 100pt clearance below
+                // it, so the buttons never cover a page bottom bar
+                // the lift script raised above the pill. A vertical
+                // stack would reach the height where tall sheets put
+                // their close button (GitHub's X, 23:11), so the pair
+                // stays one button tall. 100pt = lift (chrome + 8)
                 // + tallest usual bar (84) + gap (8), minus the offset
                 // the buttons already had above the pill. The wrapper
                 // only exists while a button shows, so hidden buttons
                 // add no dead space.
                 if (store.browserSettings.mediaDetectionEnabled && !session.detectedMedia.isEmpty && session.selectedTab?.showsStartPage != true) || (store.browserSettings.showDevToolsButton && session.selectedTab?.showsStartPage != true) {
-                    VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Spacer()
                 // Floating media button: appears automatically when the
                 // page scan found downloadable media (Instagram,
                 // Facebook, X, TikTok…).
                 if store.browserSettings.mediaDetectionEnabled, !session.detectedMedia.isEmpty, session.selectedTab?.showsStartPage != true {
-                    HStack {
-                        Spacer()
-                        Button { showingMedia = true } label: {
+                    Button { showingMedia = true } label: {
                             ZStack(alignment: .topTrailing) {
                                 Image(systemName: "film")
                                     .font(.body.weight(.semibold))
@@ -5065,25 +5065,20 @@ struct BrowserView: View {
                             }
                         }
                         .foregroundStyle(.primary)
-                        .padding(.trailing, 4)
-                    }
                 }
                 // Floating DevTools button (DevSnoop-style): only when
                 // the setting is on and a real page is open.
                 if store.browserSettings.showDevToolsButton, session.selectedTab?.showsStartPage != true {
-                    HStack {
-                        Spacer()
-                        Button { showingDevTools = true } label: {
+                    Button { showingDevTools = true } label: {
                             Image(systemName: "chevron.left.forwardslash.chevron.right")
                                 .font(.body.weight(.semibold))
                                 .frame(width: 44, height: 44)
                                 .background(.ultraThinMaterial, in: Circle())
                         }
                         .foregroundStyle(.primary)
-                        .padding(.trailing, 4)
-                    }
                 }
                     }
+                    .padding(.trailing, 4)
                     .padding(.bottom, 100)
                 }
                 if let prompt = session.pendingSavePrompt {
