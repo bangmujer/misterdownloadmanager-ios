@@ -2565,24 +2565,17 @@ final class BrowserSession: ObservableObject {
     if (parts.length > 3) return parseFloat(parts[3]) || 0;
     return 1;
   }
-  // YouTube's pivot bar and Vidio's bottom bar get liquid-glass
-  // treatment (iOS 26 style floating tab bar) instead of a fully
-  // transparent background: a translucent tint plus backdrop blur,
-  // floating as a rounded pill. Other sites keep the transparent
-  // treatment. YouTube keeps its native backdrop blur but still
-  // gets the floating rounded card, per the user's request: its
-  // own blur shows through the translucent tint. Bars on other
-  // sites that already blur their own backdrop keep their native
-  // look untouched.
+  // Every lifted bottom bar gets the liquid-glass treatment (iOS 26
+  // style floating tab bar, the look Vidio's bottom bar has) instead
+  // of a fully transparent background: a translucent tint plus
+  // backdrop blur, floating as a rounded pill — on all sites, not
+  // just YouTube/Vidio (user request 2026-12-01). YouTube keeps its
+  // native backdrop blur but still gets the floating rounded card:
+  // its own blur shows through the translucent tint. Bars that
+  // already blur their own backdrop keep their native look
+  // untouched (see the hasNativeGlass check in clearBarBackground).
   function isGlassBar(el) {
-    try {
-      var host = window.location.hostname || '';
-      if (host.indexOf('youtube.com') >= 0 || host.indexOf('youtu.be') >= 0) return true;
-      if (host.indexOf('vidio.com') >= 0) return true;
-      var tag = (el.tagName || '').toLowerCase();
-      if (tag.indexOf('pivot') >= 0) return true;
-    } catch (e) {}
-    return false;
+    return true;
   }
   function isYouTubeHost() {
     try {
@@ -2644,9 +2637,15 @@ final class BrowserSession: ObservableObject {
     el.style.boxShadow = '0 -0.5px 0 rgba(127,127,127,0.35), 0 10px 30px rgba(0,0,0,0.14)';
     el.style.borderTop = 'none';
     el.style.borderRadius = '24px';
-    el.style.left = '10px';
-    el.style.right = '10px';
-    el.style.width = 'auto';
+    // Full-width bars float as an inset pill; a narrower centered
+    // bar keeps its own width and just gains the glass fill, so it
+    // is not stretched across the screen.
+    var spanW = el.getBoundingClientRect().width / zoom();
+    if (spanW >= window.innerWidth * 0.85) {
+      el.style.left = '10px';
+      el.style.right = '10px';
+      el.style.width = 'auto';
+    }
     log('glass bar ' + describe(el));
   }
   // The white band behind a lifted bar is the bar's own opaque
@@ -2660,7 +2659,9 @@ final class BrowserSession: ObservableObject {
     var cs0 = window.getComputedStyle(el);
     var dark0 = barIsDark(cs0);
     if (dark0 === null) dark0 = isDarkPage();
-    var glass = isGlassBar(el) && (!hasNativeGlass(el) || isYouTubeHost());
+    // Dialog panels are lifted for their buttons, not restyled:
+    // a modal keeps its own look; only real bottom bars go glass.
+    var glass = isGlassBar(el) && !el.hasAttribute(LIFT_KIND_DIALOG) && (!hasNativeGlass(el) || isYouTubeHost());
     if (glass) applyGlassBar(el, dark0);
     else if (isGlassBar(el)) log('native glass kept ' + describe(el));
     var barRect = cssRect(el, z);
