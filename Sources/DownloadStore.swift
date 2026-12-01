@@ -13,7 +13,12 @@ final class ProgressCounter {
 
 @MainActor
 final class DownloadStore: ObservableObject {
-    @Published var items: [DownloadItem] = []
+    @Published var items: [DownloadItem] = [] {
+        // Setiap perubahan status unduhan (progres, jeda, selesai,
+        // hapus) menyelaraskan Live Activity; throttling-nya di
+        // dalam center, jadi panggilan ini murah.
+        didSet { syncLiveActivity() }
+    }
     @Published var settings = AppSettings()
     @Published var selectedCategory: DownloadCategory = .all
     @Published var searchText = ""
@@ -372,6 +377,17 @@ final class DownloadStore: ObservableObject {
             }
         }
         requestNotifications()
+        // Adopsi Live Activity lama / akhiri yang basi saat app dibuka
+        // (didSet tidak jalan selama init).
+        syncLiveActivity()
+    }
+
+    /// Selaraskan Live Activity (Dynamic Island + Lock Screen) dengan
+    /// status unduhan. iOS 16.1+: target app masih iOS 16.0.
+    private func syncLiveActivity() {
+        if #available(iOS 16.1, *) {
+            DownloadLiveActivityCenter.shared.sync(items: items)
+        }
     }
 
     // MARK: - Persistence
