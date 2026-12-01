@@ -215,10 +215,32 @@ final class PasswordStore: ObservableObject {
     static let detectionScript = """
     (function() {
       if (window.__mdmLoginInstalled) return; window.__mdmLoginInstalled = true;
+      // True visibility: a zero rect (display:none on the field or
+      // any ancestor, e.g. the inspection app's login overlay hidden
+      // with .hidden{display:none!important} while logged in), or a
+      // hidden/collapsed/fully-transparent ancestor, means the user
+      // cannot see or tap the field. offsetParent must NOT be used:
+      // it is null for position:fixed elements that ARE visible, and
+      // the old els[0] fallback below returned hidden fields anyway
+      // — which is why the Fill card appeared on refreshes while
+      // logged in, with no login form on screen (2 Dec 2026).
+      function isVisible(el) {
+        if (!el.isConnected) return false;
+        var r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        var node = el;
+        while (node && node !== document.documentElement) {
+          var cs = window.getComputedStyle(node);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
+          if (parseFloat(cs.opacity) === 0) return false;
+          node = node.parentElement;
+        }
+        return true;
+      }
       function pwField() {
         var els = document.querySelectorAll('input[type="password"]');
-        for (var i = 0; i < els.length; i++) { if (!els[i].disabled && els[i].offsetParent !== null) return els[i]; }
-        return els.length ? els[0] : null;
+        for (var i = 0; i < els.length; i++) { if (!els[i].disabled && isVisible(els[i])) return els[i]; }
+        return null;
       }
       function userField(pw) {
         var u = document.querySelector('input[autocomplete="username"], input[autocomplete="email"]');
