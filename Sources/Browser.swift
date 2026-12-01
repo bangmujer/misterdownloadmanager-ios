@@ -2923,6 +2923,38 @@ final class BrowserSession: ObservableObject {
     }
     return maxBottom;
   }
+  // Mirror of visibleContentBottom: top edge of the bar's visible
+  // content, so the floating buttons anchor on what the user sees
+  // rather than on a container box that can be far taller than its
+  // icons (transparent tail, mini-player slot).
+  function visibleContentTop(el, z) {
+    var minTop = Infinity;
+    var all = el.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var c = all[i];
+      var cs = window.getComputedStyle(c);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+      var r = cssRect(c, z);
+      if (r.height <= 0 || r.width <= 0) continue;
+      if (r.top < minTop) minTop = r.top;
+    }
+    return minTop;
+  }
+  // Effective lift for a bar/sheet: the bar's visible content ends
+  // 14px above the pill top, derived from the REAL pill top planted
+  // by native (window.__mdmPillTop) instead of the overlap-derived
+  // px, which reads ~14px low (the bottom safe-area inset) — the old
+  // px+16 formula left only ~2px of margin and label bottoms grazed
+  // the pill (v1.0.58 on-device report). The fallback keeps the same
+  // 14px effective margin when the pill top has not landed yet on a
+  // fresh document.
+  function liftEff(px, dead, z) {
+    var vh = window.innerHeight;
+    if (typeof window.__mdmPillTop === 'number' && window.__mdmPillTop > 0) {
+      return Math.max(0, (vh - (window.__mdmPillTop / z)) - dead + 14);
+    }
+    return Math.max(0, px + 28 - dead);
+  }
   function lift(el, px, z) {
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
@@ -2946,12 +2978,9 @@ final class BrowserSession: ObservableObject {
     // safe-area padding, so it may slide under the pill. Capping the
     // subtraction at 8px (v1.0.43) lifted the whole bar by px and
     // floated the icons 128px up (probe 22:29 WIT: bot=128px).
-    // With px=128 and dead=83 the full subtraction gives eff=61:
-    // the buttons sit ~36px above the pill — raised 8px over the
-    // 22:11 target so labels clear the pill even when px reads low
-    // (probe 23:02: eff=40.67; screenshots 23:38-23:40: labels
-    // covered on Vidio/CubMu/YouTube/inspection).
-    var eff = Math.max(0, px + 16 - dead);
+    // The visible content ends 14px above the pill top (see liftEff),
+    // so labels clear the pill with room to spare even when px reads low.
+    var eff = liftEff(px, dead, z);
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
     // Hold the lift steady while scrolling: the native chrome height
@@ -3023,7 +3052,7 @@ final class BrowserSession: ObservableObject {
     var r0 = cssRect(el, z);
     var cb = visibleContentBottom(el, z);
     if (cb > -Infinity) dead = Math.max(0, r0.bottom - cb);
-    var eff = Math.max(0, px + 16 - dead);
+    var eff = liftEff(px, dead, z);
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
     // Same scroll hold as lift(): the native chrome height jitters
@@ -3135,8 +3164,16 @@ final class BrowserSession: ObservableObject {
       // clearance is never real (a bar top above mid-screen).
       var tr = cssRect(topEl, z);
       if (tr.height <= 0 || tr.bottom <= 0) continue;
-      var c = pillTop - tr.top + 16;
-      if (c > vh * 0.6) continue;
+      // Anchor on the visible content's top edge, not the element
+      // box: a bar container can be far taller than its icons, and
+      // its box top parked the buttons mid-screen (v1.0.58). The
+      // buttons hug the visible content, 16pt above its top edge,
+      // and no clearance may exceed 150pt — a stale or mismeasured
+      // value can never park them near the top of the screen again.
+      var ct = visibleContentTop(topEl, z);
+      var anchorTop = (ct !== Infinity) ? ct : tr.top;
+      var c = pillTop - anchorTop + 16;
+      if (c > 150) c = 150;
       if (clearance === null || c > clearance) clearance = c;
     }
     if (clearance === null) {
@@ -3177,6 +3214,13 @@ final class BrowserSession: ObservableObject {
       window.visualViewport.addEventListener('resize', schedule);
       window.visualViewport.addEventListener('scroll', schedule);
     }
+    // Re-apply on a 1s tick as well: on mostly-static pages the
+    // MutationObserver goes quiet and a load-time transient (a tall
+    // skeleton/overlay briefly qualifying as a bar) would freeze a
+    // stale lift and a stale button clearance forever. The tick
+    // re-validates and re-posts; the 2-vote release rule keeps it
+    // from flickering genuine bars.
+    setInterval(function () { schedule(); }, 1000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch);
   else watch();
