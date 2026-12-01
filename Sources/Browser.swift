@@ -5425,7 +5425,8 @@ struct BrowserView: View {
         let lift = max(0, webViewFrame.maxY - navBarFrame.minY + 8)
         guard abs(lift - session.chromeLiftPx) > 0.5 else { return }
         session.chromeLiftPx = lift
-        if let id = session.selectedID, let webView = session.webViews[id] {
+        let id = session.selectedID
+        if let webView = session.webViews[id] {
             session.pushBottomBarLift(to: webView)
         }
     }
