@@ -2300,6 +2300,8 @@ final class BrowserSession: ObservableObject {
   var DEAD_PX = 'data-mdm-dead-px';
   var LIFT_KIND_DIALOG = 'data-mdm-lift-dialog';
   var LIFT_BOTTOM = 'data-mdm-lift-bottom';
+  var RELEASE_VOTES = 'data-mdm-release-votes';
+  var lastScrollAt = 0;
   var ORIG_BG = 'data-mdm-orig-bg';
   var ORIG_SHADOW = 'data-mdm-orig-shadow';
   var ORIG_GLASS = 'data-mdm-glass';
@@ -2735,6 +2737,7 @@ final class BrowserSession: ObservableObject {
     el.removeAttribute(LIFT_BOTTOM);
     el.removeAttribute(LIFT_KIND_DIALOG);
     el.removeAttribute(DEAD_PX);
+    el.removeAttribute(RELEASE_VOTES);
     el.removeAttribute(ORIG_BOTTOM);
     el.removeAttribute(ORIG_TRANSFORM);
     var cleared = el.querySelectorAll('[' + ORIG_BG + ']');
@@ -2769,8 +2772,15 @@ final class BrowserSession: ObservableObject {
     else {
       var r0 = cssRect(el, z);
       var cb = visibleContentBottom(el, z);
-      dead = (cb > -Infinity) ? Math.max(0, r0.bottom - cb) : 0;
-      el.setAttribute(DEAD_PX, String(dead));
+      // Do not cache a zero from an empty measurement: at first paint
+      // the bar's content may not be laid out yet, and a cached zero
+      // lifts the whole bar by the full chrome height (the 128px
+      // flash in the 22:41 log). Left uncached, the next pass
+      // re-measures once the content exists.
+      if (cb > -Infinity) {
+        dead = Math.max(0, r0.bottom - cb);
+        el.setAttribute(DEAD_PX, String(dead));
+      }
     }
     // The dead tail is subtracted in full: it is transparent
     // safe-area padding, so it may slide under the pill. Capping the
@@ -2781,6 +2791,18 @@ final class BrowserSession: ObservableObject {
     var eff = Math.max(0, px + 8 - dead);
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
+    // Hold the lift steady while scrolling: the native chrome height
+    // jitters a few px between layout passes as the page scrolls,
+    // and re-lifting to each jittered value drags the bar along with
+    // the scroll (probe 23:02: bot=40.67, ~12px under the settled
+    // 53). While scroll events are still arriving, keep the applied
+    // lift unless the new value moved a lot — a real layout change
+    // (banner, rotation). At rest the settled value is adopted, so
+    // the hold never freezes a wrong height.
+    if (prevPx !== null && (Date.now() - lastScrollAt) < 500) {
+      var prevEff = parseFloat(prevPx);
+      if (Math.abs(eff - prevEff) <= 16) eff = prevEff;
+    }
     if (prevPx !== null && prevBottom !== null && Math.abs(parseFloat(prevPx) - eff) <= 0.5) {
       var curBottom = cssRect(el, z).bottom;
       if (Math.abs(curBottom - parseFloat(prevBottom)) <= 2) { stylePivotItems(el); return eff; }
@@ -2848,6 +2870,18 @@ final class BrowserSession: ObservableObject {
     el.setAttribute(LIFT_BOTTOM, String(cssRect(el, z).bottom));
     return eff;
   }
+  // A bar that fails validation on one pass is not released right
+  // away: view transitions briefly hide it or move it, and an instant
+  // release drops the lift and re-captures it a pass later with a
+  // fresh dead measurement — a visible jump (the 22:42:27 release in
+  // the log). Two consecutive failing passes means it really left
+  // the bottom zone.
+  function voteToRelease(el) {
+    var v = parseInt(el.getAttribute(RELEASE_VOTES) || '0', 10) + 1;
+    if (v >= 2) { el.removeAttribute(RELEASE_VOTES); return true; }
+    el.setAttribute(RELEASE_VOTES, String(v));
+    return false;
+  }
   function apply() {
     var px = window.__mdmChromeBottom || 0;
     var z = zoom();
@@ -2875,11 +2909,13 @@ final class BrowserSession: ObservableObject {
         prev.style.transform = prev.getAttribute(ORIG_TRANSFORM) || '';
         var sheet = isBottomSheet(prev, px, z);
         var dlg = !sheet && prev.hasAttribute(LIFT_KIND_DIALOG) && isOccludedDialog(prev, px, z);
-        if (sheet || dlg) { liftSheet(prev, px, z); kept.push(prev); }
-        else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) { lift(prev, px, z); kept.push(prev); }
-        else { restore(prev); log('release ' + describe(prev)); }
+        if (sheet || dlg) { liftSheet(prev, px, z); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) { lift(prev, px, z); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        else if (voteToRelease(prev)) { restore(prev); log('release ' + describe(prev)); }
+        else { kept.push(prev); }
       }
-      else { restore(prev); log('restore ' + describe(prev)); }
+      else if (voteToRelease(prev)) { restore(prev); log('restore ' + describe(prev)); }
+      else { kept.push(prev); }
     }
     lifted = kept;
     var w = window.innerWidth;
@@ -2916,6 +2952,8 @@ final class BrowserSession: ObservableObject {
     window.addEventListener('resize', schedule);
     window.addEventListener('orientationchange', schedule);
     window.addEventListener('scroll', schedule);
+    window.addEventListener('scroll', function () { lastScrollAt = Date.now(); }, true);
+    if (window.visualViewport) window.visualViewport.addEventListener('scroll', function () { lastScrollAt = Date.now(); });
     // The visual viewport shifts when scrolling settles at the ends
     // and when the keyboard opens/closes; re-lock after those too.
     if (window.visualViewport) {
