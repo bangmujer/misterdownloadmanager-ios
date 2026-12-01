@@ -1578,6 +1578,32 @@ final class BrowserSession: ObservableObject {
     }
     func stop() { webViews[selectedID]?.stopLoading() }
 
+    /// Highest lifted web-bar top per tab (CSS px, reported by the
+    /// lift script), so the floating media/DevTools buttons hug the
+    /// web navbar. Not persisted: the script re-reports on every page.
+    @Published private var liftedBarTops: [UUID: CGFloat] = [:]
+
+    func onLiftGeometryMessage(tabID: UUID, body: [String: Any]) {
+        if let n = body["top"] as? NSNumber {
+            liftedBarTops[tabID] = CGFloat(n.doubleValue)
+        } else if let d = body["top"] as? Double {
+            liftedBarTops[tabID] = CGFloat(d)
+        } else {
+            liftedBarTops.removeValue(forKey: tabID)
+        }
+    }
+
+    /// Bottom clearance for the floating media/DevTools buttons: just
+    /// above the lifted web navbar when one is up, the fixed 100pt
+    /// above the pill when the page has no navbar.
+    func floatingButtonsClearance(webViewHeight: CGFloat) -> CGFloat {
+        guard webViewHeight > 0, let top = liftedBarTops[selectedID] else { return 100 }
+        // Pill top in viewport coords is vh - px + 20 (px = overlap +
+        // 20); buttons sit 16pt above the bar top (8 gap + 8 margin
+        // for px jitter).
+        return max(12, webViewHeight - chromeLiftPx - top + 36)
+    }
+
     // MARK: Per-site zoom + print
 
     /// Set before a zoom-only settings mutation so the settings-change
@@ -2323,9 +2349,18 @@ final class BrowserSession: ObservableObject {
   var LIFT_PX = 'data-mdm-lift-px';
   var DEAD_PX = 'data-mdm-dead-px';
   var LIFT_KIND_DIALOG = 'data-mdm-lift-dialog';
+  var LIFT_KIND_SHEET = 'data-mdm-lift-sheet';
   var LIFT_BOTTOM = 'data-mdm-lift-bottom';
   var RELEASE_VOTES = 'data-mdm-release-votes';
   var lastScrollAt = 0;
+  var lastPostedTop = null;
+  function postLiftGeometry(top) {
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mdmLiftGeometry) {
+        window.webkit.messageHandlers.mdmLiftGeometry.postMessage({ top: top });
+      }
+    } catch (e) {}
+  }
   var ORIG_BG = 'data-mdm-orig-bg';
   var ORIG_SHADOW = 'data-mdm-orig-shadow';
   var ORIG_GLASS = 'data-mdm-glass';
@@ -2761,6 +2796,7 @@ final class BrowserSession: ObservableObject {
     el.removeAttribute(LIFT_PX);
     el.removeAttribute(LIFT_BOTTOM);
     el.removeAttribute(LIFT_KIND_DIALOG);
+    el.removeAttribute(LIFT_KIND_SHEET);
     el.removeAttribute(DEAD_PX);
     el.removeAttribute(RELEASE_VOTES);
     el.removeAttribute(ORIG_BOTTOM);
@@ -2811,9 +2847,12 @@ final class BrowserSession: ObservableObject {
     // safe-area padding, so it may slide under the pill. Capping the
     // subtraction at 8px (v1.0.43) lifted the whole bar by px and
     // floated the icons 128px up (probe 22:29 WIT: bot=128px).
-    // With px=128 and dead=83 the full subtraction gives eff=53:
-    // the buttons sit ~28px above the pill, the 22:11 target height.
-    var eff = Math.max(0, px + 8 - dead);
+    // With px=128 and dead=83 the full subtraction gives eff=61:
+    // the buttons sit ~36px above the pill — raised 8px over the
+    // 22:11 target so labels clear the pill even when px reads low
+    // (probe 23:02: eff=40.67; screenshots 23:38-23:40: labels
+    // covered on Vidio/CubMu/YouTube/inspection).
+    var eff = Math.max(0, px + 16 - dead);
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
     // Hold the lift steady while scrolling: the native chrome height
@@ -2891,7 +2930,7 @@ final class BrowserSession: ObservableObject {
         dead = 0;
       }
     }
-    var eff = Math.max(0, px + 8 - dead);
+    var eff = Math.max(0, px + 16 - dead);
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
     // Same scroll hold as lift(): the native chrome height jitters
@@ -2962,8 +3001,8 @@ final class BrowserSession: ObservableObject {
         prev.style.transform = prev.getAttribute(ORIG_TRANSFORM) || '';
         var sheet = isBottomSheet(prev, px, z);
         var dlg = !sheet && prev.hasAttribute(LIFT_KIND_DIALOG) && isOccludedDialog(prev, px, z);
-        if (sheet || dlg) { liftSheet(prev, px, z); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
-        else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) { lift(prev, px, z); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        if (sheet || dlg) { liftSheet(prev, px, z); if (sheet) prev.setAttribute(LIFT_KIND_SHEET, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) { lift(prev, px, z); prev.removeAttribute(LIFT_KIND_SHEET); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
         else if (voteToRelease(prev)) { restore(prev); log('release ' + describe(prev)); }
         else { kept.push(prev); }
       }
@@ -2980,11 +3019,29 @@ final class BrowserSession: ObservableObject {
         if (!hit) continue;
         hit = deepestAtPoint(hit, xs[k], ys[a]);
         var bar = barFromHit(hit, px, z);
-        if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
+        if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); if (sheet) bar.setAttribute(LIFT_KIND_SHEET, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
     hadBar = lifted.length > 0;
+    // Report the highest lifted BAR edge to native so the floating
+    // media/DevTools buttons hug the web navbar instead of floating
+    // mid-screen. Sheets and dialogs do not drive the buttons: a
+    // tall sheet's top would park them near the top of the screen.
+    // Hysteresis (>4px) keeps the buttons still while scrolling.
+    var topEdge = null;
+    for (var m = 0; m < lifted.length; m++) {
+      var topEl = lifted[m];
+      if (topEl.hasAttribute(LIFT_KIND_DIALOG) || topEl.hasAttribute(LIFT_KIND_SHEET)) continue;
+      var top = cssRect(topEl, z).top;
+      if (topEdge === null || top < topEdge) topEdge = top;
+    }
+    if (topEdge === null) {
+      if (lastPostedTop !== null) { lastPostedTop = null; postLiftGeometry(null); }
+    } else if (lastPostedTop === null || Math.abs(topEdge - lastPostedTop) > 4) {
+      lastPostedTop = topEdge;
+      postLiftGeometry(topEdge);
+    }
   }
   function schedule() {
     if (scheduled) return;
@@ -4142,6 +4199,9 @@ struct BrowserWebView: UIViewRepresentable {
         // first load so login forms are seen (configureContent re-adds
         // the script after every navigation).
         config.userContentController.add(context.coordinator, name: "mdmLogin")
+        // Lift geometry: the lift script reports the highest lifted
+        // bar edge so the floating buttons hug the web navbar.
+        config.userContentController.add(context.coordinator, name: "mdmLiftGeometry")
         config.userContentController.addUserScript(WKUserScript(
             source: PasswordStore.detectionScript,
             injectionTime: .atDocumentEnd,
@@ -4641,6 +4701,11 @@ struct BrowserWebView: UIViewRepresentable {
                 session.onLoginMessage?(tabID, body)
                 return
             }
+            if message.name == "mdmLiftGeometry" {
+                guard let body = message.body as? [String: Any] else { return }
+                session.onLiftGeometryMessage(tabID: tabID, body: body)
+                return
+            }
             if message.name == "mdmLiveMedia" {
                 guard let body = message.body as? [String: Any] else { return }
                 session.onLiveMediaMessage(tabID: tabID, body: body)
@@ -5108,7 +5173,7 @@ struct BrowserView: View {
                 }
                     }
                     .padding(.trailing, 4)
-                    .padding(.bottom, 100)
+                    .padding(.bottom, session.floatingButtonsClearance(webViewHeight: webViewFrame.height))
                 }
                 if let prompt = session.pendingSavePrompt {
                     saveLoginCard(prompt)
