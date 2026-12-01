@@ -2870,9 +2870,37 @@ final class BrowserSession: ObservableObject {
   function liftSheet(el, px, z) {
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
-    var eff = Math.max(0, px + 8);
+    // Sheets carry a dead tail below their lowest content: the
+    // inspection sheet's bottom padding is 18px plus the 83px
+    // safe-area inset, 101px of empty card under the Cancel button.
+    // Lifting the whole element by px+8 floats the buttons far above
+    // the pill (screenshot 23:18). Subtract the dead space like
+    // lift() does, so only the content is raised clear of the pill.
+    var cached = el.getAttribute(DEAD_PX);
+    var dead;
+    if (cached !== null) {
+      dead = parseFloat(cached);
+    } else {
+      var r0 = cssRect(el, z);
+      var cb = visibleContentBottom(el, z);
+      if (cb > -Infinity) {
+        dead = Math.max(0, r0.bottom - cb);
+        el.setAttribute(DEAD_PX, String(dead));
+      } else {
+        dead = 0;
+      }
+    }
+    var eff = Math.max(0, px + 8 - dead);
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
+    // Same scroll hold as lift(): the native chrome height jitters
+    // between layout passes while scrolling; hold the applied lift
+    // unless the new value moved a lot, and adopt the settled value
+    // at rest.
+    if (prevPx !== null && (Date.now() - lastScrollAt) < 500) {
+      var prevEff = parseFloat(prevPx);
+      if (Math.abs(eff - prevEff) <= 16) eff = prevEff;
+    }
     if (prevPx !== null && prevBottom !== null && Math.abs(parseFloat(prevPx) - eff) <= 0.5) {
       var curBottom = cssRect(el, z).bottom;
       if (Math.abs(curBottom - parseFloat(prevBottom)) <= 2) return eff;
