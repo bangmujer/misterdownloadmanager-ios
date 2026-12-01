@@ -8520,60 +8520,69 @@ struct AdBlockPanelView: View {
 
     // MARK: - Extensions editor (same list as the old panel, in its own sheet)
 
-    /// Indices of the locked built-in extensions and of the user's own
-    /// extensions. The two sheet sections iterate these, so the
-    /// run-at picker, the edit button and the delete controls exist
-    /// only for user extensions, and .onDelete offsets map back to
-    /// the real positions in the full array.
-    private var builtinExtensionIndices: [Int] {
-        store.browserSettings.extensions.indices.filter { store.browserSettings.extensions[$0].builtin }
-    }
-    private var customExtensionIndices: [Int] {
-        store.browserSettings.extensions.indices.filter { !store.browserSettings.extensions[$0].builtin }
+    /// Binding satu ekstensi berdasarkan id-nya (stabil): binding
+    /// berbasis indeks (`$array[i]`) menjebak — ForEach yang
+    /// diidentifikasi indeks + binding indeks membuat baris yang
+    /// masih hidup mengevaluasi indeks basi begitu elemen dihapus,
+    /// dan app force-close setiap kali ekstensi dihapus (1 Des
+    /// 2026). Baris di bawah mengiterasi NILAI yang difilter dan
+    /// mengikat lewat id, jadi penghapusan tidak pernah membuat
+    /// indeks basi. Get/set yang kehilangan elemennya tidak
+    /// melakukan apa-apa (barisnya sedang dihapus).
+    private func extensionBinding(for id: UUID) -> Binding<BrowserExtension> {
+        Binding(
+            get: { store.browserSettings.extensions.first(where: { $0.id == id }) ?? BrowserExtension(name: "", source: "", enabled: false) },
+            set: { updated in
+                if let idx = store.browserSettings.extensions.firstIndex(where: { $0.id == id }) {
+                    store.browserSettings.extensions[idx] = updated
+                }
+            }
+        )
     }
 
     private var extensionsSheet: some View {
         NavigationStack {
             Form {
-                if !builtinExtensionIndices.isEmpty {
+                if store.browserSettings.extensions.contains(where: { $0.builtin }) {
                     Section("Bawaan") {
-                        ForEach(builtinExtensionIndices, id: \.self) { i in
-                            Toggle(store.browserSettings.extensions[i].name, isOn: $store.browserSettings.extensions[i].enabled)
+                        ForEach(store.browserSettings.extensions.filter { $0.builtin }) { ext in
+                            Toggle(ext.name, isOn: extensionBinding(for: ext.id).enabled)
                         }
                     }
                 }
                 Section("Ekstensi saya") {
-                    ForEach(customExtensionIndices, id: \.self) { i in
+                    ForEach(store.browserSettings.extensions.filter { !$0.builtin }) { ext in
                         VStack(alignment: .leading, spacing: 8) {
-                            Toggle(store.browserSettings.extensions[i].name, isOn: $store.browserSettings.extensions[i].enabled)
-                            if !store.browserSettings.extensions[i].matches.isEmpty {
-                                Text("Hanya: " + store.browserSettings.extensions[i].matches.joined(separator: ", "))
+                            Toggle(ext.name, isOn: extensionBinding(for: ext.id).enabled)
+                            if !ext.matches.isEmpty {
+                                Text("Hanya: " + ext.matches.joined(separator: ", "))
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
-                            if store.browserSettings.extensions[i].imported {
+                            if ext.imported {
                                 Text("Diimpor dari ekstensi WebExtension (Chrome/Firefox).")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             HStack(spacing: 8) {
-                                Picker("Jalankan", selection: $store.browserSettings.extensions[i].atDocumentStart) {
+                                Picker("Jalankan", selection: extensionBinding(for: ext.id).atDocumentStart) {
                                     Text("Akhir dokumen").tag(false)
                                     Text("Awal dokumen").tag(true)
                                 }
                                 .pickerStyle(.segmented)
-                                Button("Ubah") { editingExtension = store.browserSettings.extensions[i] }
+                                Button("Ubah") { editingExtension = ext }
                                     .font(.subheadline)
                             }
                         }
                         .padding(.vertical, 4)
                     }
                     .onDelete { offsets in
-                        let removedIDs = offsets.map { customExtensionIndices[$0] }.compactMap { store.browserSettings.extensions[$0].imported ? store.browserSettings.extensions[$0].importedExtId : nil }
-                        for i in offsets.map({ customExtensionIndices[$0] }).sorted(by: >) {
-                            store.browserSettings.extensions.remove(at: i)
-                        }
+                        let customs = store.browserSettings.extensions.filter { !$0.builtin }
+                        let removed = offsets.map { customs[$0] }
+                        let removedImportedIDs = removed.compactMap { $0.imported ? $0.importedExtId : nil }
+                        let removedIDs = Set(removed.map { $0.id })
+                        store.browserSettings.extensions.removeAll { removedIDs.contains($0.id) }
                         // An imported extension's files go away once no
                         // record references its install folder anymore.
-                        for extId in Set(removedIDs) where !extId.isEmpty {
+                        for extId in Set(removedImportedIDs) where !extId.isEmpty {
                             if !store.browserSettings.extensions.contains(where: { $0.importedExtId == extId }) {
                                 WebExtensionImporter.removeInstallDir(for: extId)
                             }
@@ -9133,16 +9142,16 @@ struct EditExtensionView: View {
             .navigationTitle("Ubah extension")
             .alert("Hapus ekstensi ini?", isPresented: $showingDeleteConfirm) {
                 Button("Hapus", role: .destructive) {
-                    // Dismiss first, mutate a tick later: removing the
-                    // extension synchronously from inside this alert
-                    // crashes the app — the deleted item backs the
-                    // presented sheet's `item:` binding, so the list
-                    // changes identity while the sheet/alert is still
-                    // tearing down. Deferring lets the dismissal finish
-                    // first; the deletion itself already worked.
+                    // Dismiss dulu, hapus 0,5 dtk kemudian:
+                    // menghapus dari dalam alert ini langsung membuat
+                    // app force-close, dan menunda satu tick pun tidak
+                    // cukup — sheet masih beranimasi menutup saat
+                    // barisnya dihapus (1 Des 2026). Baris daftar kini
+                    // juga diikat lewat id (bukan indeks), jadi
+                    // penghapusan tidak pernah membuat indeks basi.
                     let id = extensionID
                     dismiss()
-                    DispatchQueue.main.async {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         store.browserSettings.extensions.removeAll { $0.id == id }
                         store.saveBrowserSettings()
                     }
