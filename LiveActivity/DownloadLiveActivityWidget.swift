@@ -36,7 +36,7 @@ struct DownloadLiveActivityWidget: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(context.state.fileName)
+                        Text(context.state.displayFileName)
                             .lineLimit(1)
                             .font(.footnote)
                         ProgressView(value: context.state.progress)
@@ -62,22 +62,53 @@ struct DownloadLiveActivityWidget: Widget {
     private func lockScreenView(
         context: ActivityViewContext<DownloadActivityAttributes>
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        // Opsi B (pilihan user, 1 Des 2026): pil status, baris nama +
+        // persen besar, bar progres tebal, baris tiga info
+        // (kecepatan · sisa waktu · ukuran).
+        let state = context.state
+        VStack(alignment: .leading, spacing: 8) {
+            Text(state.stateText)
+                .font(.caption2.bold())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(state.speedBytesPerSec > 0 ? Color.blue : Color.gray))
+                .foregroundStyle(.black)
+            HStack(spacing: 8) {
                 Image(systemName: "arrow.down.circle.fill")
-                Text(context.state.fileName)
+                    .font(.title3)
+                Text(state.displayFileName)
                     .lineLimit(1)
                     .font(.headline)
                 Spacer()
-                Text(context.state.percentText)
-                    .font(.headline)
+                Text(state.percentText)
+                    .font(.title2.bold())
                     .monospacedDigit()
             }
-            ProgressView(value: context.state.progress)
-            Text(context.state.detailText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            progressBar(progress: state.progress, height: 8)
+            HStack {
+                Text(state.speedText)
+                Spacer()
+                Text(state.etaText)
+                Spacer()
+                Text(state.sizeText)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
         }
         .padding()
+    }
+
+    private func progressBar(progress: Double, height: CGFloat) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: height / 2)
+                    .fill(Color.white.opacity(0.2))
+                RoundedRectangle(cornerRadius: height / 2)
+                    .fill(Color.blue)
+                    .frame(width: max(0, proxy.size.width * CGFloat(min(max(progress, 0), 1))))
+            }
+        }
+        .frame(height: height)
     }
 }

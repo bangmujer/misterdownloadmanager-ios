@@ -397,18 +397,29 @@ enum DownloadEngine {
     }
 
     static func fileNameFromContentDisposition(_ cd: String) -> String? {
-        // filename*=UTF-8''... or filename="..."
+        // filename*=UTF-8''... atau filename="...". Nilai dipotong di
+        // ";" pertama: header bisa membawa parameter lanjutan
+        // ("...; filename=...") yang bukan bagian dari nama — itu
+        // yang membuat lock screen menampilkan
+        // "model-Q5_K_M.gguf; filename...".
         if let range = cd.range(of: "filename*=") {
             let rest = String(cd[range.upperBound...]).trimmingCharacters(in: .whitespaces)
             let parts = rest.components(separatedBy: "''")
-            if parts.count == 2 { return parts[1].removingPercentEncoding }
-            return rest.removingPercentEncoding
+            let raw = parts.count == 2 ? parts[1] : rest
+            let cut = raw.split(separator: ";", maxSplits: 1).first.map(String.init) ?? raw
+            let name = (cut.removingPercentEncoding ?? cut).trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
         }
         if let range = cd.range(of: "filename=") {
             var rest = String(cd[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-            if rest.hasPrefix("\"") { rest = String(rest.dropFirst()) }
-            if let end = rest.firstIndex(of: "\"") { rest = String(rest[..<end]) }
-            return rest
+            if rest.hasPrefix("\"") {
+                rest = String(rest.dropFirst())
+                if let end = rest.firstIndex(of: "\"") { rest = String(rest[..<end]) }
+            } else if let semi = rest.firstIndex(of: ";") {
+                rest = String(rest[..<semi])
+            }
+            let name = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
         }
         return nil
     }

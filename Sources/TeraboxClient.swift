@@ -18,7 +18,10 @@ import Foundation
 /// answered errno 2 from this VM under every parameter variant tried
 /// (POST, surl instead of shorturl, fresh timestamp, pcftoken/CSRF,
 /// path) — whether it works from a phone session is decided by the
-/// on-device test, not by this VM. /share/list likewise still errno 2;
+/// on-device test, not by this VM. Varian POST — yang sempat
+/// disarankan dari luar — sudah termasuk yang dicoba dari VM ini
+/// dan tetap menjawab errno 2; tidak ada bukti VM bahwa mengganti
+/// method/parameter memperbaikinya. /share/list likewise still errno 2;
 /// flat shares resolve through shorturlinfo's root list instead.
 /// KNOWN GAP, intentionally unchanged in the diagnostics round:
 /// this session keeps its cookies in a manual dict on an ephemeral
