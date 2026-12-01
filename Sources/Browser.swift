@@ -4146,7 +4146,7 @@ final class BrowserSession: ObservableObject {
     /// and returns the texts as a JSON array. Reloading the tab
     /// restores the original page. No server, no branding.
     static func appleTranslateCollectScript() -> String {
-        \"\"\"
+        """
         (function() {
           if (window.__mdmTranslateOn) return 'already';
           if (!document.body) return '[]';
@@ -4175,7 +4175,7 @@ final class BrowserSession: ObservableObject {
           };
           return JSON.stringify(texts);
         })()
-        \"\"\"
+        """
     }
 
     /// On-device page translation via Apple's Translation framework
