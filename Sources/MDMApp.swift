@@ -11,6 +11,7 @@ final class MDMAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         guard identifier == BackgroundDownloadSession.identifier else { return }
         MDMLog("[DL] event sesi background, app dibangunkan sistem")
+        BackgroundDownloadSession.noteBackgroundWake()
         BackgroundDownloadSession.storeBackgroundCompletionHandler(completionHandler)
     }
 }

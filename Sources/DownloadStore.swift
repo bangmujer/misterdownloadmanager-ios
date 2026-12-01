@@ -61,17 +61,19 @@ final class DownloadStore: ObservableObject {
     private var schedulerTimer: Timer?
     private var clipboardTimer: Timer?
 
-    var downloadsDir: URL {
+    nonisolated static func downloadsDirectory() -> URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dir = docs.appendingPathComponent("Downloads", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
-    var segmentsDir: URL {
+    nonisolated static func segmentsDirectory() -> URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("mdm-segments", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
+    var downloadsDir: URL { DownloadStore.downloadsDirectory() }
+    var segmentsDir: URL { DownloadStore.segmentsDirectory() }
     private var stateURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mdm-state.json")
     }
@@ -1003,6 +1005,15 @@ final class DownloadStore: ObservableObject {
             // yang bisa membengkak oleh byte temp yang dibatalkan.
             counter.reset(to: segments.reduce(0) { $0 + $1.downloaded })
 
+            // Batalkan tugas yatim (dari bangun-background) yang
+            // menarget file item ini, sebelum tugas baru dibuat:
+            // tanpa ini dua penulis bisa append ke satu file segmen.
+            let orphanNames = Set(segments.map { $0.fileName } + [item.fileName + ".part"])
+            await withCheckedContinuation { cont in
+                BackgroundDownloadSession.cancelOrphanTasks(in: BackgroundDownloadSession.session(settings: settingsSnapshot), fileNames: orphanNames) {
+                    cont.resume()
+                }
+            }
             let segDir = segmentsDir
             let downloadURL = effectiveURL
             let refererValue = item.referer
@@ -1010,13 +1021,23 @@ final class DownloadStore: ObservableObject {
                 for seg in segments where !seg.isDone {
                     group.addTask {
                         let segURL = segDir.appendingPathComponent(seg.fileName)
-                        // A segment whose connection drops is retried from
-                        // its on-disk size instead of failing the download.
+                        // Segmen besar diambil per sub-bagian 8 MB:
+                        // kalau koneksi putus (pindah WiFi/seluler),
+                        // temp daemon yang hilang paling banyak satu
+                        // sub-bagian, bukan seluruh segmen 44 MB —
+                        // dan byte mendarat ke file segmen tiap
+                        // sub-bagian selesai, bukan hanya di akhir
+                        // segmen. Retry tetap meminta ulang dari
+                        // ukuran file di disk.
                         try await DownloadStore.withDownloadRetry {
-                            let size = (try? FileManager.default.attributesOfItem(atPath: segURL.path)[.size] as? Int64) ?? 0
-                            let from = seg.start + min(size, seg.end - seg.start + 1)
-                            guard from <= seg.end else { return }
-                            _ = try await DownloadEngine.downloadRange(url: downloadURL, range: from...seg.end, destination: segURL, settings: settingsSnapshot, referer: refererValue, limiter: limiter, onBytes: { counter.add($0) })
+                            while true {
+                                try Task.checkCancellation()
+                                let size = (try? FileManager.default.attributesOfItem(atPath: segURL.path)[.size] as? Int64) ?? 0
+                                let from = seg.start + min(size, seg.end - seg.start + 1)
+                                guard from <= seg.end else { return }
+                                let chunkEnd = min(seg.end, from + 8_388_607)
+                                _ = try await DownloadEngine.downloadRange(url: downloadURL, range: from...chunkEnd, destination: segURL, settings: settingsSnapshot, referer: refererValue, limiter: limiter, onBytes: { counter.add($0) })
+                            }
                         }
                     }
                 }

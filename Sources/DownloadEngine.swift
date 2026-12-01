@@ -49,11 +49,12 @@ final class SpeedLimiter {
 /// Satu-satunya delegate untuk sesi ini, hidup selama proses.
 /// Record per task (handle file, continuation, hitungan byte)
 /// dicari lewat `taskIdentifier`; tugas yang callback-nya tiba
-/// tanpa record (tugas yatim dari peluncuran sebelumnya — app
-/// dibunuh saat download jalan) langsung dibatalkan, karena tidak
-/// ada pemiliknya di proses ini. Byte yang sudah tertulis di file
-/// segmen/.part tetap utuh dan dipakai lagi saat resume, yang
-/// menghitung ulang dari ukuran file di disk.
+/// tanpa record (tugas yatim — app dibunuh lalu dibangunkan di
+/// background) TIDAK dibatalkan: hasilnya ditempel lewat
+/// taskDescription, supaya unduhan latar belakang tetap jalan.
+/// Byte yang sudah tertulis di file segmen/.part tetap utuh dan
+/// dipakai lagi saat resume, yang menghitung ulang dari ukuran
+/// file di disk.
 ///
 /// WAJIB download task, bukan data task: sesi background HANYA
 /// mendukung download/upload task. Data task di sesi background
@@ -173,7 +174,10 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         let record = records[downloadTask.taskIdentifier]
         lock.unlock()
         guard let record else {
-            downloadTask.cancel()
+            // Tugas yatim (proses baru tanpa record, mis. app
+            // dibangunkan di background): JANGAN dibatalkan —
+            // biarkan jalan, hasilnya ditempel di
+            // didFinishDownloadingTo lewat taskDescription.
             return
         }
         var delta: Int64 = 0
@@ -190,7 +194,10 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         lock.lock()
         let record = records[downloadTask.taskIdentifier]
         lock.unlock()
-        guard let record else { return }
+        guard let record else {
+            adoptOrphanDownload(downloadTask: downloadTask, location: location)
+            return
+        }
         // Respons non-2xx (mis. signed URL kedaluwarsa -> 403):
         // jangan tempel apa pun; catat error HTTP-nya supaya
         // didCompleteWithError memenangkannya atas error task
@@ -224,6 +231,61 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
             finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: copyError, bytes: copied)
         } else {
             finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: nil, bytes: copied)
+        }
+    }
+
+    /// Salinan temp untuk tugas yatim: kunci statis supaya dua
+    /// salinan ke file yang sama tidak saling selip.
+    private static let orphanCopyLock = NSLock()
+
+    /// Tempel hasil tugas yatim (proses baru tanpa record — app
+    /// dibunuh lalu dibangunkan sistem di background): tujuan
+    /// dibaca dari taskDescription ("mdm:<namaFile>") yang ditulis
+    /// downloadRange saat tugas dibuat. Tanpa ini, byte yang
+    /// selesai di background terbuang dan progres tampak beku
+    /// sampai app dibuka lagi (1 Des 2026). Respons non-2xx
+    /// dibuang seperti jalur record biasa.
+    private func adoptOrphanDownload(downloadTask: URLSessionDownloadTask, location: URL) {
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            MDMLog("[DL] orphan status=\(http.statusCode) dibuang")
+            return
+        }
+        guard let desc = downloadTask.taskDescription, desc.hasPrefix("mdm:") else {
+            MDMLog("[DL] orphan tanpa taskDescription, temp dibuang")
+            return
+        }
+        let name = String(desc.dropFirst(4))
+        guard !name.isEmpty, !name.contains("/") else {
+            MDMLog("[DL] orphan taskDescription aneh, temp dibuang")
+            return
+        }
+        let dest = name.hasSuffix(".part")
+            ? DownloadStore.downloadsDirectory().appendingPathComponent(name)
+            : DownloadStore.segmentsDirectory().appendingPathComponent(name)
+        var copied: Int64 = 0
+        var copyError: Error?
+        BackgroundDownloadDelegate.orphanCopyLock.lock()
+        do {
+            let source = try FileHandle(forReadingFrom: location)
+            defer { try? source.close() }
+            if !FileManager.default.fileExists(atPath: dest.path) {
+                FileManager.default.createFile(atPath: dest.path, contents: nil)
+            }
+            let handle = try FileHandle(forWritingTo: dest)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            while let chunk = try source.read(upToCount: 1 << 20), !chunk.isEmpty {
+                try handle.write(contentsOf: chunk)
+                copied += Int64(chunk.count)
+            }
+        } catch {
+            copyError = error
+        }
+        BackgroundDownloadDelegate.orphanCopyLock.unlock()
+        if let copyError {
+            MDMLog("[DL] orphan tempel gagal \(name): \(copyError.localizedDescription)")
+        } else {
+            MDMLog("[DL] orphan ditempel \(name) bytes=\(copied)")
         }
     }
 
@@ -287,6 +349,24 @@ enum BackgroundDownloadSession {
     private static var fingerprint: String?
     private static var backgroundCompletionHandler: (() -> Void)?
 
+    /// App dibangunkan sistem di background untuk event sesi
+    /// (AppDelegate). Dibaca sekali oleh rekonsiliasi ensureSession.
+    private static var backgroundWakePending = false
+
+    static func noteBackgroundWake() {
+        lock.lock()
+        defer { lock.unlock() }
+        backgroundWakePending = true
+    }
+
+    private static func consumeBackgroundWake() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let pending = backgroundWakePending
+        backgroundWakePending = false
+        return pending
+    }
+
     static func session(settings: AppSettings) -> URLSession {
         lock.lock()
         defer { lock.unlock() }
@@ -333,15 +413,53 @@ enum BackgroundDownloadSession {
         if needsReconcile { reconciledSession = created }
         lock.unlock()
         guard needsReconcile else { return }
+        let wokeInBackground = consumeBackgroundWake()
         created.getAllTasks { tasks in
+            // Bangun-background: tugas yatim DIBIARKAN jalan,
+            // hasilnya ditempel lewat taskDescription saat selesai.
+            // Membatalkannya di sini mematikan unduhan latar
+            // belakang: progres tampak beku sampai app dibuka lagi
+            // (1 Des 2026). Di foreground, tugas yatim dibatalkan
+            // supaya percobaan Swift yang baru mengambil alih
+            // segmennya tanpa dua penulis ke satu file.
             var cancelled = 0
+            var leftRunning = 0
             for task in tasks where !BackgroundDownloadDelegate.shared.hasRecord(taskIdentifier: task.taskIdentifier) {
-                task.cancel()
-                cancelled += 1
+                if wokeInBackground {
+                    leftRunning += 1
+                } else {
+                    task.cancel()
+                    cancelled += 1
+                }
             }
             if cancelled > 0 {
                 MDMLog("[DL] tugas yatim dari peluncuran sebelumnya dibatalkan: \(cancelled) (byte di disk utuh, dipakai resume)")
             }
+            if leftRunning > 0 {
+                MDMLog("[DL] tugas yatim dibiarkan jalan di background: \(leftRunning)")
+            }
+        }
+    }
+
+    /// Batalkan tugas daemon tanpa record yang menarget file-file
+    /// ini (segmen/.part satu item). Dipakai awal percobaan supaya
+    /// tugas yatim dari bangun-background tidak menulis bersamaan
+    /// dengan tugas baru ke file yang sama. Tugas ber-record (milik
+    /// percobaan yang sedang jalan) tidak disentuh.
+    static func cancelOrphanTasks(in session: URLSession, fileNames: Set<String>, completion: @escaping () -> Void) {
+        session.getAllTasks { tasks in
+            var cancelled = 0
+            for task in tasks where !BackgroundDownloadDelegate.shared.hasRecord(taskIdentifier: task.taskIdentifier) {
+                guard let desc = task.taskDescription, desc.hasPrefix("mdm:") else { continue }
+                if fileNames.contains(String(desc.dropFirst(4))) {
+                    task.cancel()
+                    cancelled += 1
+                }
+            }
+            if cancelled > 0 {
+                MDMLog("[DL] tugas yatim item ini dibatalkan sebelum percobaan baru: \(cancelled)")
+            }
+            completion()
         }
     }
 

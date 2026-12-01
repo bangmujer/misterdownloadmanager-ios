@@ -2254,6 +2254,7 @@ final class BrowserSession: ObservableObject {
   var LIFT_PX = 'data-mdm-lift-px';
   var DEAD_PX = 'data-mdm-dead-px';
   var LIFT_KIND_DIALOG = 'data-mdm-lift-dialog';
+  var LIFT_BOTTOM = 'data-mdm-lift-bottom';
   var ORIG_BG = 'data-mdm-orig-bg';
   var ORIG_SHADOW = 'data-mdm-orig-shadow';
   var ORIG_GLASS = 'data-mdm-glass';
@@ -2686,6 +2687,7 @@ final class BrowserSession: ObservableObject {
     el.style.bottom = el.getAttribute(ORIG_BOTTOM) || '';
     el.style.transform = el.getAttribute(ORIG_TRANSFORM) || '';
     el.removeAttribute(LIFT_PX);
+    el.removeAttribute(LIFT_BOTTOM);
     el.removeAttribute(LIFT_KIND_DIALOG);
     el.removeAttribute(DEAD_PX);
     el.removeAttribute(ORIG_BOTTOM);
@@ -2714,8 +2716,6 @@ final class BrowserSession: ObservableObject {
     return maxBottom;
   }
   function lift(el, px, z) {
-    clearBarBackground(el, z);
-    stylePivotItems(el);
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
     var dead = 0;
@@ -2728,6 +2728,14 @@ final class BrowserSession: ObservableObject {
       el.setAttribute(DEAD_PX, String(dead));
     }
     var eff = Math.max(0, px + 8 - dead);
+    var prevPx = el.getAttribute(LIFT_PX);
+    var prevBottom = el.getAttribute(LIFT_BOTTOM);
+    if (prevPx !== null && prevBottom !== null && Math.abs(parseFloat(prevPx) - eff) <= 0.5) {
+      var curBottom = cssRect(el, z).bottom;
+      if (Math.abs(curBottom - parseFloat(prevBottom)) <= 2) { stylePivotItems(el); return eff; }
+    }
+    clearBarBackground(el, z);
+    stylePivotItems(el);
     el.setAttribute(LIFT_PX, String(eff));
     var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
     var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
@@ -2754,6 +2762,7 @@ final class BrowserSession: ObservableObject {
       el.style.bottom = origBottom;
       el.style.transform = origTransform;
     }
+    el.setAttribute(LIFT_BOTTOM, String(cssRect(el, z).bottom));
     return eff;
   }
   // Sheet lift: position only, no background clearing and no pivot
@@ -2765,6 +2774,12 @@ final class BrowserSession: ObservableObject {
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
     var eff = Math.max(0, px + 8);
+    var prevPx = el.getAttribute(LIFT_PX);
+    var prevBottom = el.getAttribute(LIFT_BOTTOM);
+    if (prevPx !== null && prevBottom !== null && Math.abs(parseFloat(prevPx) - eff) <= 0.5) {
+      var curBottom = cssRect(el, z).bottom;
+      if (Math.abs(curBottom - parseFloat(prevBottom)) <= 2) return eff;
+    }
     el.setAttribute(LIFT_PX, String(eff));
     var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
     var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
@@ -2779,6 +2794,7 @@ final class BrowserSession: ObservableObject {
       el.style.bottom = origBottom;
       el.style.transform = origTransform;
     }
+    el.setAttribute(LIFT_BOTTOM, String(cssRect(el, z).bottom));
     return eff;
   }
   function apply() {
