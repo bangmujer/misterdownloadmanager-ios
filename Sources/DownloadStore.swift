@@ -828,6 +828,24 @@ final class DownloadStore: ObservableObject {
         return item.sourceURL != nil
     }
 
+    /// Byte unduhan yang benar-benar ada di disk (file segmen / .part).
+    /// Dipakai meluruskan progres: counter ticker menghitung byte yang
+    /// ditulis daemon ke file temp (didWriteData), bukan byte yang
+    /// menempel di file segmen — tugas yang dibatalkan setelah menulis
+    /// temp membuat baris menampilkan 100% padahal ada segmen 0 byte.
+    private func diskDownloadedBytes(id: UUID) -> Int64 {
+        guard let item = item(id) else { return 0 }
+        if !item.segments.isEmpty {
+            var total: Int64 = 0
+            for seg in item.segments {
+                let size = (try? FileManager.default.attributesOfItem(atPath: segmentsDir.appendingPathComponent(seg.fileName).path)[.size] as? Int64) ?? 0
+                total += min(size, seg.end - seg.start + 1)
+            }
+            return total
+        }
+        return (try? FileManager.default.attributesOfItem(atPath: downloadsDir.appendingPathComponent(item.fileName + ".part").path)[.size] as? Int64) ?? 0
+    }
+
     private func runDownloadAttempt(id: UUID) async -> DownloadAttemptOutcome {
         guard var item = item(id) else { return .done }
         let settingsSnapshot = settings
@@ -931,6 +949,7 @@ final class DownloadStore: ObservableObject {
                 }
                 // Retry a dropped connection from the on-disk size, so a
                 // retry resumes instead of duplicating bytes.
+                counter.reset(to: (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0)
                 try await DownloadStore.withDownloadRetry {
                     let existingNow = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
                     let retryRange: ClosedRange<Int64>? = existingNow > 0 ? existingNow...(item.totalBytes ?? existingNow) : nil
@@ -980,6 +999,9 @@ final class DownloadStore: ObservableObject {
                 segments[i].isDone = segments[i].downloaded >= (segments[i].end - segments[i].start + 1)
             }
             await MainActor.run { self.updateItem(id) { $0.segments = segments } }
+            // Baseline progres dari disk, bukan dari nilai tersimpan
+            // yang bisa membengkak oleh byte temp yang dibatalkan.
+            counter.reset(to: segments.reduce(0) { $0 + $1.downloaded })
 
             let segDir = segmentsDir
             let downloadURL = effectiveURL
@@ -1000,6 +1022,18 @@ final class DownloadStore: ObservableObject {
                 }
                 try await group.waitForAll()
             }
+            // Selaraskan progres dari disk sebelum verifikasi: byte
+            // temp yang dibatalkan tidak boleh membuat baris
+            // menampilkan 100% padahal ada segmen yang kosong.
+            for i in segments.indices {
+                let segURL = segDir.appendingPathComponent(segments[i].fileName)
+                let size = (try? FileManager.default.attributesOfItem(atPath: segURL.path)[.size] as? Int64) ?? 0
+                segments[i].downloaded = min(size, segments[i].end - segments[i].start + 1)
+                segments[i].isDone = segments[i].downloaded >= (segments[i].end - segments[i].start + 1)
+            }
+            let diskTotal = segments.reduce(0) { $0 + $1.downloaded }
+            counter.reset(to: diskTotal)
+            await MainActor.run { self.updateItem(id) { $0.segments = segments; $0.downloadedBytes = diskTotal } }
             // JANGAN gabung dari segmen yang belum lengkap: grup
             // task tidak menjamin semua anak sukses, dan menggabung
             // apa adanya menghasilkan file terpotong yang dinyatakan
@@ -1039,19 +1073,22 @@ final class DownloadStore: ObservableObject {
             removeSegmentFiles(id: id)
             try await finishDownload(id: id, partURL: partURL)
         } catch is CancellationError {
-            await MainActor.run { self.updateItem(id) { if $0.state == .downloading { $0.state = .paused } } }
+            let diskBytes = diskDownloadedBytes(id: id)
+            await MainActor.run { self.updateItem(id) { if $0.state == .downloading { $0.state = .paused }; $0.downloadedBytes = diskBytes } }
             return .done
         } catch {
             let nsErr = error as NSError
             if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
-                await MainActor.run { self.updateItem(id) { if $0.state == .downloading { $0.state = .paused } } }
+                let diskBytes = diskDownloadedBytes(id: id)
+                await MainActor.run { self.updateItem(id) { if $0.state == .downloading { $0.state = .paused }; $0.downloadedBytes = diskBytes } }
                 return .done
             }
             if isRefreshableURLError(error, id: id) {
                 return .needsRefresh(error)
             }
+            let diskBytes = diskDownloadedBytes(id: id)
             await MainActor.run {
-                self.updateItem(id) { $0.state = .failed; $0.errorMessage = error.localizedDescription; $0.speedBytesPerSec = 0 }
+                self.updateItem(id) { $0.state = .failed; $0.errorMessage = error.localizedDescription; $0.speedBytesPerSec = 0; $0.downloadedBytes = diskBytes }
             }
             notify(title: "Download gagal", body: item.fileName)
             return .done

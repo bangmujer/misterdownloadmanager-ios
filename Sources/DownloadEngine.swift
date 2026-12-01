@@ -138,6 +138,9 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
     private func finishRecord(_ record: Record, taskIdentifier: Int, error: Error?, bytes: Int64) {
         var continuation: CheckedContinuation<Int64, Error>?
         lock.lock()
+        // Catat byte yang benar-benar menempel, supaya log [DL] END
+        // dan pembaca lain tidak selalu melihat 0.
+        record.bytesWritten = bytes
         if let installed = record.continuation {
             record.continuation = nil
             records[taskIdentifier] = nil
@@ -516,7 +519,7 @@ enum DownloadEngine {
         task.taskDescription = "mdm:\(destination.lastPathComponent)"
         let record = BackgroundDownloadDelegate.Record(fileHandle: handle, onBytes: onBytes, limiter: limiter)
         BackgroundDownloadDelegate.shared.attach(taskIdentifier: task.taskIdentifier, record: record)
-        return try await withTaskCancellationHandler {
+        let landed = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
                 BackgroundDownloadDelegate.shared.installContinuation(cont, for: task.taskIdentifier)
                 task.resume()
@@ -524,6 +527,18 @@ enum DownloadEngine {
         } onCancel: {
             task.cancel()
         }
+        // Tugas yang "selesai" tanpa satu byte pun menempel padahal
+        // Range-nya tidak kosong (server/daemon menjawab body kosong)
+        // harus dianggap gagal sementara, bukan segmen selesai: retry
+        // meminta ulang Range dari ukuran disk. Tanpa ini, segmen 0
+        // byte lolos sebagai sukses dan unduhan Failed di 100% (log
+        // perangkat 1 Des 2026: END bytes=0 done berulang, segmen
+        // 0/93224 byte). Range nil (unduh utuh) tidak kena aturan
+        // ini: file kosong yang sah tetap ditangani size guard.
+        if range != nil && landed == 0 {
+            throw NSError(domain: "MDMDownload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Server menjawab 0 byte untuk rentang yang diminta; mencoba lagi."])
+        }
+        return landed
     }
 
     static func verifyChecksum(file: URL, type: String, expected: String) throws -> Bool {
