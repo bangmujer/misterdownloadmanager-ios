@@ -6558,12 +6558,6 @@ struct StartPageView: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .background(Color.mdmSurface)
-                    Label("Tempel link unduhan untuk langsung deteksi video/file", systemImage: "lightbulb")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Color.mdmSurfaceMuted)
                 }
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24))
                 .overlay(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24).stroke(Color.mdmBorder, lineWidth: 1))
