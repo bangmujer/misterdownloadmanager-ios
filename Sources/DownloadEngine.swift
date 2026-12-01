@@ -101,6 +101,14 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         return records.count
     }
 
+    /// Apakah task ini punya pemilik di proses ini. Dipakai
+    /// rekonsiliasi sesi: tugas tanpa record adalah yatim dari
+    /// peluncuran sebelumnya.
+    func hasRecord(taskIdentifier: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return records[taskIdentifier] != nil
+    }
+
     func attach(taskIdentifier: Int, record: Record) {
         lock.lock(); defer { lock.unlock() }
         records[taskIdentifier] = record
@@ -298,6 +306,40 @@ enum BackgroundDownloadSession {
             fingerprint = fp
         }
         return session!
+    }
+
+    /// Sesi untuk peluncuran ini, yang tugasnya masih tercatat.
+    /// Dipakai rekonsiliasi: hanya sesi yang baru dibuat yang
+    /// direkonsiliasi, sekali.
+    private static var reconciledSession: URLSession?
+
+    /// Buat sesi SEGERA saat app diluncurkan (termasuk saat sistem
+    /// membangunkan app di background untuk event sesi), supaya
+    /// daemon menyambungkan kembali tugas-tugas lama ke delegate
+    /// proses ini SEBELUM ada tugas baru dibuat. Tanpa ini, sesi
+    /// baru dibuat malas saat tombol lanjut ditekan — dan tugas
+    /// baru di atas sesi yang terputus itu gagal -997 massal
+    /// ("Tidak dapat berkomunikasi dengan layanan transfer latar
+    /// belakang", log perangkat 1 Des 2026: resume setelah kill).
+    /// Memanggilnya berulang aman: sesi yang sudah ada dipakai
+    /// lagi, dan rekonsiliasi hanya jalan sekali per sesi baru.
+    static func ensureSession(settings: AppSettings) {
+        let created = session(settings: settings)
+        lock.lock()
+        let needsReconcile = reconciledSession !== created
+        if needsReconcile { reconciledSession = created }
+        lock.unlock()
+        guard needsReconcile else { return }
+        created.getAllTasks { tasks in
+            var cancelled = 0
+            for task in tasks where !BackgroundDownloadDelegate.shared.hasRecord(taskIdentifier: task.taskIdentifier) {
+                task.cancel()
+                cancelled += 1
+            }
+            if cancelled > 0 {
+                MDMLog("[DL] tugas yatim dari peluncuran sebelumnya dibatalkan: \(cancelled) (byte di disk utuh, dipakai resume)")
+            }
+        }
     }
 
     static func storeBackgroundCompletionHandler(_ handler: @escaping () -> Void) {

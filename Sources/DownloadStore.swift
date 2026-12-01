@@ -364,6 +364,11 @@ final class DownloadStore: ObservableObject {
         loadBrowserHistory()
         loadReadingList()
         startTimers()
+        // Sambungkan sesi download background SEGERA di setiap
+        // peluncuran (termasuk saat sistem membangunkan app untuk
+        // event sesi): tanpa ini, tugas baru setelah kill gagal
+        // -997 massal. Rekonsiliasi tugas yatim jalan di dalamnya.
+        BackgroundDownloadSession.ensureSession(settings: settings)
         if settings.autoResumeOnLaunch {
             for item in items where item.state == .downloading || item.state == .queued {
                 if item.state == .downloading { updateItem(item.id) { $0.state = .queued } }
