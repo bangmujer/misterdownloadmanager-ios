@@ -1248,6 +1248,11 @@ final class BrowserSession: ObservableObject {
     var bottomScrollInset: CGFloat = 120 {
         didSet { applyScrollInsets() }
     }
+    /// Chrome height actually pushed to the bottom-bar lift script: the
+    /// real overlap between the web viewport and the floating navbar,
+    /// measured by the browser view. Defaults to the scroll inset until
+    /// the first measurement lands.
+    var chromeLiftPx: CGFloat = 120
 
     func applyScrollInsets() {
         for webView in webViews.values {
@@ -1579,7 +1584,7 @@ final class BrowserSession: ObservableObject {
     /// and whenever the inset changes (applyScrollInsets), since a new
     /// document starts with no lift value.
     func pushBottomBarLift(to webView: WKWebView) {
-        webView.evaluateJavaScript("window.__mdmSetChromeBottom && window.__mdmSetChromeBottom(\(bottomScrollInset))", completionHandler: nil)
+        webView.evaluateJavaScript("window.__mdmSetChromeBottom && window.__mdmSetChromeBottom(\(chromeLiftPx))", completionHandler: nil)
     }
 
     /// Injects the bottom-bar lift script into a live document (the
@@ -4610,6 +4615,17 @@ private struct ChromeStackHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+/// Frames in the browser coordinate space, for the real overlap between
+/// the web viewport and the floating navbar (see refreshChromeOverlap).
+private struct WebViewFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+private struct NavBarFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
 struct BrowserView: View {
     @EnvironmentObject var store: DownloadStore
     @Environment(\.dismiss) var dismiss
@@ -4622,6 +4638,8 @@ struct BrowserView: View {
     @State private var isEditingAddress = false
     @State private var chromeStackHeight: CGFloat = 0
     @State private var bottomSafeInset: CGFloat = 0
+    @State private var webViewFrame: CGRect = .zero
+    @State private var navBarFrame: CGRect = .zero
     @State private var showingAdBlock = false
     @State private var showingSiteInfo = false
     @State private var showingCookies = false
@@ -4911,6 +4929,7 @@ struct BrowserView: View {
                 if let tab = session.selectedTab {
                     BrowserWebView(session: session, tabID: tab.id, settings: store.browserSettings, interfaceStyle: BrowserSession.webInterfaceStyle(for: store.settings.themeName))
                         .id(tab.id)
+                        .background(GeometryReader { proxy in Color.clear.preference(key: WebViewFrameKey.self, value: proxy.frame(in: .named("browserSpace"))) })
                 }
                 if let tab = session.selectedTab, let code = tab.httpErrorCode, tab.showsStartPage != true {
                     httpErrorView(tab: tab, code: code)
@@ -5021,6 +5040,7 @@ struct BrowserView: View {
         // paints to the physical bottom edge with no white band; the
         // navbar VStack above is lifted clear of the tab bar.
         .ignoresSafeArea(edges: .bottom)
+        .coordinateSpace(name: "browserSpace")
         .overlay(alignment: .top) {
             if let notice = capturedNotice {
                 Text(notice)
@@ -5143,6 +5163,8 @@ struct BrowserView: View {
         }
         .onChange(of: geo.safeAreaInsets.bottom) { bottomSafeInset = $0; refreshBottomInset() }
         .onPreferenceChange(ChromeStackHeightKey.self) { chromeStackHeight = $0; refreshBottomInset() }
+        .onPreferenceChange(WebViewFrameKey.self) { webViewFrame = $0; refreshChromeOverlap() }
+        .onPreferenceChange(NavBarFrameKey.self) { navBarFrame = $0; refreshChromeOverlap() }
         .onDisappear { session.saveTabs() }
         .sheet(isPresented: $showingAdBlock) {
             AdBlockPanelView()
@@ -5307,7 +5329,7 @@ struct BrowserView: View {
         // Measure the navbar only (not the DevTools row or cards above
         // it): the bottom-bar lift only has to clear the pill, and
         // measuring the whole stack floated the page bar too high.
-        .background(GeometryReader { proxy in Color.clear.preference(key: ChromeStackHeightKey.self, value: proxy.size.height) })
+        .background(GeometryReader { proxy in Color.clear.preference(key: ChromeStackHeightKey.self, value: proxy.size.height).preference(key: NavBarFrameKey.self, value: proxy.frame(in: .named("browserSpace"))) })
     }
 
     /// Via-style site popup from the shield button: the site's title and
@@ -5388,6 +5410,24 @@ struct BrowserView: View {
     private func refreshBottomInset() {
         let chrome = chromeStackHeight > 0 ? 6 + chromeStackHeight + 8 : 66
         session.bottomScrollInset = bottomSafeInset + chrome
+    }
+
+    /// Real chrome overlap: how far the web viewport's bottom edge extends
+    /// below the floating navbar's top edge, in the shared browser space.
+    /// The lift script only needs to clear the overlap — when the viewport
+    /// already ends above the pill (the usual layout, where the pill sits
+    /// below the page area), the lift is zero and a site's fixed bottom
+    /// bar sits at its natural bottom, just above the pill, the way
+    /// Chrome shows it. Until both frames are measured, the scroll inset
+    /// stays the pushed value.
+    private func refreshChromeOverlap() {
+        guard webViewFrame.height > 0, navBarFrame.height > 0 else { return }
+        let lift = max(0, webViewFrame.maxY - navBarFrame.minY + 8)
+        guard abs(lift - session.chromeLiftPx) > 0.5 else { return }
+        session.chromeLiftPx = lift
+        if let id = session.selectedID, let webView = session.webViews[id] {
+            session.pushBottomBarLift(to: webView)
+        }
     }
 
     /// Collapsed address-pill text, Safari-style: just the host
