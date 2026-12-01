@@ -5689,8 +5689,8 @@ struct BrowserView: View {
     /// sheet over a dimmed page — grabber, warning mark, the
     /// plain-language reason, the address and error code, a
     /// full-width reload, and copy-address + dismiss. It replaces
-    /// the old floating banner; the HTTP-status full page
-    /// (httpErrorView) is unchanged.
+    /// the old floating banner; the HTTP-status surface is the
+    /// Opsi F top card (httpErrorView).
     private func loadErrorSheet(tab: BrowserTabState, code: Int) -> some View {
         let language = store.settings.language
         let labels = errorUILabels(language: language)
@@ -5849,87 +5849,66 @@ struct BrowserView: View {
         return table[language]?[category] ?? table["en"]![category]!
     }
 
-    /// The app's own error page for HTTP error statuses, in the
-    /// app's design tokens (dark #0B1220 / light #F2F5F9, accent
-    /// gradient, rounded glass card) instead of the server's
-    /// bare/ugly default page. It covers the page but not the
-    /// chrome, so the address pill and navbar stay usable, and the
-    /// server's own page stays underneath: "Lihat halaman asli"
-    /// dismisses this view for the current load. Reloading
-    /// re-checks the status and brings the view back if the error
-    /// persists.
+    /// The app's own error card for HTTP error statuses (Opsi F,
+    /// chosen 2026-12-01): a card pinned near the top — the big
+    /// status code beside the title and message, reload + back
+    /// inside the card — over the server's own page, dimmed. The
+    /// chrome stays usable, and tapping the dimmed page (or "Lihat
+    /// halaman asli") reveals the server's page for the current
+    /// load. Reloading re-checks the status and brings the card
+    /// back if the error persists. Applies to every HTTP error
+    /// status; only the title/message data changes per code.
     private func httpErrorView(tab: BrowserTabState, code: Int) -> some View {
         let language = store.settings.language
         let labels = errorUILabels(language: language)
         let info = httpErrorInfo(for: code, language: language)
-        return ZStack {
-            Color.mdmBackground.ignoresSafeArea()
-            VStack {
-                Spacer()
-                VStack(spacing: 16) {
-                    ZStack {
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.mdmAccent.opacity(0.18), Color.mdmAccent2.opacity(0.18)],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 96, height: 96)
-                        Circle()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.mdmAccent, Color.mdmAccent2],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.5
-                            )
-                            .frame(width: 96, height: 96)
-                        Image(systemName: info.icon)
-                            .font(.system(size: 34, weight: .semibold))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [Color.mdmAccent, Color.mdmAccent2],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing
-                                )
-                            )
-                    }
-                    Text("\(code)")
-                        .font(.system(size: 64, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.mdmAccent)
-                        .monospacedDigit()
-                    Text(info.title)
-                        .font(.title3.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                    Text(info.message)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.mdmMuted)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !tab.host.isEmpty {
-                        Text(tab.host)
-                            .font(.system(.footnote, design: .monospaced))
-                            .foregroundStyle(Color.mdmMuted)
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(Color.mdmSurfaceMuted, in: Capsule())
-                    }
-                    HStack(spacing: 12) {
-                        Button(labels.reload) { session.reload() }
-                            .buttonStyle(.borderedProminent)
-                        if tab.canGoBack {
-                            Button(labels.back) { session.goBack() }
-                                .buttonStyle(.bordered)
+        return ZStack(alignment: .top) {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+                .onTapGesture { session.clearHTTPError(for: tab.id) }
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top, spacing: 16) {
+                        Text("\(code)")
+                            .font(.system(size: 52, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.mdmAccent)
+                            .monospacedDigit()
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(info.title)
+                                .font(.headline.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(info.message)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.mdmMuted)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(.top, 4)
+                    HStack(spacing: 12) {
+                        Button { session.reload() } label: {
+                            Label(labels.reload, systemImage: "arrow.clockwise")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        if tab.canGoBack {
+                            Button { session.goBack() } label: {
+                                Label(labels.back, systemImage: "chevron.left")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
                     Button(labels.original) { session.clearHTTPError(for: tab.id) }
                         .font(.subheadline)
                         .foregroundStyle(Color.mdmAccent)
+                        .frame(maxWidth: .infinity)
                 }
-                .padding(28)
-                .frame(maxWidth: 480)
+                .padding(20)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .shadow(color: .black.opacity(0.15), radius: 20, y: 8)
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
                 Spacer()
-                Spacer().frame(height: 72)
             }
         }
     }
