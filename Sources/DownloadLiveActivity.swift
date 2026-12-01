@@ -15,9 +15,15 @@ import Foundation
 /// tidak termuat) TIDAK mengganggu unduhan: kegagalan dicatat ke
 /// log diagnostik ([LA]) dan unduhan tetap jalan normal.
 ///
-/// iOS 16.1+: target app masih iOS 16.0, jadi semua pemakaian dari
-/// `DownloadStore` dibungkus `if #available(iOS 16.1, *)`.
-@available(iOS 16.1, *)
+/// iOS 16.2+: `ActivityContent`, `Activity.request` dengan
+/// `ActivityContent`, `activity.update(_:)` dan `end(_:dismissalPolicy:)`
+/// baru ada di 16.2 (API 16.1 memakai `contentState` langsung) —
+/// gating 16.1 menggagalkan compile run #287. Target app masih
+/// iOS 16.0, jadi semua pemakaian dari `DownloadStore` dibungkus
+/// `if #available(iOS 16.2, *)`. Di perangkat user (iOS 26/27)
+/// tidak ada bedanya; hanya iOS 16.0–16.1 yang tidak dapat Live
+/// Activity, dan unduhan tetap jalan normal di sana.
+@available(iOS 16.2, *)
 @MainActor
 final class DownloadLiveActivityCenter {
     static let shared = DownloadLiveActivityCenter()

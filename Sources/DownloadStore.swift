@@ -383,9 +383,10 @@ final class DownloadStore: ObservableObject {
     }
 
     /// Selaraskan Live Activity (Dynamic Island + Lock Screen) dengan
-    /// status unduhan. iOS 16.1+: target app masih iOS 16.0.
+    /// status unduhan. iOS 16.2+: API ActivityContent-nya baru ada
+    /// di 16.2 (gating 16.1 menggagalkan compile run #287).
     private func syncLiveActivity() {
-        if #available(iOS 16.1, *) {
+        if #available(iOS 16.2, *) {
             DownloadLiveActivityCenter.shared.sync(items: items)
         }
     }
