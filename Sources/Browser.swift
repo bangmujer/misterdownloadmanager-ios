@@ -1660,6 +1660,16 @@ final class BrowserSession: ObservableObject {
         pushBottomBarLift(to: webView)
     }
 
+    /// Injects the pinch-zoom viewport fix into a live document (the
+    /// script guards against double-install). User scripts registered
+    /// during didCommit do not reliably run in the committing
+    /// document, so this direct evaluation is what unlocks finger
+    /// zoom on the first load; the registered user script covers
+    /// later navigations.
+    func installPinchZoom(to webView: WKWebView) {
+        webView.evaluateJavaScript(BrowserSession.pinchZoomScript, completionHandler: nil)
+    }
+
     /// Applies the host's zoom with the CSS `zoom` property WebKit honours.
     /// Re-applied on every finished navigation (didFinish), since a new
     /// document starts at 100%. Clearing the property restores 100%.
@@ -1848,6 +1858,14 @@ final class BrowserSession: ObservableObject {
         // never hidden behind the floating address pill.
         ucc.addUserScript(WKUserScript(
             source: BrowserSession.bottomBarLiftScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true))
+        // Pinch-to-zoom: always present so two-finger zoom works on
+        // every site, including pages whose viewport meta forbids
+        // scaling (user-scalable=no). The script only drops the
+        // scale locks; the layout at load is unchanged.
+        ucc.addUserScript(WKUserScript(
+            source: BrowserSession.pinchZoomScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true))
         // Live media sniffer (UltimateBrowser port): hooks the page's
@@ -2352,6 +2370,50 @@ final class BrowserSession: ObservableObject {
     /// so those get a translateY nudge instead, preserving any transform
     /// they already had. Full-screen overlays and tall elements are
     /// never touched.
+    /// Pinch-to-zoom for every site: rewrites the viewport meta tag to
+    /// drop the scale locks (user-scalable=no, maximum-scale=1) that
+    /// forbid two-finger zoom — the inspection app sets
+    /// user-scalable=no, which is why finger zoom stopped working
+    /// there. Width, initial-scale and viewport-fit are kept, so the
+    /// layout at load is identical; only zooming is unlocked, up to
+    /// 10x. A MutationObserver re-fixes the tag if the page (or an
+    /// SPA route change) rewrites it. Guarded against double-install.
+    static let pinchZoomScript = """
+    (function () {
+      if (window.__mdmPinchZoomInstalled) return;
+      window.__mdmPinchZoomInstalled = true;
+      function fixViewport() {
+        var metas = document.querySelectorAll('meta[name="viewport"]');
+        for (var i = 0; i < metas.length; i++) {
+          var content = metas[i].getAttribute('content') || '';
+          var parts = content.split(',');
+          var kept = [];
+          for (var j = 0; j < parts.length; j++) {
+            var p = parts[j].trim().toLowerCase();
+            if (p.indexOf('user-scalable') === 0) continue;
+            if (p.indexOf('maximum-scale') === 0) continue;
+            if (p.indexOf('minimum-scale') === 0) continue;
+            kept.push(parts[j].trim());
+          }
+          kept.push('maximum-scale=10');
+          kept.push('user-scalable=yes');
+          var next = kept.join(', ');
+          if (next !== content) metas[i].setAttribute('content', next);
+        }
+      }
+      fixViewport();
+      function watch() {
+        if (document.head) {
+          var observer = new MutationObserver(function () { fixViewport(); });
+          observer.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+        } else {
+          setTimeout(watch, 50);
+        }
+      }
+      watch();
+    })();
+    """
+
     static let bottomBarLiftScript = """
 (function () {
   if (window.__mdmLiftInstalled) return;
@@ -4356,6 +4418,7 @@ struct BrowserWebView: UIViewRepresentable {
             // value instead of the script default.
             session.clearLiftGeometry(for: tabID)
             session.installBottomBarLift(to: webView)
+            session.installPinchZoom(to: webView)
         }
 
         /// Evaluates document-start extensions directly in the new
