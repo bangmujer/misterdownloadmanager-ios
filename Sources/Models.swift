@@ -129,6 +129,10 @@ struct DownloadItem: Identifiable, Codable {
 
 struct AppSettings: Codable {
     var maxConnections: Int = 8
+    /// Mode Cepat: sesi foreground (kecepatan penuh selama app
+    /// dibuka) vs sesi background bersama (jalan di background,
+    /// tapi throughput dibatasi daemon sistem). Default Latar.
+    var useFastDownloadMode: Bool = false
     var speedLimitKBps: Int = 0 // 0 = unlimited
     var wifiOnly: Bool = false
     var autoResumeOnLaunch: Bool = true

@@ -211,6 +211,8 @@ struct SettingsView: View {
                         Slider(value: Binding(get: { Double(store.settings.maxConnections) }, set: { store.settings.maxConnections = Int($0) }), in: 1...60, step: 1)
                         Text("\(store.settings.maxConnections)").frame(width: 28, alignment: .trailing)
                     }
+                    Toggle("Mode Cepat", isOn: $store.settings.useFastDownloadMode)
+                    Text("Mode Cepat mengunduh langsung di dalam app: kecepatan penuh seperti Safari/Chrome selama app dibuka. Kalau app dimatikan dari switcher, unduhan berhenti dan lanjut lagi saat app dibuka. Mode Latar (saklar mati) terus berjalan di background tapi kecepatannya dibatasi sistem. Berlaku untuk unduhan berikutnya — jeda lalu lanjutkan unduhan yang sedang jalan untuk pindah mode.").font(.caption).foregroundStyle(.secondary)
                     Picker("Max concurrent downloads", selection: $store.settings.maxConcurrentDownloads) {
                         ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
                     }

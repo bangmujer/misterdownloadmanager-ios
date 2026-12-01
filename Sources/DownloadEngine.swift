@@ -338,7 +338,7 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
 
 /// Pemegang sesi background bersama + completion handler event-nya.
 /// Sesi dibuat sekali per proses; dibuat ulang hanya kalau sidik
-/// pengaturan (proxy/Wi-Fi/koneksi) berubah DAN tidak ada task
+/// pengaturan (proxy/Wi-Fi/koneksi/mode) berubah DAN tidak ada task
 /// aktif — perubahan pengaturan di tengah unduhan berlaku untuk
 /// unduhan berikutnya, bukan yang sedang jalan.
 enum BackgroundDownloadSession {
@@ -376,7 +376,13 @@ enum BackgroundDownloadSession {
         }
         if session == nil || BackgroundDownloadDelegate.shared.activeCount == 0 {
             session?.invalidateAndCancel()
-            let config = DownloadEngine.backgroundSessionConfiguration(settings: settings)
+            // Mode Cepat memakai sesi foreground bersama: throughput
+            // penuh seperti Safari/Chrome selama app dibuka; sesi
+            // background bersama tetap default (jalan di background,
+            // tapi daemon sistem memelankan kecepatannya).
+            let config = settings.useFastDownloadMode
+                ? DownloadEngine.sessionConfiguration(settings: settings)
+                : DownloadEngine.backgroundSessionConfiguration(settings: settings)
             // Antrean delegate konkuren: callback segmen yang berbeda
             // boleh jalan bersamaan (ini yang membuat pola MDM cepat);
             // callback untuk satu task tetap diserikan URLSession.
@@ -478,7 +484,7 @@ enum BackgroundDownloadSession {
     }
 
     private static func fingerprint(settings: AppSettings) -> String {
-        "\(settings.proxyEnabled)-\(settings.proxyHost)-\(settings.proxyPort)-\(settings.proxyType)-\(settings.wifiOnly)-\(settings.maxConnections)"
+        "\(settings.proxyEnabled)-\(settings.proxyHost)-\(settings.proxyPort)-\(settings.proxyType)-\(settings.wifiOnly)-\(settings.maxConnections)-\(settings.useFastDownloadMode)"
     }
 }
 
@@ -489,6 +495,10 @@ enum DownloadEngine {
         config.timeoutIntervalForResource = 0
         config.waitsForConnectivity = true
         config.allowsCellularAccess = !settings.wifiOnly
+        // Satu sesi bersama untuk semua segmen (Mode Cepat): batas
+        // koneksi per host harus setinggi slider, seperti pada sesi
+        // background — default sistem (6) akan mencekik 60 segmen.
+        config.httpMaximumConnectionsPerHost = max(1, min(60, settings.maxConnections))
         applyProxy(to: config, settings: settings)
         return config
     }
