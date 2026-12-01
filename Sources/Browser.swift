@@ -6046,20 +6046,15 @@ struct BrowserView: View {
 
 // MARK: - Start page (search + favorites + privacy, like Safari/Chrome new tab)
 
-/// The app's privacy mark, blue shield + white check: in the address
-/// pill, the shield popup, and the start-page privacy card.
+/// The app's privacy mark, exactly the user's mockup: a shield
+/// half-filled in blue and half white, nothing else. Used in the
+/// address pill, the shield popup, and the start-page privacy card.
 private struct PrivacyShieldIcon: View {
     var active: Bool
 
     var body: some View {
-        if active {
-            Image(systemName: "checkmark.shield.fill")
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(Color.mdmAccent, Color.white)
-        } else {
-            Image(systemName: "checkmark.shield")
-                .foregroundStyle(Color.mdmAccent)
-        }
+        Image(systemName: active ? "shield.lefthalf.filled" : "shield")
+            .foregroundStyle(Color.mdmAccent)
     }
 }
 
