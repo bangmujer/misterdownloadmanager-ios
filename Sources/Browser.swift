@@ -1149,8 +1149,9 @@ struct BrowserTabState: Identifiable {
     /// NSURLError code of the last main-frame load failure, or nil
     /// when the tab loaded fine. Only the code is stored: the view
     /// renders the message in the language selected in Settings
-    /// (id/en/ar/fr/de/ja). Shown as a banner over the address pill — without it a DNS-blocked page just
-    /// sits there blank with no explanation at all.
+    /// (id/en/ar/fr/de/ja). Shown as a bottom sheet over a dimmed
+    /// page — without it a DNS-blocked page just sits there blank
+    /// with no explanation at all.
     var loadErrorCode: Int? = nil
     /// HTTP error status of the last main-frame response (404, 403,
     /// 500, …), or nil when the page loaded with a success status.
@@ -4755,6 +4756,14 @@ struct BrowserView: View {
                 addressFocused = false
                 findFocused = false
             })
+            // Dim the page behind the load-error sheet (Opsi D):
+            // tapping outside the sheet dismisses it, like Tutup.
+            // The chrome VStack below stays above the scrim.
+            if let tab = session.selectedTab, tab.loadErrorCode != nil {
+                Color.black.opacity(0.25)
+                    .ignoresSafeArea()
+                    .onTapGesture { session.clearLoadError(for: tab.id) }
+            }
             // No bottom safe-area inset here on purpose: the page must
             // paint to the physical bottom edge so its content shows
             // through the translucent tab bar. Scroll clearance for the
@@ -4808,7 +4817,7 @@ struct BrowserView: View {
                     autofillCard(offer)
                 }
                 if let tab = session.selectedTab, let code = tab.loadErrorCode {
-                    loadErrorBanner(tab: tab, code: code)
+                    loadErrorSheet(tab: tab, code: code)
                 }
                 if !addressSuggestions.isEmpty {
                     addressSuggestionList
@@ -5676,32 +5685,79 @@ struct BrowserView: View {
     /// It stays until the next successful load, a new navigation,
     /// or the user dismisses it — a 3-second toast would vanish
     /// before anyone could read why the page is blank.
-    private func loadErrorBanner(tab: BrowserTabState, code: Int) -> some View {
+    /// Load-failure sheet (Opsi D, chosen 2026-12-01): a bottom
+    /// sheet over a dimmed page — grabber, warning mark, the
+    /// plain-language reason, the address and error code, a
+    /// full-width reload, and copy-address + dismiss. It replaces
+    /// the old floating banner; the HTTP-status full page
+    /// (httpErrorView) is unchanged.
+    private func loadErrorSheet(tab: BrowserTabState, code: Int) -> some View {
         let language = store.settings.language
         let labels = errorUILabels(language: language)
-        return HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .font(.title3)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(labels.bannerTitle)
-                    .font(.subheadline.weight(.semibold))
-                Text(loadErrorMessage(code: code, language: language))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 12) {
-                    Button(labels.reload) { session.reload() }
-                        .buttonStyle(.borderedProminent)
-                    Button(labels.dismiss) { session.clearLoadError(for: tab.id) }
-                        .buttonStyle(.bordered)
-                }
-                .padding(.top, 2)
+        let address = tab.host.isEmpty ? tab.urlString : tab.host
+        return VStack(spacing: 14) {
+            Capsule()
+                .fill(Color.secondary.opacity(0.35))
+                .frame(width: 36, height: 5)
+            ZStack {
+                Circle()
+                    .fill(Color.orange.opacity(0.15))
+                    .frame(width: 56, height: 56)
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.orange)
             }
-            Spacer()
+            Text(labels.bannerTitle)
+                .font(.headline.weight(.semibold))
+                .multilineTextAlignment(.center)
+            Text(loadErrorMessage(code: code, language: language))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 0) {
+                HStack {
+                    Text(labels.addressLabel)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(address)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.vertical, 8)
+                Divider()
+                HStack {
+                    Text(labels.errorCodeLabel)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(code)")
+                        .monospacedDigit()
+                }
+                .padding(.vertical, 8)
+            }
+            .font(.subheadline)
+            Button { session.reload() } label: {
+                Text(labels.reload)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            HStack(spacing: 12) {
+                Button { UIPasteboard.general.string = tab.urlString.isEmpty ? tab.host : tab.urlString } label: {
+                    Text(labels.copyAddress)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Button { session.clearLoadError(for: tab.id) } label: {
+                    Text(labels.dismiss)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
         }
-        .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(20)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.15), radius: 20, y: 8)
         .padding(.horizontal, 12)
     }
 
@@ -5709,16 +5765,16 @@ struct BrowserView: View {
     /// the language selected in Settings. Unknown language codes
     /// fall back to English — the same fallback the string catalog
     /// gives the rest of the UI.
-    private func errorUILabels(language: String) -> (reload: String, dismiss: String, back: String, original: String, bannerTitle: String) {
-        let table: [String: (String, String, String, String, String)] = [
-            "id": ("Muat Ulang", "Tutup", "Kembali", "Lihat halaman asli", "Halaman tidak dapat dibuka"),
-            "ar": ("إعادة تحميل", "إغلاق", "رجوع", "عرض الصفحة الأصلية", "تعذّر فتح هذه الصفحة"),
-            "fr": ("Recharger", "Fermer", "Retour", "Voir la page d'origine", "Cette page n'a pas pu s'ouvrir"),
-            "de": ("Neu laden", "Schließen", "Zurück", "Originalseite anzeigen", "Diese Seite konnte nicht geöffnet werden"),
-            "ja": ("再読み込み", "閉じる", "戻る", "元のページを表示", "このページを開けませんでした"),
+    private func errorUILabels(language: String) -> (reload: String, dismiss: String, back: String, original: String, bannerTitle: String, copyAddress: String, addressLabel: String, errorCodeLabel: String) {
+        let table: [String: (String, String, String, String, String, String, String, String)] = [
+            "id": ("Muat Ulang", "Tutup", "Kembali", "Lihat halaman asli", "Halaman tidak dapat dibuka", "Salin alamat", "Alamat", "Kode error"),
+            "ar": ("إعادة تحميل", "إغلاق", "رجوع", "عرض الصفحة الأصلية", "تعذّر فتح هذه الصفحة", "نسخ العنوان", "العنوان", "رمز الخطأ"),
+            "fr": ("Recharger", "Fermer", "Retour", "Voir la page d'origine", "Cette page n'a pas pu s'ouvrir", "Copier l'adresse", "Adresse", "Code d'erreur"),
+            "de": ("Neu laden", "Schließen", "Zurück", "Originalseite anzeigen", "Diese Seite konnte nicht geöffnet werden", "Adresse kopieren", "Adresse", "Fehlercode"),
+            "ja": ("再読み込み", "閉じる", "戻る", "元のページを表示", "このページを開けませんでした", "アドレスをコピー", "アドレス", "エラーコード"),
         ]
-        let t = table[language] ?? ("Reload", "Dismiss", "Back", "View original page", "This page couldn't be opened")
-        return (t.0, t.1, t.2, t.3, t.4)
+        let t = table[language] ?? ("Reload", "Dismiss", "Back", "View original page", "This page couldn't be opened", "Copy address", "Address", "Error code")
+        return (t.0, t.1, t.2, t.3, t.4, t.5, t.6, t.7)
     }
 
     /// Plain-language reason for a load failure, in the language
