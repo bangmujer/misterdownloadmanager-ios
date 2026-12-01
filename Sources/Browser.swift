@@ -2923,12 +2923,19 @@ final class BrowserSession: ObservableObject {
     }
     return maxBottom;
   }
-  // Mirror of visibleContentBottom: top edge of the bar's visible
-  // content, so the floating buttons anchor on what the user sees
-  // rather than on a container box that can be far taller than its
-  // icons (transparent tail, mini-player slot).
-  function visibleContentTop(el, z) {
-    var minTop = Infinity;
+  // Top edge the floating buttons hug. A lifted element can be a
+  // tall bottom container (nav + mini-player/playlist slot) whose
+  // content top sits far above the navigation strip itself — anchoring
+  // on that top parked the buttons mid-screen (v1.0.59, clearance
+  // pinned at the 150pt cap). Anchor instead on the bottom-most row:
+  // the highest top among short (<=90px) visible descendants that
+  // reach the content bottom — the nav items themselves. Fall back to
+  // the top of the bottom 110px band, then to the element's own top.
+  function anchorTopForButtons(el, z, tr) {
+    var cb = visibleContentBottom(el, z);
+    if (cb === -Infinity) return tr.top;
+    var best = Infinity;
+    var bandTop = Infinity;
     var all = el.querySelectorAll('*');
     for (var i = 0; i < all.length; i++) {
       var c = all[i];
@@ -2936,24 +2943,29 @@ final class BrowserSession: ObservableObject {
       if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
       var r = cssRect(c, z);
       if (r.height <= 0 || r.width <= 0) continue;
-      if (r.top < minTop) minTop = r.top;
+      if (r.bottom >= cb - 110 && r.top < bandTop) bandTop = r.top;
+      if (r.bottom < cb - 4) continue;
+      if (r.height > 90) continue;
+      if (r.top < best) best = r.top;
     }
-    return minTop;
+    if (best !== Infinity) return best;
+    if (bandTop !== Infinity) return bandTop;
+    return tr.top;
   }
   // Effective lift for a bar/sheet: the bar's visible content ends
-  // 14px above the pill top, derived from the REAL pill top planted
+  // 24px above the pill top, derived from the REAL pill top planted
   // by native (window.__mdmPillTop) instead of the overlap-derived
   // px, which reads ~14px low (the bottom safe-area inset) — the old
   // px+16 formula left only ~2px of margin and label bottoms grazed
   // the pill (v1.0.58 on-device report). The fallback keeps the same
-  // 14px effective margin when the pill top has not landed yet on a
+  // 24px effective margin when the pill top has not landed yet on a
   // fresh document.
   function liftEff(px, dead, z) {
     var vh = window.innerHeight;
     if (typeof window.__mdmPillTop === 'number' && window.__mdmPillTop > 0) {
-      return Math.max(0, (vh - (window.__mdmPillTop / z)) - dead + 14);
+      return Math.max(0, (vh - (window.__mdmPillTop / z)) - dead + 24);
     }
-    return Math.max(0, px + 28 - dead);
+    return Math.max(0, px + 38 - dead);
   }
   function lift(el, px, z) {
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
@@ -2978,7 +2990,7 @@ final class BrowserSession: ObservableObject {
     // safe-area padding, so it may slide under the pill. Capping the
     // subtraction at 8px (v1.0.43) lifted the whole bar by px and
     // floated the icons 128px up (probe 22:29 WIT: bot=128px).
-    // The visible content ends 14px above the pill top (see liftEff),
+    // The visible content ends 24px above the pill top (see liftEff),
     // so labels clear the pill with room to spare even when px reads low.
     var eff = liftEff(px, dead, z);
     var prevPx = el.getAttribute(LIFT_PX);
@@ -3164,16 +3176,15 @@ final class BrowserSession: ObservableObject {
       // clearance is never real (a bar top above mid-screen).
       var tr = cssRect(topEl, z);
       if (tr.height <= 0 || tr.bottom <= 0) continue;
-      // Anchor on the visible content's top edge, not the element
-      // box: a bar container can be far taller than its icons, and
-      // its box top parked the buttons mid-screen (v1.0.58). The
-      // buttons hug the visible content, 16pt above its top edge,
-      // and no clearance may exceed 150pt — a stale or mismeasured
-      // value can never park them near the top of the screen again.
-      var ct = visibleContentTop(topEl, z);
-      var anchorTop = (ct !== Infinity) ? ct : tr.top;
+      // Anchor on the bottom-most content row (the nav strip
+      // itself), not the element box or the whole content span: a
+      // tall bottom container parked the buttons mid-screen on
+      // v1.0.59. The buttons hug the strip, 16pt above its top
+      // edge, and no clearance may exceed 120pt — a stale or
+      // mismeasured value can never park them mid-screen again.
+      var anchorTop = anchorTopForButtons(topEl, z, tr);
       var c = pillTop - anchorTop + 16;
-      if (c > 150) c = 150;
+      if (c > 120) c = 120;
       if (clearance === null || c > clearance) clearance = c;
     }
     if (clearance === null) {
