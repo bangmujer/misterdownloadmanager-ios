@@ -5123,8 +5123,7 @@ struct BrowserView: View {
         let shareURL = (tab?.urlString).flatMap { URL(string: $0) }.flatMap { $0.scheme != nil ? $0 : nil }
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Image(systemName: store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled ? "shield.fill" : "shield")
-                    .foregroundStyle(.primary)
+                PrivacyShieldIcon(active: store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled)
                 Text(title)
                     .font(.headline)
                     .lineLimit(1)
@@ -5209,8 +5208,7 @@ struct BrowserView: View {
     private var addressPill: some View {
         HStack(spacing: 8) {
             Button { showingSiteInfo.toggle() } label: {
-                Image(systemName: store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled ? "shield.fill" : "shield")
-                    .foregroundStyle(.primary)
+                PrivacyShieldIcon(active: store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled)
             }
             // A load failure leaves a mark right on the URL itself, so
             // the reason is visible even after the banner is dismissed.
@@ -6048,6 +6046,23 @@ struct BrowserView: View {
 
 // MARK: - Start page (search + favorites + privacy, like Safari/Chrome new tab)
 
+/// The app's privacy mark, blue shield + white check: in the address
+/// pill, the shield popup, and the start-page privacy card.
+private struct PrivacyShieldIcon: View {
+    var active: Bool
+
+    var body: some View {
+        if active {
+            Image(systemName: "checkmark.shield.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(Color.mdmAccent, Color.white)
+        } else {
+            Image(systemName: "checkmark.shield")
+                .foregroundStyle(Color.mdmAccent)
+        }
+    }
+}
+
 struct StartPageView: View {
     @EnvironmentObject var store: DownloadStore
     @ObservedObject var session: BrowserSession
@@ -6061,7 +6076,7 @@ struct StartPageView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 26) {
+            VStack(spacing: 18) {
                 Spacer().frame(height: 8)
                 if session.selectedTab?.isIncognito == true {
                     Label("Mode Incognito — riwayat, cookie, dan login tidak disimpan di tab ini.", systemImage: "theatermasks.fill")
@@ -6071,7 +6086,10 @@ struct StartPageView: View {
                         .background(.ultraThinMaterial, in: Capsule())
                         .padding(.horizontal, 20)
                 }
-                VStack(spacing: 10) {
+                // Search + hint as ONE joined card (the mockup): the
+                // hint strip is fused to the bottom of the search row,
+                // no gap, straight seam, rounded outer corners only.
+                VStack(spacing: 0) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("Cari dengan \(store.browserSettings.searchEngine)…", text: $query)
@@ -6098,27 +6116,28 @@ struct StartPageView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 13)
-                    .background(Color.mdmSurface, in: Capsule())
-                    .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(Color.mdmSurface)
                     Label("Tempel link unduhan untuk langsung deteksi video/file", systemImage: "lightbulb")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16).padding(.vertical, 13)
-                        .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 16))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(Color.mdmSurfaceMuted)
                 }
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24))
+                .overlay(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24).stroke(Color.mdmBorder, lineWidth: 1))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
                 .padding(.horizontal, 20)
 
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Situs Favorit").font(.title3.weight(.semibold))
                         Spacer()
                         Button(editingFavorites ? "Selesai" : "Edit") { editingFavorites.toggle() }
                             .foregroundStyle(Color.mdmAccent)
                     }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 18) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
                         ForEach(store.browserSettings.bookmarks) { mark in
                             Button {
                                 if !editingFavorites, let url = URL(string: mark.urlString) { session.navigateSelected(to: url) }
@@ -6126,8 +6145,8 @@ struct StartPageView: View {
                                 VStack(spacing: 6) {
                                     ZStack(alignment: .topTrailing) {
                                         FaviconView(host: URL(string: mark.urlString)?.host ?? "", size: 54)
-                                            .padding(11)
-                                            .frame(width: 76, height: 76)
+                                            .padding(9)
+                                            .frame(width: 72, height: 72)
                                             .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 18))
                                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmBorder, lineWidth: 1))
                                         if editingFavorites {
@@ -6158,7 +6177,7 @@ struct StartPageView: View {
                                 Image(systemName: "plus")
                                     .font(.title3.weight(.semibold))
                                     .foregroundStyle(Color.mdmAccent)
-                                    .frame(width: 76, height: 76)
+                                    .frame(width: 72, height: 72)
                                     .background(Color.mdmAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
                                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmAccent.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                                 Text("Tambah").font(.subheadline)
@@ -6176,7 +6195,7 @@ struct StartPageView: View {
                 let enabledExtensions = settings.extensions.filter { $0.enabled }.count
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Image(systemName: "shield.fill").foregroundStyle(Color.mdmAccent)
+                        PrivacyShieldIcon(active: true)
                         Text("Laporan Privasi & Proteksi").font(.headline)
                         Spacer()
                         Button { onOpenShield() } label: {
@@ -6189,7 +6208,7 @@ struct StartPageView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(16)
+                    .padding(14)
                     Divider()
                     privacyRow(title: "AdBlock & Tracker", pill: adBlockOn ? "Aktif • \(activeRules) aturan" : "Nonaktif", active: adBlockOn)
                     Divider()
@@ -6202,16 +6221,20 @@ struct StartPageView: View {
                     Label("Mode samaran / tab privat tidak menyimpan riwayat & cookie.", systemImage: "lock.fill")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .padding(16)
+                        .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.mdmSurfaceMuted)
                 }
                 .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
                 .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
                 .padding(.horizontal, 20)
-                Spacer().frame(height: 20)
+                // Clearance so the card + footer scroll fully above the
+                // floating navbar and the tab bar instead of hiding
+                // underneath them.
+                Spacer().frame(height: 8)
             }
             .padding(.top, 12)
+            .padding(.bottom, 140)
         }
         .background(Color(.systemBackground))
         .sheet(isPresented: $showingAddBookmark) { AddBookmarkView() }
@@ -6263,7 +6286,7 @@ struct StartPageView: View {
                 .background(active ? Color.green.opacity(0.13) : Color.mdmSurfaceMuted, in: Capsule())
                 .foregroundStyle(active ? Color.green : Color.secondary)
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 }
 

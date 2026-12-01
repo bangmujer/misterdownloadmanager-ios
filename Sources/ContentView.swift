@@ -168,7 +168,9 @@ struct ContentView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button { addURLPreset = ""; showingAdd = true } label: { Label("Add URL…", systemImage: "link") }
-                Button { showingTorrent = true } label: { Label("Add Torrent…", systemImage: "magnet") }
+                Button { showingTorrent = true } label: {
+                    Label { Text("Add Torrent…") } icon: { MagnetMark(color: Color.mdmWarning) }
+                }
                 Button { showingGrabber = true } label: { Label("Grab Video from Page…", systemImage: "play.rectangle") }
                 if let clip = store.lastClipboardURL {
                     Button { addURLPreset = clip; store.pendingClipboardURL = nil; showingAdd = true } label: { Label("Add from Clipboard", systemImage: "doc.on.clipboard") }

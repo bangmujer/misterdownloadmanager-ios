@@ -353,6 +353,10 @@ private struct HubCardLabel: View {
                     Text(iconText)
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(card.accent)
+                } else if card.icon == "magnet.fill" {
+                    // SF "magnet"/"magnet.fill" render empty on device
+                    // (verified 2026-12-01), so the magnet is drawn.
+                    MagnetMark(color: card.accent)
                 } else {
                     Image(systemName: card.icon)
                         .foregroundStyle(card.accent)

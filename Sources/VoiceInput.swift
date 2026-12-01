@@ -6,6 +6,12 @@ import SwiftUI
 /// the transcript flows into the draft while recording. Indonesian
 /// (id-ID) recognition; needs the speech-recognition + microphone
 /// permissions (usage strings in project.yml).
+///
+/// Recognition prefers the ON-DEVICE engine (no network, no
+/// connection to Apple's speech service to drop — the 1107 failure
+/// the user kept hitting with the network engine) and falls back to
+/// the network recognizer when the device has no on-device model for
+/// the locale.
 @MainActor
 final class SpeechTranscriber: ObservableObject {
     @Published private(set) var isRecording = false
@@ -54,15 +60,31 @@ final class SpeechTranscriber: ObservableObject {
         recognitionTask?.finish()
     }
 
-    /// A fresh recognizer per session: reusing one instance across
-    /// sessions can keep a stale connection to the speech service,
-    /// which surfaces as 1107 on the next start.
-    private func freshRecognizer() -> SFSpeechRecognizer? {
-        SFSpeechRecognizer(locale: Locale(identifier: "id-ID"))
+    /// Recognition candidates, best first: on-device Indonesian,
+    /// on-device system locale, then the network recognizers as a
+    /// last resort. A fresh recognizer per session: reusing one
+    /// instance across sessions can keep a stale connection to the
+    /// speech service, which surfaces as 1107 on the next start.
+    private func recognitionCandidates() -> [(recognizer: SFSpeechRecognizer, onDevice: Bool)] {
+        var seen: Set<String> = []
+        var out: [(recognizer: SFSpeechRecognizer, onDevice: Bool)] = []
+        func add(_ recognizer: SFSpeechRecognizer?, onDevice: Bool) {
+            guard let recognizer else { return }
+            let key = recognizer.locale.identifier + (onDevice ? "-device" : "-network")
+            guard seen.insert(key).inserted else { return }
+            out.append((recognizer, onDevice))
+        }
+        let indonesian = SFSpeechRecognizer(locale: Locale(identifier: "id-ID"))
+        if indonesian?.supportsOnDeviceRecognition == true { add(indonesian, onDevice: true) }
+        let system = SFSpeechRecognizer()
+        if system?.supportsOnDeviceRecognition == true { add(system, onDevice: true) }
+        add(indonesian, onDevice: false)
+        add(system, onDevice: false)
+        return out
     }
 
     private func beginRecording() {
-        guard let recognizer = freshRecognizer(), recognizer.isAvailable else {
+        guard let (recognizer, onDevice) = recognitionCandidates().first(where: { $0.recognizer.isAvailable }) else {
             errorMessage = "Pengenalan suara tidak tersedia di perangkat ini. Periksa koneksi internet, lalu coba lagi."
             return
         }
@@ -77,18 +99,18 @@ final class SpeechTranscriber: ObservableObject {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard nonce == self.sessionNonce else { return }
-                self.startAfterMicCheck(recognizer: recognizer)
+                self.startAfterMicCheck(recognizer: recognizer, onDevice: onDevice)
             }
             return
         }
-        startAfterMicCheck(recognizer: recognizer)
+        startAfterMicCheck(recognizer: recognizer, onDevice: onDevice)
     }
 
-    private func startAfterMicCheck(recognizer: SFSpeechRecognizer) {
+    private func startAfterMicCheck(recognizer: SFSpeechRecognizer, onDevice: Bool) {
         let session = AVAudioSession.sharedInstance()
         switch session.recordPermission {
         case .granted:
-            startEngine(session: session, recognizer: recognizer)
+            startEngine(session: session, recognizer: recognizer, onDevice: onDevice)
         case .denied:
             errorMessage = "Izin mikrofon ditolak. Aktifkan di Pengaturan → app ini → Mikrofon."
         case .undetermined:
@@ -96,7 +118,7 @@ final class SpeechTranscriber: ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     if granted {
-                        self.startEngine(session: session, recognizer: recognizer)
+                        self.startEngine(session: session, recognizer: recognizer, onDevice: onDevice)
                     } else {
                         self.errorMessage = "Izin mikrofon ditolak. Aktifkan di Pengaturan → app ini → Mikrofon."
                     }
@@ -107,7 +129,7 @@ final class SpeechTranscriber: ObservableObject {
         }
     }
 
-    private func startEngine(session: AVAudioSession, recognizer: SFSpeechRecognizer) {
+    private func startEngine(session: AVAudioSession, recognizer: SFSpeechRecognizer, onDevice: Bool) {
         do {
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
@@ -115,8 +137,15 @@ final class SpeechTranscriber: ObservableObject {
             errorMessage = "Mikrofon tidak bisa dipakai: \(error.localizedDescription)"
             return
         }
+        // A previous session may have left the engine running with a
+        // tap installed; start clean so the new task's buffers go to
+        // the new request only.
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = onDevice
+        request.taskHint = .dictation
         self.request = request
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
@@ -172,7 +201,7 @@ final class SpeechTranscriber: ObservableObject {
         if ns.domain == "kAFAssistantErrorDomain" {
             switch ns.code {
             case 1107, 1101:
-                return "Koneksi ke layanan pengenalan suara terputus. Coba tekan mikrofon lagi — kalau terus gagal, periksa koneksi internet, lalu coba lagi."
+                return "Koneksi ke layanan pengenalan suara terputus. Coba tekan mikrofon lagi — kalau terus gagal, periksa koneksi internet, DNS, atau VPN, lalu coba lagi."
             case 1100:
                 return "Sesi pengenalan suara sebelumnya masih aktif. Tunggu sebentar, lalu tekan mikrofon lagi."
             case 1110:
@@ -188,7 +217,7 @@ final class SpeechTranscriber: ObservableObject {
             case 201:
                 return "Dikte dimatikan di perangkat ini. Aktifkan di Pengaturan → Umum → Keyboard → Dikte, lalu coba lagi."
             case 102:
-                return "Model bahasa untuk pengenalan suara belum terpasang di perangkat ini."
+                return "Model bahasa untuk pengenalan suara di perangkat belum terpasang. Sambungkan ke Wi-Fi agar iOS mengunduhnya, lalu coba lagi."
             default:
                 break
             }
