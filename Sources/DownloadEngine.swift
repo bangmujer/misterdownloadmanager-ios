@@ -376,13 +376,12 @@ enum BackgroundDownloadSession {
         }
         if session == nil || BackgroundDownloadDelegate.shared.activeCount == 0 {
             session?.invalidateAndCancel()
-            // Mode Cepat memakai sesi foreground bersama: throughput
-            // penuh seperti Safari/Chrome selama app dibuka; sesi
-            // background bersama tetap default (jalan di background,
-            // tapi daemon sistem memelankan kecepatannya).
-            let config = settings.useFastDownloadMode
-                ? DownloadEngine.sessionConfiguration(settings: settings)
-                : DownloadEngine.backgroundSessionConfiguration(settings: settings)
+            // Selalu sesi background bersama: rekonsiliasi dan
+            // orphan-cancel harus melihat tugas daemon apa pun
+            // modenya. Mode Cepat tidak memakai sesi ini sama
+            // sekali — tiap range membuat sesi foreground sendiri
+            // di downloadRangeForeground.
+            let config = DownloadEngine.backgroundSessionConfiguration(settings: settings)
             // Antrean delegate konkuren: callback segmen yang berbeda
             // boleh jalan bersamaan (ini yang membuat pola MDM cepat);
             // callback untuk satu task tetap diserikan URLSession.
@@ -484,7 +483,102 @@ enum BackgroundDownloadSession {
     }
 
     private static func fingerprint(settings: AppSettings) -> String {
-        "\(settings.proxyEnabled)-\(settings.proxyHost)-\(settings.proxyPort)-\(settings.proxyType)-\(settings.wifiOnly)-\(settings.maxConnections)-\(settings.useFastDownloadMode)"
+        "\(settings.proxyEnabled)-\(settings.proxyHost)-\(settings.proxyPort)-\(settings.proxyType)-\(settings.wifiOnly)-\(settings.maxConnections)"
+    }
+}
+
+/// Delegate pola lama (pra-1.0.18, dipulihkan di 1.0.37): satu sesi
+/// foreground + satu delegate per panggilan downloadRange, memakai
+/// DATA task yang menulis langsung ke file handle begitu data tiba.
+/// Pola inilah yang membuat unduhan MDM cepat (5-7 MB/s, 60
+/// koneksi); sesi background bersama (1.0.18+) memelankan throughput
+/// lewat daemon sistem — Mode Cepat sesi-bersama (1.0.35) hanya
+/// mencapai 500 KB/s di perangkat, Mode Latar 229 KB/s.
+/// Dipakai Mode Cepat; Mode Latar tetap memakai sesi background
+/// bersama lewat BackgroundDownloadDelegate.
+final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
+    private let fileHandle: FileHandle
+    private let onBytes: ((Int64) -> Void)?
+    private let limiter: SpeedLimiter?
+    private var continuation: CheckedContinuation<Int64, Error>?
+    private var task: URLSessionDataTask?
+    private(set) var bytesWritten: Int64 = 0
+    private var responseError: Error?
+
+    init(fileHandle: FileHandle, onBytes: ((Int64) -> Void)?, limiter: SpeedLimiter?) {
+        self.fileHandle = fileHandle
+        self.onBytes = onBytes
+        self.limiter = limiter
+    }
+
+    func run(session: URLSession, request: URLRequest) async throws -> Int64 {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
+                self.continuation = cont
+                let task = session.dataTask(with: request)
+                self.task = task
+                // Pembatalan yang tiba sebelum task sempat dibuat:
+                // Task sudah cancelled, batalkan langsung.
+                if Task.isCancelled { task.cancel() }
+                task.resume()
+            }
+        } onCancel: { [weak self] in
+            self?.task?.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            MDMLog("[DL] SEGMENT status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
+            responseError = NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        do {
+            try fileHandle.seekToEnd()
+            try fileHandle.write(contentsOf: data)
+        } catch {
+            responseError = error
+            dataTask.cancel()
+            return
+        }
+        bytesWritten += Int64(data.count)
+        limiter?.throttle(bytes: data.count)
+        onBytes?(Int64(data.count))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        try? fileHandle.close()
+        // Error respons yang terekam HARUS menang atas error task:
+        // saat didReceive membatalkan task karena respons non-2xx
+        // (mis. URL bertanda tangan kedaluwarsa -> HTTP 403), error
+        // task-nya hanya NSURLErrorCancelled (-999) yang dibaca
+        // pemanggil sebagai "jeda pengguna" dan ditolak retry.
+        // Memunculkan error HTTP yang sebenarnya mengubah jeda
+        // palsu yang sunyi itu menjadi kegagalan yang terlihat
+        // dengan penyebab yang benar.
+        if let responseError {
+            MDMLog("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
+            continuation?.resume(throwing: responseError)
+        } else if let err = error {
+            // Pembatalan pengguna (-999) dicatat sebagai cancel,
+            // bukan kegagalan, supaya log perangkat terbaca jujur.
+            if (err as NSError).code == NSURLErrorCancelled {
+                MDMLog("[DL] END bytes=\(bytesWritten) cancelled")
+            } else {
+                MDMLog("[DL] END bytes=\(bytesWritten) error=\(err.localizedDescription)")
+            }
+            continuation?.resume(throwing: err)
+        } else {
+            MDMLog("[DL] END bytes=\(bytesWritten) done")
+            continuation?.resume(returning: bytesWritten)
+        }
+        continuation = nil
     }
 }
 
@@ -622,8 +716,10 @@ enum DownloadEngine {
         return nil
     }
 
-    /// Mengunduh satu byte-range ke `destination` (append) lewat
-    /// sesi background bersama, memakai DOWNLOAD task (daemon
+    /// Mengunduh satu byte-range ke `destination` (append).
+    /// Mode Cepat: pola lama — sesi foreground + delegate baru per
+    /// panggilan, DATA task menulis langsung ke file (cepat).
+    /// Mode Latar: sesi background bersama, DOWNLOAD task (daemon
     /// menulis file temp, lalu disalin ke file segmen). Data task
     /// dilarang di sesi background: daemon memutusnya (-997).
     /// Mengembalikan byte yang ditempel ke file oleh panggilan ini.
@@ -638,22 +734,11 @@ enum DownloadEngine {
             FileManager.default.createFile(atPath: destination.path, contents: nil)
         }
         let handle = try FileHandle(forWritingTo: destination)
-        let session = BackgroundDownloadSession.session(settings: settings)
-        let req = makeRequest(url: url, settings: settings, referer: referer, range: range)
-        let task = session.downloadTask(with: req)
-        // Kunci tugas untuk log/adopsi: tugas tanpa record (yatim
-        // dari peluncuran sebelumnya) dibatalkan delegate saat
-        // callback-nya tiba.
-        task.taskDescription = "mdm:\(destination.lastPathComponent)"
-        let record = BackgroundDownloadDelegate.Record(fileHandle: handle, onBytes: onBytes, limiter: limiter)
-        BackgroundDownloadDelegate.shared.attach(taskIdentifier: task.taskIdentifier, record: record)
-        let landed = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
-                BackgroundDownloadDelegate.shared.installContinuation(cont, for: task.taskIdentifier)
-                task.resume()
-            }
-        } onCancel: {
-            task.cancel()
+        let landed: Int64
+        if settings.useFastDownloadMode {
+            landed = try await downloadRangeForeground(url: url, range: range, handle: handle, settings: settings, referer: referer, limiter: limiter, onBytes: onBytes)
+        } else {
+            landed = try await downloadRangeBackground(url: url, range: range, destination: destination, handle: handle, settings: settings, referer: referer, limiter: limiter, onBytes: onBytes)
         }
         // Tugas yang "selesai" tanpa satu byte pun menempel padahal
         // Range-nya tidak kosong (server/daemon menjawab body kosong)
@@ -667,6 +752,46 @@ enum DownloadEngine {
             throw NSError(domain: "MDMDownload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Server menjawab 0 byte untuk rentang yang diminta; mencoba lagi."])
         }
         return landed
+    }
+
+    /// Pola lama (pra-1.0.18, dipulihkan 1.0.37): sesi foreground
+    /// baru + delegate baru per panggilan, DATA task menulis
+    /// langsung ke file handle. `finishTasksAndInvalidate`
+    /// membubarkan sesi setelah task selesai.
+    private static func downloadRangeForeground(url: URL, range: ClosedRange<Int64>?, handle: FileHandle, settings: AppSettings, referer: String?, limiter: SpeedLimiter?, onBytes: ((Int64) -> Void)?) async throws -> Int64 {
+        let delegate = RangeDownloadDelegate(fileHandle: handle, onBytes: onBytes, limiter: limiter)
+        let config = sessionConfiguration(settings: settings)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: OperationQueue())
+        defer { session.finishTasksAndInvalidate() }
+        let req = makeRequest(url: url, settings: settings, referer: referer, range: range)
+        return try await delegate.run(session: session, request: req)
+    }
+
+    /// Jalur sesi background bersama (1.0.18+): DOWNLOAD task di
+    /// daemon, hasil ditempel dari file temp. Dipakai Mode Latar.
+    /// Pause/cancel membatalkan task-nya langsung (bukan sesinya,
+    /// karena sesi dipakai bersama): `withTaskCancellationHandler`
+    /// memanggil `task.cancel()`, delegate menyelesaikan
+    /// continuation dengan NSURLErrorCancelled, dan retry tidak
+    /// pernah mengulang pembatalan.
+    private static func downloadRangeBackground(url: URL, range: ClosedRange<Int64>?, destination: URL, handle: FileHandle, settings: AppSettings, referer: String?, limiter: SpeedLimiter?, onBytes: ((Int64) -> Void)?) async throws -> Int64 {
+        let session = BackgroundDownloadSession.session(settings: settings)
+        let req = makeRequest(url: url, settings: settings, referer: referer, range: range)
+        let task = session.downloadTask(with: req)
+        // Kunci tugas untuk log/adopsi: tugas tanpa record (yatim
+        // dari peluncuran sebelumnya) dibatalkan delegate saat
+        // callback-nya tiba.
+        task.taskDescription = "mdm:\(destination.lastPathComponent)"
+        let record = BackgroundDownloadDelegate.Record(fileHandle: handle, onBytes: onBytes, limiter: limiter)
+        BackgroundDownloadDelegate.shared.attach(taskIdentifier: task.taskIdentifier, record: record)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
+                BackgroundDownloadDelegate.shared.installContinuation(cont, for: task.taskIdentifier)
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     static func verifyChecksum(file: URL, type: String, expected: String) throws -> Bool {

@@ -28,6 +28,10 @@ import Foundation
 final class DownloadLiveActivityCenter {
     static let shared = DownloadLiveActivityCenter()
 
+    /// Baris "dimatikan" hanya dicatat sekali per proses: sync()
+    /// memanggil start() di tiap update progres.
+    private static var didLogDisabled = false
+
     private var activity: Activity<DownloadActivityAttributes>?
     private var adopted = false
     private var lastUpdate = Date.distantPast
@@ -106,7 +110,10 @@ final class DownloadLiveActivityCenter {
         state: DownloadActivityAttributes.ContentState
     ) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            MDMLog("[LA] Live Activity dimatikan di Pengaturan")
+            if !Self.didLogDisabled {
+                Self.didLogDisabled = true
+                MDMLog("[LA] Live Activity dimatikan di Pengaturan")
+            }
             return
         }
         do {
@@ -116,6 +123,7 @@ final class DownloadLiveActivityCenter {
                 pushType: nil
             )
             self.activity = activity
+            Self.didLogDisabled = false
             lastUpdate = Date()
             lastProgress = item.progress
             lastState = item.state

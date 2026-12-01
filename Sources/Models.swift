@@ -132,7 +132,7 @@ struct AppSettings: Codable {
     /// Mode Cepat: sesi foreground (kecepatan penuh selama app
     /// dibuka) vs sesi background bersama (jalan di background,
     /// tapi throughput dibatasi daemon sistem). Default Latar.
-    var useFastDownloadMode: Bool = false
+    var useFastDownloadMode: Bool = true
     var speedLimitKBps: Int = 0 // 0 = unlimited
     var wifiOnly: Bool = false
     var autoResumeOnLaunch: Bool = true
