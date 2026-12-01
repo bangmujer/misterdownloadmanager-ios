@@ -1262,6 +1262,14 @@ final class BrowserSession: ObservableObject {
     /// the first measurement lands.
     var chromeLiftPx: CGFloat = 120
 
+    /// Top edge of the floating navbar in web-view coordinates,
+    /// measured by the browser view alongside the overlap (see
+    /// refreshChromeOverlap). Planted into the page as
+    /// window.__mdmPillTop so the lift script's button-clearance
+    /// math uses the real pill top instead of deriving it from the
+    /// overlap (which read ~34pt low: the bottom safe-area inset).
+    var pillTopPx: CGFloat = 0
+
     func applyScrollInsets() {
         for webView in webViews.values {
             // The root ignores the bottom safe area, so the system would
@@ -1654,7 +1662,7 @@ final class BrowserSession: ObservableObject {
         // it makes any later install pick the measured height up
         // instead of defaulting to 0 and lifting nothing (YouTube
         // report 2 Dec 2026: navbar left behind the pill on 1.0.50).
-        webView.evaluateJavaScript("window.__mdmChromeBottom = \(chromeLiftPx); window.__mdmSetChromeBottom && window.__mdmSetChromeBottom(\(chromeLiftPx));", completionHandler: nil)
+        webView.evaluateJavaScript("window.__mdmPillTop = \(pillTopPx); window.__mdmChromeBottom = \(chromeLiftPx); window.__mdmSetChromeBottom && window.__mdmSetChromeBottom(\(chromeLiftPx));", completionHandler: nil)
     }
 
     /// Injects the bottom-bar lift script into a live document (the
@@ -2918,22 +2926,22 @@ final class BrowserSession: ObservableObject {
   function lift(el, px, z) {
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
+    // Reset to the natural position FIRST: the dead-tail measurement
+    // below must read the un-lifted rect, and the kept loop's reset
+    // does not cover every path that reaches this function.
+    el.style.bottom = el.getAttribute(ORIG_BOTTOM) || '';
+    el.style.transform = el.getAttribute(ORIG_TRANSFORM) || '';
+    // Measure the dead tail fresh on every pass. Caching it once
+    // poisoned the lift forever when the first paint caught a
+    // JS-rendered bar mid-layout: an over-measured tail zeroed the
+    // lift on YouTube/Vidio/CubMu (v1.0.53) and no later pass ever
+    // recovered, while static pages (inspection) measured correctly
+    // once and looked fine. An empty measurement yields dead 0 for
+    // this pass only and is re-measured on the next pass.
     var dead = 0;
-    var cached = el.getAttribute(DEAD_PX);
-    if (cached !== null) dead = parseFloat(cached) || 0;
-    else {
-      var r0 = cssRect(el, z);
-      var cb = visibleContentBottom(el, z);
-      // Do not cache a zero from an empty measurement: at first paint
-      // the bar's content may not be laid out yet, and a cached zero
-      // lifts the whole bar by the full chrome height (the 128px
-      // flash in the 22:41 log). Left uncached, the next pass
-      // re-measures once the content exists.
-      if (cb > -Infinity) {
-        dead = Math.max(0, r0.bottom - cb);
-        el.setAttribute(DEAD_PX, String(dead));
-      }
-    }
+    var r0 = cssRect(el, z);
+    var cb = visibleContentBottom(el, z);
+    if (cb > -Infinity) dead = Math.max(0, r0.bottom - cb);
     // The dead tail is subtracted in full: it is transparent
     // safe-area padding, so it may slide under the pill. Capping the
     // subtraction at 8px (v1.0.43) lifted the whole bar by px and
@@ -2958,10 +2966,10 @@ final class BrowserSession: ObservableObject {
       var prevEff = parseFloat(prevPx);
       if (Math.abs(eff - prevEff) <= 16) eff = prevEff;
     }
-    if (prevPx !== null && prevBottom !== null && Math.abs(parseFloat(prevPx) - eff) <= 0.5) {
-      var curBottom = cssRect(el, z).bottom;
-      if (Math.abs(curBottom - parseFloat(prevBottom)) <= 2) { stylePivotItems(el); return eff; }
-    }
+    // No early return when the value looks unchanged: pages rewrite
+    // a bar's inline styles between passes (SPA re-renders), and
+    // returning early leaves the page's rewrite in place. The
+    // position is re-asserted on every pass below.
     clearBarBackground(el, z);
     stylePivotItems(el);
     el.setAttribute(LIFT_PX, String(eff));
@@ -3007,20 +3015,14 @@ final class BrowserSession: ObservableObject {
     // Lifting the whole element by px+8 floats the buttons far above
     // the pill (screenshot 23:18). Subtract the dead space like
     // lift() does, so only the content is raised clear of the pill.
-    var cached = el.getAttribute(DEAD_PX);
-    var dead;
-    if (cached !== null) {
-      dead = parseFloat(cached);
-    } else {
-      var r0 = cssRect(el, z);
-      var cb = visibleContentBottom(el, z);
-      if (cb > -Infinity) {
-        dead = Math.max(0, r0.bottom - cb);
-        el.setAttribute(DEAD_PX, String(dead));
-      } else {
-        dead = 0;
-      }
-    }
+    // Same fresh-measurement rule as lift(): never cache the dead
+    // tail (see lift). Reset to natural first for the same reason.
+    el.style.bottom = el.getAttribute(ORIG_BOTTOM) || '';
+    el.style.transform = el.getAttribute(ORIG_TRANSFORM) || '';
+    var dead = 0;
+    var r0 = cssRect(el, z);
+    var cb = visibleContentBottom(el, z);
+    if (cb > -Infinity) dead = Math.max(0, r0.bottom - cb);
     var eff = Math.max(0, px + 16 - dead);
     var prevPx = el.getAttribute(LIFT_PX);
     var prevBottom = el.getAttribute(LIFT_BOTTOM);
@@ -3032,10 +3034,7 @@ final class BrowserSession: ObservableObject {
       var prevEff = parseFloat(prevPx);
       if (Math.abs(eff - prevEff) <= 16) eff = prevEff;
     }
-    if (prevPx !== null && prevBottom !== null && Math.abs(parseFloat(prevPx) - eff) <= 0.5) {
-      var curBottom = cssRect(el, z).bottom;
-      if (Math.abs(curBottom - parseFloat(prevBottom)) <= 2) return eff;
-    }
+    // No early return: same re-assert-every-pass rule as lift().
     el.setAttribute(LIFT_PX, String(eff));
     var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
     var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
@@ -3103,7 +3102,7 @@ final class BrowserSession: ObservableObject {
     lifted = kept;
     var w = window.innerWidth;
     var xs = [w * 0.1, w * 0.5, w * 0.9];
-    var ys = [vh - 2, vh - 60];
+    var ys = [vh - 2, vh - 30, vh - 60, vh - 90];
     for (var a = 0; a < ys.length; a++) {
       for (var k = 0; k < xs.length; k++) {
         var hit = document.elementFromPoint(xs[k], ys[a]);
@@ -3116,17 +3115,28 @@ final class BrowserSession: ObservableObject {
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
     hadBar = lifted.length > 0;
     // Report the buttons clearance to native, computed here in the
-    // page's own coordinate system: the pill top sits at vh - px +
-    // 20, and the buttons sit 16pt above the highest lifted bar top
-    // (8 gap + 8 margin for px jitter). Sheets and dialogs do not
-    // drive the buttons: a tall sheet's top would park them near
-    // the top of the screen. Hysteresis (>4px) keeps the buttons
-    // still while scrolling. The widest clearance wins (highest bar).
+    // page's own coordinate system: the pill top is planted by
+    // native (window.__mdmPillTop, web-view points, zoom-corrected
+    // below) — deriving it from the overlap read ~34pt low (the
+    // bottom safe-area inset) and floated the buttons too high.
+    // The buttons sit 16pt above the highest lifted bar top.
+    // Sheets and dialogs do not drive the buttons: a tall sheet's
+    // top would park them near the top of the screen. Hysteresis
+    // (>4px) keeps the buttons still while scrolling. The widest
+    // clearance wins (highest bar).
     var clearance = null;
+    var pillTop = (typeof window.__mdmPillTop === 'number' && window.__mdmPillTop > 0) ? (window.__mdmPillTop / z) : (vh - px + 20);
     for (var m = 0; m < lifted.length; m++) {
       var topEl = lifted[m];
       if (topEl.hasAttribute(LIFT_KIND_DIALOG) || topEl.hasAttribute(LIFT_KIND_SHEET)) continue;
-      var c = (vh - px + 20) - cssRect(topEl, z).top + 16;
+      // Only bars actually sitting at the bottom drive the buttons:
+      // a stale or detached node reports a zero rect whose top
+      // parks the buttons near the top of the screen, and an absurd
+      // clearance is never real (a bar top above mid-screen).
+      var tr = cssRect(topEl, z);
+      if (tr.height <= 0 || tr.bottom <= 0) continue;
+      var c = pillTop - tr.top + 16;
+      if (c > vh * 0.6) continue;
       if (clearance === null || c > clearance) clearance = c;
     }
     if (clearance === null) {
@@ -5770,8 +5780,9 @@ struct BrowserView: View {
             let viewportBottom = webView.bounds.height - webView.safeAreaInsets.bottom
             let overlap = viewportBottom - pillInWebView.minY
             let lift = max(0, overlap + 20)
-            guard abs(lift - session.chromeLiftPx) > 0.5 else { return }
+            guard abs(lift - session.chromeLiftPx) > 0.5 || abs(pillInWebView.minY - session.pillTopPx) > 0.5 else { return }
             session.chromeLiftPx = lift
+            session.pillTopPx = pillInWebView.minY
             session.pushBottomBarLift(to: webView)
             return
         }
