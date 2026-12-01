@@ -7789,7 +7789,23 @@ struct AdBlockPanelView: View {
         NavigationStack {
             Form {
                 Section("Perlindungan") {
-                    cycleRow(title: "Pelacakan", value: trackingLabel) { cycleTrackingProtection() }
+                    // Dropdown, not a tap-to-cycle row: the level is
+                    // picked directly (Mati / Standar / Ketat).
+                    Picker("Pelacakan", selection: Binding(
+                        get: {
+                            let current = store.browserSettings.trackingProtection
+                            return ["off", "standard", "strict"].contains(current) ? current : "standard"
+                        },
+                        set: {
+                            store.browserSettings.trackingProtection = $0
+                            store.saveBrowserSettings()
+                        }
+                    )) {
+                        Text("Mati").tag("off")
+                        Text("Standar").tag("standard")
+                        Text("Ketat").tag("strict")
+                    }
+                    .pickerStyle(.menu)
                     Toggle("Hanya HTTPS", isOn: binding(\.httpsOnly))
                     editorRow(title: "Pengecualian", detail: countDetail(store.browserSettings.siteExceptions.count, "situs")) { editor = .exceptions }
                 }
@@ -7950,21 +7966,6 @@ struct AdBlockPanelView: View {
 
     private func countDetail(_ count: Int, _ noun: String) -> String? {
         count > 0 ? "\(count) \(noun)" : nil
-    }
-
-    private var trackingLabel: String {
-        switch store.browserSettings.trackingProtection {
-        case "off": return "Mati"
-        case "strict": return "Ketat"
-        default: return "Standar"
-        }
-    }
-
-    private func cycleTrackingProtection() {
-        let order = ["off", "standard", "strict"]
-        let current = order.firstIndex(of: store.browserSettings.trackingProtection) ?? 1
-        store.browserSettings.trackingProtection = order[(current + 1) % order.count]
-        store.saveBrowserSettings()
     }
 
     private func cycleSearchEngine() {
