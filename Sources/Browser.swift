@@ -550,6 +550,39 @@ struct BrowserBookmark: Identifiable, Codable, Equatable {
     ]
 }
 
+/// Satu seksi halaman awal: id stabil + saklar tampil. Judul dan
+/// ikon diturunkan dari id supaya JSON lama tetap bisa dibaca.
+struct StartPageSectionConfig: Identifiable, Codable, Equatable {
+    var id: String
+    var visible: Bool = true
+
+    static let defaults: [StartPageSectionConfig] = [
+        StartPageSectionConfig(id: "favorites"),
+        StartPageSectionConfig(id: "privacy"),
+        StartPageSectionConfig(id: "reading"),
+        StartPageSectionConfig(id: "saran"),
+    ]
+
+    var title: String {
+        switch id {
+        case "favorites": return "Favorit"
+        case "privacy": return "Laporan Privasi"
+        case "reading": return "Daftar Bacaan"
+        case "saran": return "Saran"
+        default: return id
+        }
+    }
+    var icon: String {
+        switch id {
+        case "favorites": return "star"
+        case "privacy": return "shield.lefthalf.filled"
+        case "reading": return "glasses"
+        case "saran": return "globe"
+        default: return "square.grid.2x2"
+        }
+    }
+}
+
 struct BrowserSettings: Codable {
     var adBlockEnabled: Bool = true
     var customAdBlockEnabled: Bool = true
@@ -679,6 +712,13 @@ struct BrowserSettings: Codable {
     var gesturePullRefresh: Bool = true
     var gestureHardReload: Bool = true
     var bookmarks: [BrowserBookmark] = BrowserBookmark.defaults
+    /// Urutan + visibilitas seksi halaman awal (Favorit, Laporan
+    /// Privasi, Daftar Bacaan, Saran), diatur dari tombol Edit di
+    /// halaman awal. ID yang tidak dikenal diabaikan saat render.
+    var startPageSections: [StartPageSectionConfig] = StartPageSectionConfig.defaults
+    /// Kartu Saran diurutkan dari yang paling sering dikunjungi
+    /// (true) atau yang terbaru (false).
+    var saranFrequentFirst: Bool = true
     // Ask AI: provider id ("Gemini", "ChatGPT", "Claude", "Muse", "Custom") + model per provider.
     // API keys are NOT stored here — see KeychainHelper in BrowserAI.swift.
     // "Custom" is any OpenAI-compatible chat/completions endpoint (own
@@ -6240,63 +6280,12 @@ struct StartPageView: View {
     }
     private var favoritesCanExpand: Bool { store.browserSettings.bookmarks.count > 8 }
     @State private var showingQRScanner = false
+    @State private var showingPrivacyReport = false
+    @State private var showingCustomizeStartPage = false
 
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                Spacer().frame(height: 8)
-                if session.selectedTab?.isIncognito == true {
-                    Label("Mode Incognito — riwayat, cookie, dan login tidak disimpan di tab ini.", systemImage: "theatermasks.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.horizontal, 20)
-                }
-                // Search + hint as ONE joined card (the mockup): the
-                // hint strip is fused to the bottom of the search row,
-                // no gap, straight seam, rounded outer corners only.
-                VStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Cari dengan \(store.browserSettings.searchEngine)…", text: $query)
-                            .focused($searchFocused)
-                            .autocapitalization(.none).autocorrectionDisabled()
-                            .onSubmit { submitSearch() }
-                            .submitLabel(.search)
-                        if !query.isEmpty {
-                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        }
-                        Button { showingVoiceSearch = true } label: {
-                            Image(systemName: "mic.fill").foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        Button { pasteLink() } label: {
-                            Label("Paste Link", systemImage: "doc.on.clipboard")
-                                .font(.subheadline)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(Color.mdmSurfaceMuted, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        Button { showingQRScanner = true } label: {
-                            Image(systemName: "qrcode.viewfinder").foregroundStyle(.primary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(Color.mdmSurface)
-                    Label("Tempel link unduhan untuk langsung deteksi video/file", systemImage: "lightbulb")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Color.mdmSurfaceMuted)
-                }
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24))
-                .overlay(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24).stroke(Color.mdmBorder, lineWidth: 1))
-                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-                .padding(.horizontal, 20)
-
+    /// Seksi Favorit halaman awal (grid + tombol Lihat Semua /
+    /// Lebih Sedikit v1.0.33), dipindah utuh dari body.
+    private var favoritesSection: some View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Situs Favorit").font(.title3.weight(.semibold))
@@ -6363,47 +6352,235 @@ struct StartPageView: View {
                     }
                 }
                 .padding(.horizontal, 20)
+    }
 
-                let settings = store.browserSettings
-                let adBlockOn = settings.adBlockEnabled || settings.customAdBlockEnabled
-                let activeRules = (settings.adBlockEnabled ? AdBlockRules.builtinPatterns.count : 0)
-                    + (settings.customAdBlockEnabled ? settings.customBlockFilters.count : 0)
-                let enabledExtensions = settings.extensions.filter { $0.enabled }.count
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        PrivacyShieldIcon(active: true)
-                        Text("Laporan Privasi & Proteksi").font(.headline)
-                        Spacer()
-                        Button { onOpenShield() } label: {
-                            HStack(spacing: 4) {
-                                Text("Kelola")
-                                Image(systemName: "arrow.right")
+    private var adBlockOn: Bool {
+        store.browserSettings.adBlockEnabled || store.browserSettings.customAdBlockEnabled
+    }
+    private var activeRuleCount: Int {
+        let s = store.browserSettings
+        return (s.adBlockEnabled ? AdBlockRules.builtinPatterns.count : 0)
+            + (s.customAdBlockEnabled ? s.customBlockFilters.count : 0)
+    }
+    private var distinctHostsLast7Days: Int {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
+        return Set(store.browserHistory.filter { $0.date >= cutoff }.compactMap { mdmHost($0.urlString) }).count
+    }
+
+    /// Kartu Laporan Privasi gaya Safari: ringkasan 7 hari terakhir,
+    /// diketuk membuka detail. Angkanya dihitung dari riwayat di
+    /// perangkat ini — bukan angka pelacak (WebKit tidak
+    /// melaporkannya).
+    private var privacySection: some View {
+        Button { showingPrivacyReport = true } label: {
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Image(systemName: "shield.lefthalf.filled")
+                        .font(.title2)
+                    Text("\(distinctHostsLast7Days)")
+                        .font(.title2.weight(.semibold))
+                }
+                Text("Dalam tujuh hari terakhir, Anda mengunjungi \(distinctHostsLast7Days) situs web. AdBlock \(adBlockOn ? "aktif" : "nonaktif") dengan \(activeRuleCount) aturan pemblokir.")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(16)
+            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+    }
+
+    private var readingSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Daftar Bacaan").font(.title3.weight(.semibold))
+            VStack(spacing: 0) {
+                ForEach(Array(store.readingList.prefix(4))) { item in
+                    Button {
+                        if let url = URL(string: item.urlString) { session.navigateSelected(to: url) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            FaviconView(host: URL(string: item.urlString)?.host ?? "", size: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title.isEmpty ? item.urlString : item.title)
+                                    .font(.subheadline)
+                                    .foregroundStyle(item.read ? .secondary : .primary)
+                                    .lineLimit(1)
+                                Text(URL(string: item.urlString)?.host ?? item.urlString)
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
-                            .font(.subheadline)
-                            .foregroundStyle(Color.mdmAccent)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+        }
+        .padding(.horizontal, 20)
+    }
+
+    /// Kartu Saran gaya Safari: satu kartu per situs (judul, host,
+    /// tanggal relatif), dari riwayat di perangkat ini.
+    private var saranItems: [BrowserHistoryEntry] {
+        var latestByHost: [String: BrowserHistoryEntry] = [:]
+        var counts: [String: Int] = [:]
+        for entry in store.browserHistory {
+            guard let host = mdmHost(entry.urlString) else { continue }
+            counts[host, default: 0] += 1
+            if let current = latestByHost[host] {
+                if entry.date > current.date { latestByHost[host] = entry }
+            } else {
+                latestByHost[host] = entry
+            }
+        }
+        var items = Array(latestByHost.values)
+        if store.browserSettings.saranFrequentFirst {
+            items.sort {
+                let ca = counts[mdmHost($0.urlString) ?? ""] ?? 0
+                let cb = counts[mdmHost($1.urlString) ?? ""] ?? 0
+                if ca != cb { return ca > cb }
+                return $0.date > $1.date
+            }
+        } else {
+            items.sort { $0.date > $1.date }
+        }
+        return Array(items.prefix(4))
+    }
+
+    private var saranSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Saran").font(.title3.weight(.semibold))
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                ForEach(saranItems) { item in
+                    let host = mdmHost(item.urlString) ?? item.urlString
+                    Button {
+                        if let url = URL(string: item.urlString) { session.navigateSelected(to: url) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ZStack {
+                                Color.mdmSurfaceMuted
+                                FaviconView(host: URL(string: item.urlString)?.host ?? "", size: 44)
+                            }
+                            .frame(height: 96)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title.isEmpty ? host : item.title)
+                                    .font(.subheadline.weight(.semibold)).lineLimit(2)
+                                Text(host).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                Text(relativeDayString(item.date)).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func relativeDayString(_ date: Date) -> String {
+        let startToday = Calendar.current.startOfDay(for: Date())
+        let startDate = Calendar.current.startOfDay(for: date)
+        let days = Calendar.current.dateComponents([.day], from: startDate, to: startToday).day ?? 0
+        if days <= 0 { return "Hari Ini" }
+        if days == 1 { return "Kemarin" }
+        if days < 7 { return "\(days) hari lalu" }
+        let weeks = days / 7
+        if weeks == 1 { return "Minggu lalu" }
+        return "\(weeks) minggu lalu"
+    }
+
+    @ViewBuilder
+    private func startPageSectionView(_ section: StartPageSectionConfig) -> some View {
+        switch section.id {
+        case "favorites":
+            favoritesSection
+        case "privacy":
+            privacySection
+        case "reading":
+            if !store.readingList.isEmpty { readingSection }
+        case "saran":
+            if !saranItems.isEmpty { saranSection }
+        default:
+            EmptyView()
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                Spacer().frame(height: 8)
+                if session.selectedTab?.isIncognito == true {
+                    Label("Mode Incognito — riwayat, cookie, dan login tidak disimpan di tab ini.", systemImage: "theatermasks.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.horizontal, 20)
+                }
+                // Search + hint as ONE joined card (the mockup): the
+                // hint strip is fused to the bottom of the search row,
+                // no gap, straight seam, rounded outer corners only.
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Cari dengan \(store.browserSettings.searchEngine)…", text: $query)
+                            .focused($searchFocused)
+                            .autocapitalization(.none).autocorrectionDisabled()
+                            .onSubmit { submitSearch() }
+                            .submitLabel(.search)
+                        if !query.isEmpty {
+                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        }
+                        Button { showingVoiceSearch = true } label: {
+                            Image(systemName: "mic.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        Button { pasteLink() } label: {
+                            Label("Paste Link", systemImage: "doc.on.clipboard")
+                                .font(.subheadline)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Color.mdmSurfaceMuted, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Button { showingQRScanner = true } label: {
+                            Image(systemName: "qrcode.viewfinder").foregroundStyle(.primary)
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(14)
-                    Divider()
-                    privacyRow(title: "AdBlock & Tracker", pill: adBlockOn ? "Aktif • \(activeRules) aturan" : "Nonaktif", active: adBlockOn)
-                    Divider()
-                    privacyRow(title: "Ekstensi Aktif", pill: "\(enabledExtensions) dari \(settings.extensions.count) Aktif", active: enabledExtensions > 0)
-                    Divider()
-                    privacyRow(title: "Mesin Pencari", pill: settings.searchEngine + (settings.searchEngine == "Google" ? " (Default)" : ""), active: false)
-                    Divider()
-                    privacyRow(title: "Media Detector AI", pill: settings.mediaDetectionEnabled ? "Siap Unduh • Auto-Grab" : "Nonaktif", active: settings.mediaDetectionEnabled)
-                    Divider()
-                    Label("Mode samaran / tab privat tidak menyimpan riwayat & cookie.", systemImage: "lock.fill")
-                        .font(.caption)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(Color.mdmSurface)
+                    Label("Tempel link unduhan untuk langsung deteksi video/file", systemImage: "lightbulb")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(Color.mdmSurfaceMuted)
                 }
-                .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24))
+                .overlay(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24).stroke(Color.mdmBorder, lineWidth: 1))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
                 .padding(.horizontal, 20)
+
+                ForEach(store.browserSettings.startPageSections) { section in
+                    if section.visible {
+                        startPageSectionView(section)
+                    }
+                }
+                Button("Edit") { showingCustomizeStartPage = true }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 22).padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
                 // Clearance so the card + footer scroll fully above the
                 // floating navbar and the tab bar instead of hiding
                 // underneath them.
@@ -6416,6 +6593,8 @@ struct StartPageView: View {
         .sheet(isPresented: $showingAddBookmark) { AddBookmarkView() }
         .sheet(isPresented: $showingVoiceSearch) { VoiceSearchSheet { text in query = text; submitSearch() } }
         .sheet(isPresented: $showingQRScanner) { QRScannerView { code in handlePastedOrScannedText(code) } }
+        .sheet(isPresented: $showingPrivacyReport) { PrivacyReportDetailView() }
+        .sheet(isPresented: $showingCustomizeStartPage) { CustomizeStartPageView() }
     }
 
     private func submitSearch() {
@@ -6452,18 +6631,6 @@ struct StartPageView: View {
         searchFocused = true
     }
 
-    private func privacyRow(title: String, pill: String, active: Bool) -> some View {
-        HStack {
-            Text(title).font(.subheadline)
-            Spacer()
-            Text(pill)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(active ? Color.green.opacity(0.13) : Color.mdmSurfaceMuted, in: Capsule())
-                .foregroundStyle(active ? Color.green : Color.secondary)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-    }
 }
 
 /// Voice search for the start page mic button: live Indonesian
@@ -6542,6 +6709,165 @@ struct AddBookmarkView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Host ternormalisasi (huruf kecil, tanpa "www.") untuk
+/// pengelompokan riwayat per situs. Nil untuk URL tanpa host
+/// (halaman awal, about:blank).
+private func mdmHost(_ urlString: String) -> String? {
+    guard let host = URL(string: urlString)?.host?.lowercased(), !host.isEmpty else { return nil }
+    return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+}
+
+/// Detail Laporan Privasi gaya Safari: statistik 30 hari terakhir
+/// yang dihitung dari riwayat di perangkat ini (bukan dari server),
+/// plus situs yang paling sering dikunjungi. Tidak ada angka
+/// pelacak yang dicegah: WebKit tidak melaporkan berapa request
+/// yang diblokir daftar aturan, jadi angka itu tidak dibuat-buat.
+struct PrivacyReportDetailView: View {
+    @EnvironmentObject var store: DownloadStore
+    @Environment(\.dismiss) var dismiss
+
+    private var cutoff30: Date { Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast }
+    private var recentHistory: [BrowserHistoryEntry] { store.browserHistory.filter { $0.date >= cutoff30 } }
+    private var distinctHosts: Int { Set(recentHistory.compactMap { mdmHost($0.urlString) }).count }
+    private var activeRuleCount: Int {
+        let s = store.browserSettings
+        return (s.adBlockEnabled ? AdBlockRules.builtinPatterns.count : 0)
+            + (s.customAdBlockEnabled ? s.customBlockFilters.count : 0)
+    }
+    private var topHosts: [(host: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for entry in recentHistory {
+            if let h = mdmHost(entry.urlString) { counts[h, default: 0] += 1 }
+        }
+        return counts.sorted { $0.value > $1.value }.prefix(10).map { (host: $0.key, count: $0.value) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("AdBlock MDM memblokir iklan dan pelacak berdasarkan daftar aturan Ghostery dan filter kustom Anda. Statistik di bawah dihitung dari riwayat di perangkat ini dan tidak dikirim ke mana pun.")
+                        .font(.subheadline)
+                    Text("30 hari terakhir")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    HStack(spacing: 0) {
+                        statBox(label: "Situs web dikunjungi", value: "\(distinctHosts)")
+                        Divider().frame(height: 44)
+                        statBox(label: "Aturan pemblokir aktif", value: "\(activeRuleCount)")
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Situs web yang paling sering dikunjungi")
+                            .font(.headline)
+                        if topHosts.isEmpty {
+                            Text("Belum ada riwayat 30 hari terakhir.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            let maxCount = max(1, topHosts.map { $0.count }.max() ?? 1)
+                            ForEach(topHosts.indices, id: \.self) { i in
+                                let item = topHosts[i]
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.host).font(.subheadline)
+                                    HStack(spacing: 8) {
+                                        Capsule().fill(Color.green)
+                                            .frame(width: 20 + 56 * CGFloat(item.count) / CGFloat(maxCount), height: 6)
+                                        Text("\(item.count)").font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("Tab privat tidak menyimpan riwayat, jadi tidak dihitung di sini.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle("Laporan Privasi")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.blue)
+                    }
+                }
+            }
+        }
+    }
+
+    private func statBox(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
+            Text(value).font(.title2.weight(.semibold))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Sheet "Sesuaikan Laman Mulai" gaya Safari: saklar per seksi +
+/// seret untuk mengubah urutan. Hanya seksi yang memang ada di
+/// MDM yang ditampilkan (tanpa sinkronisasi iCloud / wallpaper,
+/// karena fiturnya tidak ada — tidak dibuat-buat).
+struct CustomizeStartPageView: View {
+    @EnvironmentObject var store: DownloadStore
+    @Environment(\.dismiss) var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach($store.browserSettings.startPageSections) { $section in
+                        HStack(spacing: 12) {
+                            Image(systemName: $section.wrappedValue.icon)
+                                .font(.title3)
+                                .frame(width: 28)
+                            Text($section.wrappedValue.title)
+                            Spacer()
+                            Toggle("", isOn: $section.visible)
+                                .labelsHidden()
+                        }
+                    }
+                    .onMove { store.browserSettings.startPageSections.move(fromOffsets: $0, toOffset: $1) }
+                } header: {
+                    Text("Seksi Laman Mulai")
+                } footer: {
+                    Text("Matikan seksi untuk menyembunyikannya dari halaman awal. Seret gagang di kanan untuk mengubah urutan tampilnya.")
+                }
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock")
+                            .font(.title3)
+                            .frame(width: 28)
+                        Text("Sering Dikunjungi")
+                        Spacer()
+                        Toggle("", isOn: $store.browserSettings.saranFrequentFirst)
+                            .labelsHidden()
+                    }
+                } header: {
+                    Text("Tampilkan di Saran")
+                } footer: {
+                    Text("Kalau aktif, kartu Saran diurutkan dari situs yang paling sering dikunjungi; kalau mati, dari yang terbaru.")
+                }
+            }
+            .environment(\.editMode, .constant(EditMode.active))
+            .navigationTitle("Sesuaikan Laman Mulai")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onChange(of: store.browserSettings.startPageSections) { _ in store.saveBrowserSettings() }
+            .onChange(of: store.browserSettings.saranFrequentFirst) { _ in store.saveBrowserSettings() }
         }
     }
 }
