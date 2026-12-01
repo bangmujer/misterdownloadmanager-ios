@@ -1550,8 +1550,32 @@ final class BrowserSession: ObservableObject {
     func backListItems() -> [WKBackForwardListItem] { webViews[selectedID]?.backForwardList.backList ?? [] }
     func forwardListItems() -> [WKBackForwardListItem] { webViews[selectedID]?.backForwardList.forwardList ?? [] }
     func go(to item: WKBackForwardListItem) { webViews[selectedID]?.go(to: item) }
-    func reload() { webViews[selectedID]?.reload() }
-    func hardReload() { webViews[selectedID]?.reloadFromOrigin() }
+    func reload() {
+        guard let webView = webViews[selectedID] else { return }
+        // Dismiss the error sheet up front: the retry either loads
+        // (didFinish keeps it cleared) or fails again (recordLoadError
+        // re-shows it with the fresh code). Leaving it up hides the
+        // loading state and makes Reload look dead.
+        clearLoadError(for: selectedID)
+        // After a provisional failure the web view never committed a
+        // navigation, so reload() is a no-op and the error sheet just
+        // sits there — the -1,005 report on Vidio. Re-issue the tab's
+        // URL instead.
+        if webView.url != nil {
+            webView.reload()
+        } else if let tab = selectedTab, !tab.urlString.isEmpty, let url = URL(string: tab.urlString) {
+            webView.load(URLRequest(url: url))
+        }
+    }
+    func hardReload() {
+        guard let webView = webViews[selectedID] else { return }
+        clearLoadError(for: selectedID)
+        if webView.url != nil {
+            webView.reloadFromOrigin()
+        } else if let tab = selectedTab, !tab.urlString.isEmpty, let url = URL(string: tab.urlString) {
+            webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60))
+        }
+    }
     func stop() { webViews[selectedID]?.stopLoading() }
 
     // MARK: Per-site zoom + print
