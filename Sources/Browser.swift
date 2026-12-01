@@ -2848,7 +2848,26 @@ final class BrowserSession: ObservableObject {
     for (var i = 0; i < lifted.length; i++) {
       var prev = lifted[i];
       var pcs = window.getComputedStyle(prev);
-      if (prev.isConnected && pcs.display !== 'none' && pcs.visibility !== 'hidden') { if (isBottomSheet(prev, px, z) || prev.hasAttribute(LIFT_KIND_DIALOG)) { liftSheet(prev, px, z); } else { lift(prev, px, z); } kept.push(prev); }
+      if (prev.isConnected && pcs.display !== 'none' && pcs.visibility !== 'hidden') {
+        // Re-validate against the NATURAL position before re-lifting:
+        // reset to the saved originals first, then classify. Content
+        // that only sat at the viewport bottom while scrolling (a
+        // "See all" button, a trailer section) must be released once
+        // its natural rect leaves the bottom zone — otherwise it
+        // stays glued over the page as a floating glass pill while
+        // the user scrolls on (Vidio report 1 Dec 2026: the
+        // "Lihat Selengkapnya" button and the Trailer & Extra card
+        // floated over the episode grid). The reset-measure-reapply
+        // dance runs inside one JS task, so no paint happens between
+        // the reset and the re-lift: genuine bars never flicker.
+        prev.style.bottom = prev.getAttribute(ORIG_BOTTOM) || '';
+        prev.style.transform = prev.getAttribute(ORIG_TRANSFORM) || '';
+        var sheet = isBottomSheet(prev, px, z);
+        var dlg = !sheet && prev.hasAttribute(LIFT_KIND_DIALOG) && isOccludedDialog(prev, px, z);
+        if (sheet || dlg) { liftSheet(prev, px, z); kept.push(prev); }
+        else if (isBottomBar(prev, px, z) || isOccludedDialog(prev, px, z)) { lift(prev, px, z); kept.push(prev); }
+        else { restore(prev); log('release ' + describe(prev)); }
+      }
       else { restore(prev); log('restore ' + describe(prev)); }
     }
     lifted = kept;
