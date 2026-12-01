@@ -2865,7 +2865,7 @@ final class BrowserSession: ObservableObject {
         var sheet = isBottomSheet(prev, px, z);
         var dlg = !sheet && prev.hasAttribute(LIFT_KIND_DIALOG) && isOccludedDialog(prev, px, z);
         if (sheet || dlg) { liftSheet(prev, px, z); kept.push(prev); }
-        else if (isBottomBar(prev, px, z) || isOccludedDialog(prev, px, z)) { lift(prev, px, z); kept.push(prev); }
+        else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) { lift(prev, px, z); kept.push(prev); }
         else { restore(prev); log('release ' + describe(prev)); }
       }
       else { restore(prev); log('restore ' + describe(prev)); }
