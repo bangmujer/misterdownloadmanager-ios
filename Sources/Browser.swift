@@ -2375,6 +2375,25 @@ final class BrowserSession: ObservableObject {
     if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') return true;
     return isShellBar(el, z);
   }
+  // Tall bottom-anchored panels (bottom sheets): taller than a nav
+  // bar, up to 92% of the viewport so fullscreen takeovers stay
+  // put. Their content is the working area (unlike a short notice),
+  // so they lift even with a dialog role; the sheet keeps its own
+  // opaque background and styling, only its position moves.
+  function isBottomSheet(el, px, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    var pos = cs.position;
+    if (pos !== 'fixed' && pos !== 'sticky' && pos !== 'absolute') return false;
+    var r = cssRect(el, z);
+    var vh = window.innerHeight;
+    if (r.height <= vh * 0.45 || r.height > vh * 0.92) return false;
+    if (r.width < 40) return false;
+    if (Math.abs(r.bottom - vh) <= 70) return true;
+    if (px > 0 && Math.abs(r.bottom - (vh - px)) <= 70) return true;
+    return false;
+  }
   function parentOf(el) {
     if (el.parentElement) return el.parentElement;
     var root = el.getRootNode ? el.getRootNode() : null;
@@ -2406,7 +2425,7 @@ final class BrowserSession: ObservableObject {
     var node = el;
     var found = null;
     while (node && node !== document.documentElement) {
-      if (node instanceof HTMLElement && isBottomBar(node, px, 70, z)) found = node;
+      if (node instanceof HTMLElement && (isBottomBar(node, px, 70, z) || isBottomSheet(node, px, z))) found = node;
       node = parentOf(node);
     }
     return found;
@@ -2683,6 +2702,31 @@ final class BrowserSession: ObservableObject {
     }
     return eff;
   }
+  // Sheet lift: position only, no background clearing and no pivot
+  // styling, so a bottom sheet keeps its opaque background and its
+  // own look while its bottom edge (and buttons) clear the pill.
+  // No dead-space subtraction: sheet content reaches the bottom
+  // edge by design, so the full chrome height applies.
+  function liftSheet(el, px, z) {
+    if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
+    if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
+    var eff = Math.max(0, px + 8);
+    el.setAttribute(LIFT_PX, String(eff));
+    var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
+    var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
+    if (eff > 0) {
+      el.style.bottom = origBottom;
+      el.style.transform = origTransform;
+      var before = el.getBoundingClientRect().bottom;
+      el.style.bottom = eff + 'px';
+      var moved = (before - el.getBoundingClientRect().bottom) > 3;
+      el.style.transform = moved ? origTransform : (origTransform + ' translateY(' + (-eff) + 'px)');
+    } else {
+      el.style.bottom = origBottom;
+      el.style.transform = origTransform;
+    }
+    return eff;
+  }
   function apply() {
     var px = window.__mdmChromeBottom || 0;
     var z = zoom();
@@ -2694,7 +2738,7 @@ final class BrowserSession: ObservableObject {
     for (var i = 0; i < lifted.length; i++) {
       var prev = lifted[i];
       var pcs = window.getComputedStyle(prev);
-      if (prev.isConnected && pcs.display !== 'none' && pcs.visibility !== 'hidden') { lift(prev, px, z); kept.push(prev); }
+      if (prev.isConnected && pcs.display !== 'none' && pcs.visibility !== 'hidden') { if (isBottomSheet(prev, px, z)) { liftSheet(prev, px, z); } else { lift(prev, px, z); } kept.push(prev); }
       else { restore(prev); log('restore ' + describe(prev)); }
     }
     lifted = kept;
@@ -2707,7 +2751,7 @@ final class BrowserSession: ObservableObject {
         if (!hit) continue;
         hit = deepestAtPoint(hit, xs[k], ys[a]);
         var bar = barFromHit(hit, px, z);
-        if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var eff = lift(bar, px, z); log('lift ' + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
+        if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var sheet = isBottomSheet(bar, px, z); var eff = sheet ? liftSheet(bar, px, z) : lift(bar, px, z); log((sheet ? 'liftSheet ' : 'lift ') + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
@@ -4772,6 +4816,18 @@ struct BrowserView: View {
             // shrinking the layout viewport.
             VStack(spacing: 8) {
                 if showingFind { findBar }
+                // Floating buttons above the pill (media + DevTools):
+                // wrapped in their own stack with 100pt clearance
+                // below it, so the buttons never cover a page bottom
+                // bar the lift script raised above the pill (a lifted
+                // bar occupies the band directly above the pill, where
+                // the buttons used to sit). 100pt = lift (chrome + 8)
+                // + tallest usual bar (84) + gap (8), minus the offset
+                // the buttons already had above the pill. The wrapper
+                // only exists while a button shows, so hidden buttons
+                // add no dead space.
+                if (store.browserSettings.mediaDetectionEnabled && !session.detectedMedia.isEmpty && session.selectedTab?.showsStartPage != true) || (store.browserSettings.showDevToolsButton && session.selectedTab?.showsStartPage != true) {
+                    VStack(spacing: 8) {
                 // Floating media button: appears automatically when the
                 // page scan found downloadable media (Instagram,
                 // Facebook, X, TikTok…).
@@ -4810,6 +4866,9 @@ struct BrowserView: View {
                         .foregroundStyle(.primary)
                         .padding(.trailing, 4)
                     }
+                }
+                    }
+                    .padding(.bottom, 100)
                 }
                 if let prompt = session.pendingSavePrompt {
                     saveLoginCard(prompt)
