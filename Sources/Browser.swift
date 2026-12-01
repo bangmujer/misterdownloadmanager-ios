@@ -6230,7 +6230,15 @@ struct StartPageView: View {
     @State private var showingAddBookmark = false
     @FocusState private var searchFocused: Bool
     @State private var editingFavorites = false
+    @State private var showingAllFavorites = false
     @State private var showingVoiceSearch = false
+
+    /// Favorit yang tampil di grid: 8 pertama (2 baris) kalau
+    /// menciut, semua kalau "Lihat Semua" diketuk.
+    private var visibleFavorites: [BrowserBookmark] {
+        showingAllFavorites ? store.browserSettings.bookmarks : Array(store.browserSettings.bookmarks.prefix(8))
+    }
+    private var favoritesCanExpand: Bool { store.browserSettings.bookmarks.count > 8 }
     @State private var showingQRScanner = false
 
     var body: some View {
@@ -6297,7 +6305,7 @@ struct StartPageView: View {
                             .foregroundStyle(Color.mdmAccent)
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
-                        ForEach(store.browserSettings.bookmarks) { mark in
+                        ForEach(visibleFavorites) { mark in
                             Button {
                                 if !editingFavorites, let url = URL(string: mark.urlString) { session.navigateSelected(to: url) }
                             } label: {
@@ -6342,6 +6350,15 @@ struct StartPageView: View {
                                 Text("Tambah").font(.subheadline)
                             }
                         }
+                        .buttonStyle(.plain)
+                    }
+                    if favoritesCanExpand {
+                        Button(showingAllFavorites ? "Lebih Sedikit" : "Lihat Semua (\(store.browserSettings.bookmarks.count))") {
+                            showingAllFavorites.toggle()
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.mdmAccent)
+                        .frame(maxWidth: .infinity)
                         .buttonStyle(.plain)
                     }
                 }
