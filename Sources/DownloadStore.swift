@@ -887,6 +887,21 @@ final class DownloadStore: ObservableObject {
                 }
                 try await group.waitForAll()
             }
+            // JANGAN gabung dari segmen yang belum lengkap: grup
+            // task tidak menjamin semua anak sukses, dan menggabung
+            // apa adanya menghasilkan file terpotong yang dinyatakan
+            // Completed (bug build lama: zip 5,3 MB "selesai" di
+            // 3,7 MB / 70%). Segmen yang pendek melempar di sini:
+            // status jadi gagal, file segmen tetap di disk, dan
+            // lanjutkan melengkapi dari ukuran disk seperti biasa.
+            for seg in segments {
+                let segURL = segDir.appendingPathComponent(seg.fileName)
+                let size = (try? FileManager.default.attributesOfItem(atPath: segURL.path)[.size] as? Int64) ?? 0
+                let expected = seg.end - seg.start + 1
+                guard size >= expected else {
+                    throw NSError(domain: "MDMDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Segmen tidak lengkap (\(size)/\(expected) byte); unduhan gagal, bukan selesai."])
+                }
+            }
             // Merge segments in order.
             let partURL = downloadsDir.appendingPathComponent(item.fileName + ".part")
             if FileManager.default.fileExists(atPath: partURL.path) { try? FileManager.default.removeItem(at: partURL) }
@@ -895,10 +910,15 @@ final class DownloadStore: ObservableObject {
             for seg in segments {
                 let segURL = segmentsDir.appendingPathComponent(seg.fileName)
                 let inHandle = try FileHandle(forReadingFrom: segURL)
-                while true {
-                    let chunk = try inHandle.read(upToCount: 1_048_576) ?? Data()
+                // Tulis tepat sepanjang segmen: file segmen yang
+                // kebablasan (server mengabaikan Range) tidak boleh
+                // menggandakan byte ke hasil gabungan.
+                var remaining = seg.end - seg.start + 1
+                while remaining > 0 {
+                    let chunk = try inHandle.read(upToCount: Int(min(1_048_576, remaining))) ?? Data()
                     if chunk.isEmpty { break }
                     try outHandle.write(contentsOf: chunk)
+                    remaining -= Int64(chunk.count)
                 }
                 try inHandle.close()
             }
@@ -928,6 +948,17 @@ final class DownloadStore: ObservableObject {
 
     private func finishDownload(id: UUID, partURL: URL) async throws {
         guard let item = item(id) else { return }
+        // Jangan pernah nyatakan selesai dari file yang pendek:
+        // ukuran akhir harus mencapai total yang diketahui (bug
+        // build lama: file terpotong dinyatakan Completed). Kalau
+        // pendek, lempar: status jadi gagal, file .part tetap
+        // utuh untuk dilanjutkan.
+        if let total = item.totalBytes {
+            let size = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
+            guard size >= total else {
+                throw NSError(domain: "MDMDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "File tidak lengkap (\(size)/\(total) byte); unduhan gagal, bukan selesai."])
+            }
+        }
         let finalURL = downloadsDir.appendingPathComponent(item.fileName)
         // Avoid overwriting an existing file silently: add (1), (2), ...
         var dest = finalURL
