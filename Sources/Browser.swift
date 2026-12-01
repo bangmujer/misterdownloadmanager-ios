@@ -515,7 +515,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         ),
         BrowserExtension(
             name: "Remove full-screen overlays",
-            source: "(() => { document.querySelectorAll('*').forEach(el => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); if (s.position === 'fixed' && r.height > window.innerHeight * 0.5) { el.style.display = 'none'; } }); })();",
+            source: "(() => { document.querySelectorAll('*').forEach(el => { if (el.querySelector('input[type=\"password\"]')) return; const s = getComputedStyle(el); const r = el.getBoundingClientRect(); if (s.position === 'fixed' && r.height > window.innerHeight * 0.5) { el.style.display = 'none'; } }); })();",
             enabled: false,
             builtin: true
         ),

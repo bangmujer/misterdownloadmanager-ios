@@ -228,6 +228,23 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 12
             seeded = true
         }
+        // Overlay-remover login guard (v1.0.25): the old one-shot
+        // source hid ANY fixed element taller than half the
+        // viewport — including the login card on the inspection LAN
+        // page, so the Sign In button vanished. Push the guarded
+        // bundle (never hide an element containing a password
+        // field) to the saved copy, keeping the user's own on/off
+        // toggle. Only pristine builtin copies are refreshed; an
+        // edited copy stays the user's.
+        if decoded.builtinSeedVersion < 13,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Remove full-screen overlays" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }),
+               decoded.extensions[idx].builtin {
+                decoded.extensions[idx].source = builtin.source
+            }
+            decoded.builtinSeedVersion = 13
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }
