@@ -33,33 +33,128 @@ final class SpeedLimiter {
     }
 }
 
-final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
-    private let fileHandle: FileHandle
-    private let onBytes: ((Int64) -> Void)?
-    private let limiter: SpeedLimiter?
-    private var continuation: CheckedContinuation<Int64, Error>?
-    private(set) var bytesWritten: Int64 = 0
-    private var responseError: Error?
+/// Satu sesi background bersama untuk semua segmen semua unduhan,
+/// supaya unduhan diteruskan daemon sistem (nsurlsessiond) walau
+/// app pindah ke background atau dibunuh iOS — dan Live Activity
+/// tinggal menampilkan progresnya.
+///
+/// Pola yang dipertahankan dari sesi foreground lama (yang membuat
+/// unduhan cepat): delegate konkuren + UA browser + segmen Range.
+/// Yang berubah hanya siapa yang menjalankan transfernya. Kunci:
+/// `isDiscretionary = false` (tugas langsung jalan, tidak ditunda
+/// sistem) dan `httpMaximumConnectionsPerHost` setinggi slider
+/// koneksi (satu sesi bersama harus tetap boleh membuka banyak
+/// koneksi ke satu host, seperti dulu satu sesi per segmen).
+///
+/// Satu-satunya delegate untuk sesi ini, hidup selama proses.
+/// Record per task (handle file, continuation, hitungan byte)
+/// dicari lewat `taskIdentifier`; tugas yang callback-nya tiba
+/// tanpa record (tugas yatim dari peluncuran sebelumnya — app
+/// dibunuh saat download jalan) langsung dibatalkan, karena tidak
+/// ada pemiliknya di proses ini. Byte yang sudah tertulis di file
+/// segmen/.part tetap utuh dan dipakai lagi saat resume, yang
+/// menghitung ulang dari ukuran file di disk.
+final class BackgroundDownloadDelegate: NSObject, URLSessionDataDelegate {
+    static let shared = BackgroundDownloadDelegate()
 
-    init(fileHandle: FileHandle, onBytes: ((Int64) -> Void)?, limiter: SpeedLimiter?) {
-        self.fileHandle = fileHandle
-        self.onBytes = onBytes
-        self.limiter = limiter
+    /// Keadaan satu task yang sedang berjalan. Class (bukan struct)
+    /// supaya callback delegate dan pemasang continuation berbagi
+    /// keadaan yang sama; semua akses lewat `lock`.
+    final class Record {
+        let fileHandle: FileHandle
+        let onBytes: ((Int64) -> Void)?
+        let limiter: SpeedLimiter?
+        let writeLock = NSLock()
+        var continuation: CheckedContinuation<Int64, Error>?
+        var bytesWritten: Int64 = 0
+        var responseError: Error?
+        /// Hasil akhir yang tiba SEBELUM continuation dipasang
+        /// (cancel datang di antara attach dan resume): disimpan
+        /// supaya pemasang continuation langsung melanjutkannya dan
+        /// tidak pernah menggantung.
+        var terminalError: Error?
+        var terminalBytes: Int64?
+        var finished = false
+
+        init(fileHandle: FileHandle, onBytes: ((Int64) -> Void)?, limiter: SpeedLimiter?) {
+            self.fileHandle = fileHandle
+            self.onBytes = onBytes
+            self.limiter = limiter
+        }
     }
 
-    func run(session: URLSession, request: URLRequest) async throws -> Int64 {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
-            self.continuation = cont
-            let task = session.dataTask(with: request)
-            task.resume()
+    private var records: [Int: Record] = [:]
+    private let lock = NSLock()
+
+    var activeCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return records.count
+    }
+
+    func attach(taskIdentifier: Int, record: Record) {
+        lock.lock(); defer { lock.unlock() }
+        records[taskIdentifier] = record
+    }
+
+    /// Pasang continuation untuk task; kalau hasil akhirnya sudah
+    /// tiba lebih dulu, lanjutkan langsung.
+    func installContinuation(_ continuation: CheckedContinuation<Int64, Error>, for taskIdentifier: Int) {
+        var outcome: Result<Int64, Error>?
+        lock.lock()
+        if let record = records[taskIdentifier] {
+            if record.finished {
+                outcome = record.terminalError.map { .failure($0) } ?? .success(record.terminalBytes ?? record.bytesWritten)
+                records[taskIdentifier] = nil
+            } else {
+                record.continuation = continuation
+            }
+        }
+        lock.unlock()
+        switch outcome {
+        case .success(let bytes): continuation.resume(returning: bytes)
+        case .failure(let error): continuation.resume(throwing: error)
+        case nil: break
+        }
+    }
+
+    private func finishRecord(_ record: Record, taskIdentifier: Int, error: Error?, bytes: Int64) {
+        var continuation: CheckedContinuation<Int64, Error>?
+        lock.lock()
+        if let installed = record.continuation {
+            record.continuation = nil
+            records[taskIdentifier] = nil
+            continuation = installed
+        } else if !record.finished {
+            record.finished = true
+            record.terminalError = error
+            record.terminalBytes = bytes
+        }
+        // Sudah finished tanpa continuation yang terpasang: hasil
+        // akhir sudah disimpan untuk installContinuation; tidak ada
+        // yang dilakukan lagi (didComplete hanya datang sekali).
+        lock.unlock()
+        if let error {
+            continuation?.resume(throwing: error)
+        } else {
+            continuation?.resume(returning: bytes)
         }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        lock.lock()
+        let record = records[dataTask.taskIdentifier]
+        lock.unlock()
+        guard let record else {
+            // Tugas yatim: tidak ada pemilik di proses ini.
+            completionHandler(.cancel)
+            return
+        }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             MDMLog("[DL] SEGMENT status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
-            responseError = NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
+            lock.lock()
+            record.responseError = NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
+            lock.unlock()
             completionHandler(.cancel)
             return
         }
@@ -67,45 +162,135 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        do {
-            try fileHandle.seekToEnd()
-            try fileHandle.write(contentsOf: data)
-        } catch {
-            responseError = error
+        lock.lock()
+        let record = records[dataTask.taskIdentifier]
+        lock.unlock()
+        guard let record else {
             dataTask.cancel()
             return
         }
-        bytesWritten += Int64(data.count)
-        limiter?.throttle(bytes: data.count)
-        onBytes?(Int64(data.count))
+        // URLSession menyerikan callback per task, tapi kunci tulis
+        // per record menjaga seek+write tetap atomik apa pun antreannya.
+        record.writeLock.lock()
+        do {
+            try record.fileHandle.seekToEnd()
+            try record.fileHandle.write(contentsOf: data)
+        } catch {
+            record.writeLock.unlock()
+            lock.lock()
+            record.responseError = error
+            lock.unlock()
+            dataTask.cancel()
+            return
+        }
+        record.writeLock.unlock()
+        lock.lock()
+        record.bytesWritten += Int64(data.count)
+        lock.unlock()
+        record.limiter?.throttle(bytes: data.count)
+        record.onBytes?(Int64(data.count))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        try? fileHandle.close()
-        // A recorded response error MUST win over the task error: when
-        // didReceive cancelled the task for a non-2xx response (e.g. a
-        // signed googlevideo URL expiring mid-download -> HTTP 403),
-        // the task error is just NSURLErrorCancelled (-999), which
-        // callers read as "user paused" and retry logic refuses to
-        // retry. Surfacing the real HTTP error turns that silent
-        // fake-pause into a visible failure with the true cause.
+        lock.lock()
+        let record = records[task.taskIdentifier]
+        lock.unlock()
+        guard let record else { return }
+        try? record.fileHandle.close()
+        // Error respons yang tercatat HARUS menang atas error task:
+        // saat didReceive membatalkan task untuk respons non-2xx
+        // (mis. signed URL googlevideo kedaluwarsa -> HTTP 403),
+        // error task-nya hanya NSURLErrorCancelled (-999) yang
+        // dibaca pemanggil sebagai "jeda pengguna" dan ditolak
+        // retry. Memunculkan error HTTP yang sebenarnya mengubah
+        // jeda-palsu yang diam-diam itu menjadi kegagalan yang
+        // terlihat dengan penyebab yang benar.
+        lock.lock()
+        let responseError = record.responseError
+        let bytesWritten = record.bytesWritten
+        lock.unlock()
         if let responseError {
             MDMLog("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
-            continuation?.resume(throwing: responseError)
-        } else if let err = error {
-            // A user pause cancels the task (-999); log it as a cancel,
-            // not a failure, so phone-test logs read honestly.
-            if (err as NSError).code == NSURLErrorCancelled {
+            finishRecord(record, taskIdentifier: task.taskIdentifier, error: responseError, bytes: bytesWritten)
+        } else if let error {
+            // Jeda pengguna membatalkan task (-999); dicatat sebagai
+            // cancel, bukan kegagalan, supaya log tes perangkat jujur.
+            if (error as NSError).code == NSURLErrorCancelled {
                 MDMLog("[DL] END bytes=\(bytesWritten) cancelled")
             } else {
-                MDMLog("[DL] END bytes=\(bytesWritten) error=\(err.localizedDescription)")
+                MDMLog("[DL] END bytes=\(bytesWritten) error=\(error.localizedDescription)")
             }
-            continuation?.resume(throwing: err)
+            finishRecord(record, taskIdentifier: task.taskIdentifier, error: error, bytes: bytesWritten)
         } else {
             MDMLog("[DL] END bytes=\(bytesWritten) done")
-            continuation?.resume(returning: bytesWritten)
+            finishRecord(record, taskIdentifier: task.taskIdentifier, error: nil, bytes: bytesWritten)
         }
-        continuation = nil
+    }
+
+    /// Semua event sesi background selesai diproses: serahkan
+    /// kembali kontrol ke sistem lewat completion handler yang
+    /// dititipkan AppDelegate.
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        if let handler = BackgroundDownloadSession.takeBackgroundCompletionHandler() {
+            MDMLog("[DL] event sesi background selesai")
+            handler()
+        }
+    }
+}
+
+/// Pemegang sesi background bersama + completion handler event-nya.
+/// Sesi dibuat sekali per proses; dibuat ulang hanya kalau sidik
+/// pengaturan (proxy/Wi-Fi/koneksi) berubah DAN tidak ada task
+/// aktif — perubahan pengaturan di tengah unduhan berlaku untuk
+/// unduhan berikutnya, bukan yang sedang jalan.
+enum BackgroundDownloadSession {
+    static let identifier = "com.bangmujer.misterdownloadmanager.downloads"
+
+    private static let lock = NSLock()
+    private static var session: URLSession?
+    private static var fingerprint: String?
+    private static var backgroundCompletionHandler: (() -> Void)?
+
+    static func session(settings: AppSettings) -> URLSession {
+        lock.lock()
+        defer { lock.unlock() }
+        let fp = fingerprint(settings: settings)
+        if let existing = session, fp == fingerprint {
+            return existing
+        }
+        if session == nil || BackgroundDownloadDelegate.shared.activeCount == 0 {
+            session?.invalidateAndCancel()
+            let config = DownloadEngine.backgroundSessionConfiguration(settings: settings)
+            // Antrean delegate konkuren: callback segmen yang berbeda
+            // boleh jalan bersamaan (ini yang membuat pola MDM cepat);
+            // callback untuk satu task tetap diserikan URLSession.
+            // Batas 64 menampung slider koneksi 1-60 + tugas probe
+            // tanpa antrean yang tersumbat Thread.sleep limiter.
+            let queue = OperationQueue()
+            queue.maxConcurrentOperationCount = 64
+            queue.qualityOfService = .utility
+            session = URLSession(configuration: config, delegate: BackgroundDownloadDelegate.shared, delegateQueue: queue)
+            fingerprint = fp
+        }
+        return session!
+    }
+
+    static func storeBackgroundCompletionHandler(_ handler: @escaping () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        backgroundCompletionHandler = handler
+    }
+
+    static func takeBackgroundCompletionHandler() -> (() -> Void)? {
+        lock.lock()
+        defer { lock.unlock() }
+        let handler = backgroundCompletionHandler
+        backgroundCompletionHandler = nil
+        return handler
+    }
+
+    private static func fingerprint(settings: AppSettings) -> String {
+        "\(settings.proxyEnabled)-\(settings.proxyHost)-\(settings.proxyPort)-\(settings.proxyType)-\(settings.wifiOnly)-\(settings.maxConnections)"
     }
 }
 
@@ -116,6 +301,33 @@ enum DownloadEngine {
         config.timeoutIntervalForResource = 0
         config.waitsForConnectivity = true
         config.allowsCellularAccess = !settings.wifiOnly
+        applyProxy(to: config, settings: settings)
+        return config
+    }
+
+    /// Konfigurasi sesi background bersama: semua pengaturan sesi
+    /// foreground dipertahankan, ditambah kunci yang membuat daemon
+    /// sistem meneruskan unduhan walau app di-background/dibunuh.
+    static func backgroundSessionConfiguration(settings: AppSettings) -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.background(withIdentifier: BackgroundDownloadSession.identifier)
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 0
+        config.waitsForConnectivity = true
+        config.allowsCellularAccess = !settings.wifiOnly
+        // Tugas yang dipicu pengguna harus langsung jalan, bukan
+        // ditunda sistem sampai kondisi "ideal" (discretionary).
+        config.isDiscretionary = false
+        // Bangunkan app saat event sesi tiba (progres, selesai).
+        config.sessionSendsLaunchEvents = true
+        // Satu sesi bersama untuk semua segmen: batas koneksi per
+        // host harus setinggi slider koneksi, seperti dulu satu sesi
+        // per segmen yang tidak pernah kena batas ini.
+        config.httpMaximumConnectionsPerHost = max(1, min(60, settings.maxConnections))
+        applyProxy(to: config, settings: settings)
+        return config
+    }
+
+    private static func applyProxy(to config: URLSessionConfiguration, settings: AppSettings) {
         if settings.proxyEnabled, !settings.proxyHost.isEmpty {
             var proxy: [AnyHashable: Any] = [:]
             // kCFNetworkProxies* constants are macOS-only; use the raw CFNetwork
@@ -134,7 +346,6 @@ enum DownloadEngine {
             }
             config.connectionProxyDictionary = proxy
         }
-        return config
     }
 
     static func makeRequest(url: URL, settings: AppSettings, referer: String?, range: ClosedRange<Int64>?) -> URLRequest {
@@ -202,18 +413,36 @@ enum DownloadEngine {
         return nil
     }
 
-    /// Streams one byte-range into `destination` (appending). Returns bytes written.
+    /// Streams one byte-range into `destination` (appending) over the
+    /// shared background session. Returns bytes written by THIS call.
+    /// Pause/cancel membatalkan task-nya langsung (bukan sesinya,
+    /// karena sesi dipakai bersama): `withTaskCancellationHandler`
+    /// memanggil `task.cancel()`, delegate menyelesaikan
+    /// continuation dengan NSURLErrorCancelled, dan retry tidak
+    /// pernah mengulang pembatalan.
     static func downloadRange(url: URL, range: ClosedRange<Int64>?, destination: URL, settings: AppSettings, referer: String?, limiter: SpeedLimiter?, onBytes: ((Int64) -> Void)?) async throws -> Int64 {
+        try Task.checkCancellation()
         if !FileManager.default.fileExists(atPath: destination.path) {
             FileManager.default.createFile(atPath: destination.path, contents: nil)
         }
         let handle = try FileHandle(forWritingTo: destination)
-        let delegate = RangeDownloadDelegate(fileHandle: handle, onBytes: onBytes, limiter: limiter)
-        let config = sessionConfiguration(settings: settings)
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: OperationQueue())
-        defer { session.finishTasksAndInvalidate() }
+        let session = BackgroundDownloadSession.session(settings: settings)
         let req = makeRequest(url: url, settings: settings, referer: referer, range: range)
-        return try await delegate.run(session: session, request: req)
+        let task = session.dataTask(with: req)
+        // Kunci tugas untuk log/adopsi: tugas tanpa record (yatim
+        // dari peluncuran sebelumnya) dibatalkan delegate saat
+        // callback-nya tiba.
+        task.taskDescription = "mdm:\(destination.lastPathComponent)"
+        let record = BackgroundDownloadDelegate.Record(fileHandle: handle, onBytes: onBytes, limiter: limiter)
+        BackgroundDownloadDelegate.shared.attach(taskIdentifier: task.taskIdentifier, record: record)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
+                BackgroundDownloadDelegate.shared.installContinuation(cont, for: task.taskIdentifier)
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     static func verifyChecksum(file: URL, type: String, expected: String) throws -> Bool {

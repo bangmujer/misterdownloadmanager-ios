@@ -1,7 +1,23 @@
 import SwiftUI
+import UIKit
+
+/// AppDelegate hanya untuk event sesi download background: saat
+/// daemon sistem membangunkan app untuk event sesi (progres/selesai
+/// saat app di-background/dibunuh), iOS memanggil handler ini dan
+/// menitipkan completion handler yang WAJIB dipanggil setelah
+/// semua event diproses — delegate sesi memanggilnya di
+/// `urlSessionDidFinishEvents`.
+final class MDMAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        guard identifier == BackgroundDownloadSession.identifier else { return }
+        MDMLog("[DL] event sesi background, app dibangunkan sistem")
+        BackgroundDownloadSession.storeBackgroundCompletionHandler(completionHandler)
+    }
+}
 
 @main
 struct MDMApp: App {
+    @UIApplicationDelegateAdaptor(MDMAppDelegate.self) private var appDelegate
     @StateObject private var store = DownloadStore()
     @State private var remote = RemoteServer()
 
