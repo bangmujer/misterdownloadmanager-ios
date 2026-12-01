@@ -1581,27 +1581,31 @@ final class BrowserSession: ObservableObject {
     /// Highest lifted web-bar top per tab (CSS px, reported by the
     /// lift script), so the floating media/DevTools buttons hug the
     /// web navbar. Not persisted: the script re-reports on every page.
-    @Published private var liftedBarTops: [UUID: CGFloat] = [:]
+    /// Buttons clearance per tab (CSS px, computed by the lift script
+    /// in the page's own coordinate system), so the floating
+    /// media/DevTools buttons hug the web navbar. Not persisted: the
+    /// script re-reports on every page.
+    @Published private var liftedBarClearances: [UUID: CGFloat] = [:]
+
+    func clearLiftGeometry(for tabID: UUID) {
+        liftedBarClearances.removeValue(forKey: tabID)
+    }
 
     func onLiftGeometryMessage(tabID: UUID, body: [String: Any]) {
-        if let n = body["top"] as? NSNumber {
-            liftedBarTops[tabID] = CGFloat(n.doubleValue)
-        } else if let d = body["top"] as? Double {
-            liftedBarTops[tabID] = CGFloat(d)
+        if let n = body["clearance"] as? NSNumber {
+            liftedBarClearances[tabID] = CGFloat(n.doubleValue)
+        } else if let d = body["clearance"] as? Double {
+            liftedBarClearances[tabID] = CGFloat(d)
         } else {
-            liftedBarTops.removeValue(forKey: tabID)
+            liftedBarClearances.removeValue(forKey: tabID)
         }
     }
 
     /// Bottom clearance for the floating media/DevTools buttons: just
     /// above the lifted web navbar when one is up, the fixed 100pt
     /// above the pill when the page has no navbar.
-    func floatingButtonsClearance(webViewHeight: CGFloat) -> CGFloat {
-        guard webViewHeight > 0, let top = liftedBarTops[selectedID] else { return 100 }
-        // Pill top in viewport coords is vh - px + 20 (px = overlap +
-        // 20); buttons sit 16pt above the bar top (8 gap + 8 margin
-        // for px jitter).
-        return max(12, webViewHeight - chromeLiftPx - top + 36)
+    func floatingButtonsClearance() -> CGFloat {
+        max(12, liftedBarClearances[selectedID] ?? 100)
     }
 
     // MARK: Per-site zoom + print
@@ -1634,7 +1638,14 @@ final class BrowserSession: ObservableObject {
     /// and whenever the inset changes (applyScrollInsets), since a new
     /// document starts with no lift value.
     func pushBottomBarLift(to webView: WKWebView) {
-        webView.evaluateJavaScript("window.__mdmSetChromeBottom && window.__mdmSetChromeBottom(\(chromeLiftPx))", completionHandler: nil)
+        // Plant the value as a plain var FIRST: if the lift script is
+        // not installed yet, the guarded setter call below is a
+        // no-op and the value would otherwise be lost — the script
+        // reads window.__mdmChromeBottom on every pass, so planting
+        // it makes any later install pick the measured height up
+        // instead of defaulting to 0 and lifting nothing (YouTube
+        // report 2 Dec 2026: navbar left behind the pill on 1.0.50).
+        webView.evaluateJavaScript("window.__mdmChromeBottom = \(chromeLiftPx); window.__mdmSetChromeBottom && window.__mdmSetChromeBottom(\(chromeLiftPx));", completionHandler: nil)
     }
 
     /// Injects the bottom-bar lift script into a live document (the
@@ -1644,6 +1655,7 @@ final class BrowserSession: ObservableObject {
     /// never get the lift until a reload — this heals that on tab
     /// attach and on finished navigation.
     func installBottomBarLift(to webView: WKWebView) {
+        pushBottomBarLift(to: webView)
         webView.evaluateJavaScript(BrowserSession.bottomBarLiftScript, completionHandler: nil)
         pushBottomBarLift(to: webView)
     }
@@ -2353,11 +2365,11 @@ final class BrowserSession: ObservableObject {
   var LIFT_BOTTOM = 'data-mdm-lift-bottom';
   var RELEASE_VOTES = 'data-mdm-release-votes';
   var lastScrollAt = 0;
-  var lastPostedTop = null;
-  function postLiftGeometry(top) {
+  var lastPostedClearance = null;
+  function postLiftGeometry(clearance) {
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mdmLiftGeometry) {
-        window.webkit.messageHandlers.mdmLiftGeometry.postMessage({ top: top });
+        window.webkit.messageHandlers.mdmLiftGeometry.postMessage({ clearance: clearance });
       }
     } catch (e) {}
   }
@@ -3024,23 +3036,25 @@ final class BrowserSession: ObservableObject {
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
     hadBar = lifted.length > 0;
-    // Report the highest lifted BAR edge to native so the floating
-    // media/DevTools buttons hug the web navbar instead of floating
-    // mid-screen. Sheets and dialogs do not drive the buttons: a
-    // tall sheet's top would park them near the top of the screen.
-    // Hysteresis (>4px) keeps the buttons still while scrolling.
-    var topEdge = null;
+    // Report the buttons clearance to native, computed here in the
+    // page's own coordinate system: the pill top sits at vh - px +
+    // 20, and the buttons sit 16pt above the highest lifted bar top
+    // (8 gap + 8 margin for px jitter). Sheets and dialogs do not
+    // drive the buttons: a tall sheet's top would park them near
+    // the top of the screen. Hysteresis (>4px) keeps the buttons
+    // still while scrolling. The widest clearance wins (highest bar).
+    var clearance = null;
     for (var m = 0; m < lifted.length; m++) {
       var topEl = lifted[m];
       if (topEl.hasAttribute(LIFT_KIND_DIALOG) || topEl.hasAttribute(LIFT_KIND_SHEET)) continue;
-      var top = cssRect(topEl, z).top;
-      if (topEdge === null || top < topEdge) topEdge = top;
+      var c = (vh - px + 20) - cssRect(topEl, z).top + 16;
+      if (clearance === null || c > clearance) clearance = c;
     }
-    if (topEdge === null) {
-      if (lastPostedTop !== null) { lastPostedTop = null; postLiftGeometry(null); }
-    } else if (lastPostedTop === null || Math.abs(topEdge - lastPostedTop) > 4) {
-      lastPostedTop = topEdge;
-      postLiftGeometry(topEdge);
+    if (clearance === null) {
+      if (lastPostedClearance !== null) { lastPostedClearance = null; postLiftGeometry(null); }
+    } else if (lastPostedClearance === null || Math.abs(clearance - lastPostedClearance) > 4) {
+      lastPostedClearance = clearance;
+      postLiftGeometry(clearance);
     }
   }
   function schedule() {
@@ -3051,6 +3065,10 @@ final class BrowserSession: ObservableObject {
   }
   window.__mdmSetChromeBottom = function (px) {
     window.__mdmChromeBottom = px;
+    // A push means real geometry changed: drop the scroll hold so
+    // the next pass re-asserts from the fresh value immediately
+    // instead of freezing a stale lift mid-scroll.
+    lastScrollAt = 0;
     schedule();
   };
   function watch() {
@@ -4332,6 +4350,12 @@ struct BrowserWebView: UIViewRepresentable {
             session.autofillSilenced = false
             session.refreshCompatibility(for: webView)
             installDocumentStartExtensions(into: webView)
+            // Fresh document: drop the previous page's bar geometry
+            // and plant the lift script + current chrome height now,
+            // so the first paint already lifts from the measured
+            // value instead of the script default.
+            session.clearLiftGeometry(for: tabID)
+            session.installBottomBarLift(to: webView)
         }
 
         /// Evaluates document-start extensions directly in the new
@@ -4703,7 +4727,7 @@ struct BrowserWebView: UIViewRepresentable {
             }
             if message.name == "mdmLiftGeometry" {
                 guard let body = message.body as? [String: Any] else { return }
-                session.onLiftGeometryMessage(tabID: tabID, body: body)
+                Task { @MainActor in session.onLiftGeometryMessage(tabID: tabID, body: body) }
                 return
             }
             if message.name == "mdmLiveMedia" {
@@ -5173,7 +5197,7 @@ struct BrowserView: View {
                 }
                     }
                     .padding(.trailing, 4)
-                    .padding(.bottom, session.floatingButtonsClearance(webViewHeight: webViewFrame.height))
+                    .padding(.bottom, session.floatingButtonsClearance())
                 }
                 if let prompt = session.pendingSavePrompt {
                     saveLoginCard(prompt)
@@ -5596,8 +5620,10 @@ struct BrowserView: View {
             session.pushBottomBarLift(to: webView)
             return
         }
-        guard abs(session.bottomScrollInset - session.chromeLiftPx) > 0.5 else { return }
-        session.chromeLiftPx = session.bottomScrollInset
+        // No window yet (tab switch / early layout): keep the last
+        // measured lift. Adopting the scroll inset here would flap
+        // px — it is a different height — and freeze a wrong lift
+        // via the scroll hold, so push the current value unchanged.
         if let webView = session.webViews[id] {
             session.pushBottomBarLift(to: webView)
         }
