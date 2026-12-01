@@ -54,7 +54,14 @@ final class SpeedLimiter {
 /// ada pemiliknya di proses ini. Byte yang sudah tertulis di file
 /// segmen/.part tetap utuh dan dipakai lagi saat resume, yang
 /// menghitung ulang dari ukuran file di disk.
-final class BackgroundDownloadDelegate: NSObject, URLSessionDataDelegate {
+///
+/// WAJIB download task, bukan data task: sesi background HANYA
+/// mendukung download/upload task. Data task di sesi background
+/// diputus daemon sistem (NSURLErrorBackgroundSessionWasDisconnected
+/// -997, "Koneksi ke layanan transfer latar belakang hilang") dan
+/// itu membunuh semua segmen v1.0.18–1.0.20 begitu app
+/// di-background — persis isi log perangkat 1 Des 2026.
+final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
     static let shared = BackgroundDownloadDelegate()
 
     /// Keadaan satu task yang sedang berjalan. Class (bukan struct)
@@ -75,6 +82,9 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDataDelegate {
         var terminalError: Error?
         var terminalBytes: Int64?
         var finished = false
+        /// Total byte yang dilaporkan `didWriteData` sejauh ini;
+        /// dipakai menghitung delta per callback.
+        var lastTotalWritten: Int64 = 0
 
         init(fileHandle: FileHandle, onBytes: ((Int64) -> Void)?, limiter: SpeedLimiter?) {
             self.fileHandle = fileHandle
@@ -140,55 +150,70 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDataDelegate {
         }
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+    // Download task: daemon menulis ke file temp, lalu file temp
+    // disalin (streaming) ke file segmen di didFinishDownloadingTo.
+    // Progres/limiter dilaporkan dari didWriteData; byte yang
+    // benar-benar menempel dihitung dari hasil salinan, bukan dari
+    // sini — kalau task gagal, tidak ada byte yang menempel dan
+    // retry meminta ulang Range dari ukuran file di disk.
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         lock.lock()
-        let record = records[dataTask.taskIdentifier]
+        let record = records[downloadTask.taskIdentifier]
         lock.unlock()
         guard let record else {
-            // Tugas yatim: tidak ada pemilik di proses ini.
-            completionHandler(.cancel)
+            downloadTask.cancel()
             return
         }
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            MDMLog("[DL] SEGMENT status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
-            lock.lock()
-            record.responseError = NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
-            lock.unlock()
-            completionHandler(.cancel)
-            return
-        }
-        completionHandler(.allow)
+        var delta: Int64 = 0
+        lock.lock()
+        delta = totalBytesWritten - record.lastTotalWritten
+        record.lastTotalWritten = totalBytesWritten
+        lock.unlock()
+        guard delta > 0 else { return }
+        record.limiter?.throttle(bytes: Int(delta))
+        record.onBytes?(delta)
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         lock.lock()
-        let record = records[dataTask.taskIdentifier]
+        let record = records[downloadTask.taskIdentifier]
         lock.unlock()
-        guard let record else {
-            dataTask.cancel()
+        guard let record else { return }
+        // Respons non-2xx (mis. signed URL kedaluwarsa -> 403):
+        // jangan tempel apa pun; catat error HTTP-nya supaya
+        // didCompleteWithError memenangkannya atas error task
+        // (-999) seperti sebelumnya.
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            MDMLog("[DL] SEGMENT status=\(http.statusCode) mime=\(http.mimeType ?? "-")")
+            let responseError = NSError(domain: "MDMDownload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(http.statusCode)"])
+            try? record.fileHandle.close()
+            finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: responseError, bytes: 0)
             return
         }
-        // URLSession menyerikan callback per task, tapi kunci tulis
-        // per record menjaga seek+write tetap atomik apa pun antreannya.
+        // Salin file temp ke file segmen (append), streaming 1 MB
+        // per baca supaya RAM tidak menampung satu segmen utuh.
+        var copied: Int64 = 0
+        var copyError: Error?
         record.writeLock.lock()
         do {
+            let source = try FileHandle(forReadingFrom: location)
+            defer { try? source.close() }
             try record.fileHandle.seekToEnd()
-            try record.fileHandle.write(contentsOf: data)
+            while let chunk = try source.read(upToCount: 1 << 20), !chunk.isEmpty {
+                try record.fileHandle.write(contentsOf: chunk)
+                copied += Int64(chunk.count)
+            }
         } catch {
-            record.writeLock.unlock()
-            lock.lock()
-            record.responseError = error
-            lock.unlock()
-            dataTask.cancel()
-            return
+            copyError = error
         }
         record.writeLock.unlock()
-        lock.lock()
-        record.bytesWritten += Int64(data.count)
-        lock.unlock()
-        record.limiter?.throttle(bytes: data.count)
-        record.onBytes?(Int64(data.count))
+        try? record.fileHandle.close()
+        if let copyError {
+            finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: copyError, bytes: copied)
+        } else {
+            finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: nil, bytes: copied)
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -198,7 +223,7 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDataDelegate {
         guard let record else { return }
         try? record.fileHandle.close()
         // Error respons yang tercatat HARUS menang atas error task:
-        // saat didReceive membatalkan task untuk respons non-2xx
+        // saat didFinishDownloadingTo menolak respons non-2xx
         // (mis. signed URL googlevideo kedaluwarsa -> HTTP 403),
         // error task-nya hanya NSURLErrorCancelled (-999) yang
         // dibaca pemanggil sebagai "jeda pengguna" dan ditolak
@@ -424,8 +449,11 @@ enum DownloadEngine {
         return nil
     }
 
-    /// Streams one byte-range into `destination` (appending) over the
-    /// shared background session. Returns bytes written by THIS call.
+    /// Mengunduh satu byte-range ke `destination` (append) lewat
+    /// sesi background bersama, memakai DOWNLOAD task (daemon
+    /// menulis file temp, lalu disalin ke file segmen). Data task
+    /// dilarang di sesi background: daemon memutusnya (-997).
+    /// Mengembalikan byte yang ditempel ke file oleh panggilan ini.
     /// Pause/cancel membatalkan task-nya langsung (bukan sesinya,
     /// karena sesi dipakai bersama): `withTaskCancellationHandler`
     /// memanggil `task.cancel()`, delegate menyelesaikan
@@ -439,7 +467,7 @@ enum DownloadEngine {
         let handle = try FileHandle(forWritingTo: destination)
         let session = BackgroundDownloadSession.session(settings: settings)
         let req = makeRequest(url: url, settings: settings, referer: referer, range: range)
-        let task = session.dataTask(with: req)
+        let task = session.downloadTask(with: req)
         // Kunci tugas untuk log/adopsi: tugas tanpa record (yatim
         // dari peluncuran sebelumnya) dibatalkan delegate saat
         // callback-nya tiba.
