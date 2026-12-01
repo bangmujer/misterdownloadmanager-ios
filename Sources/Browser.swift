@@ -2,6 +2,7 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
+import NaturalLanguage
 import Translation
 
 // MARK: - Browser, ad-block, tab groups & "Ask AI"
@@ -4194,18 +4195,26 @@ final class BrowserSession: ObservableObject {
     }
 
     /// On-device page translation via Apple's Translation framework
-    /// (iOS 17.4+). The system downloads the language models once;
-    /// translation then runs fully on device. The source language
-    /// is auto-detected; the session is reused while the target
-    /// language stays the same.
-    @available(iOS 17.4, *)
+    /// (iOS 18+). The source language is detected on device with
+    /// NaturalLanguage because the direct TranslationSession
+    /// initializer requires a known, already-installed source
+    /// language; the session is reused while the (source, target)
+    /// pair stays the same.
+    @available(iOS 18.0, *)
     final class PageTranslator {
+        enum Failure: Error { case sourceNotDetected }
+
         private var session: TranslationSession?
+        private var sessionSource: Locale.Language?
         private var sessionTarget: Locale.Language?
 
         func translate(texts: [String], to target: Locale.Language) async throws -> [String] {
-            if session == nil || sessionTarget != target {
-                session = TranslationSession(configuration: TranslationSession.Configuration(source: nil, target: target))
+            guard let source = Self.detectSourceLanguage(from: texts) else {
+                throw Failure.sourceNotDetected
+            }
+            if session == nil || sessionSource != source || sessionTarget != target {
+                session = try TranslationSession(installedSource: source, target: target)
+                sessionSource = source
                 sessionTarget = target
             }
             guard let session else { return texts }
@@ -4226,6 +4235,16 @@ final class BrowserSession: ObservableObject {
                 out.append(contentsOf: translated)
             }
             return out
+        }
+
+        private static func detectSourceLanguage(from texts: [String]) -> Locale.Language? {
+            let sample = texts.prefix(24).joined(separator: " ")
+            let trimmed = sample.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(String(trimmed.prefix(4000)))
+            guard let language = recognizer.dominantLanguage else { return nil }
+            return Locale.Language(identifier: language.rawValue)
         }
     }
 
@@ -5099,7 +5118,7 @@ struct BrowserView: View {
         if translatedTab == tab?.id {
             tools.append(MenuGridItem(label: "Tampilkan halaman asli", systemImage: "arrow.uturn.backward") { showOriginalPage() })
         } else {
-            if #available(iOS 17.4, *) {
+            if #available(iOS 18.0, *) {
                 tools.append(MenuGridItem(label: "Terjemahkan halaman", systemImage: "translate", isEnabled: !isStart) { showingTranslate = true })
             }
         }
@@ -6122,8 +6141,8 @@ struct BrowserView: View {
     }
 
     private func openTranslate(lang: String, name: String) {
-        guard #available(iOS 17.4, *) else {
-            capturedNotice = "Terjemahan Apple membutuhkan iOS 17.4 atau lebih baru."
+        guard #available(iOS 18.0, *) else {
+            capturedNotice = "Terjemahan Apple membutuhkan iOS 18 atau lebih baru."
             return
         }
         capturedNotice = "Menyiapkan terjemahan ke \(name)…"
@@ -6140,14 +6159,14 @@ struct BrowserView: View {
                 return
             }
             Task { @MainActor in
-                if #available(iOS 17.4, *) {
+                if #available(iOS 18.0, *) {
                     await self.runAppleTranslation(texts: texts, lang: lang, name: name)
                 }
             }
         }
     }
 
-    @available(iOS 17.4, *)
+    @available(iOS 18.0, *)
     private func runAppleTranslation(texts: [String], lang: String, name: String) async {
         do {
             let target = Locale.Language(identifier: Self.appleLocaleIdentifier(for: lang))
@@ -6162,7 +6181,11 @@ struct BrowserView: View {
             }
         } catch {
             await MainActor.run {
-                self.capturedNotice = "Terjemahan gagal disiapkan (model bahasa mungkin belum terunduh — coba lagi saat online)."
+                if error is BrowserSession.PageTranslator.Failure {
+                    self.capturedNotice = "Bahasa halaman tidak terdeteksi, terjemahan tidak bisa dimulai."
+                } else {
+                    self.capturedNotice = "Terjemahan gagal disiapkan (model bahasa mungkin belum terunduh — coba lagi saat online)."
+                }
             }
         }
     }
@@ -7861,7 +7884,7 @@ struct TranslateView: View {
                     }
                 }
                 Section {
-                    Text("Halaman diterjemahkan di perangkat dengan Apple Translation — tanpa logo, tanpa server, dan tetap bisa dipakai luring setelah model bahasa terunduh. URL-nya tetap sama. Muat ulang halaman untuk kembali ke bahasa aslinya. Sebagian halaman yang sangat interaktif mungkin hanya terterjemah sebagian. Membutuhkan iOS 17.4 atau lebih baru.")
+                    Text("Halaman diterjemahkan di perangkat dengan Apple Translation — tanpa logo, tanpa server, dan tetap bisa dipakai luring setelah model bahasa terunduh. URL-nya tetap sama. Muat ulang halaman untuk kembali ke bahasa aslinya. Sebagian halaman yang sangat interaktif mungkin hanya terterjemah sebagian. Membutuhkan iOS 18 atau lebih baru.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
