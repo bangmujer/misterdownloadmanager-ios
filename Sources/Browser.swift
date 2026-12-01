@@ -1614,7 +1614,11 @@ final class BrowserSession: ObservableObject {
         } else if let d = body["clearance"] as? Double {
             liftedBarClearances[tabID] = CGFloat(d)
         } else {
-            liftedBarClearances.removeValue(forKey: tabID)
+            // Explicit "no bar" report from the script: buttons hug
+            // the pill (12pt). This is distinct from "no message
+            // yet" (key absent -> 100pt safe default until the
+            // script reports on a fresh document).
+            liftedBarClearances[tabID] = 12
         }
     }
 
@@ -2453,6 +2457,7 @@ final class BrowserSession: ObservableObject {
   var RELEASE_VOTES = 'data-mdm-release-votes';
   var lastScrollAt = 0;
   var lastPostedClearance = null;
+  var noBarPosted = false;
   function postLiftGeometry(clearance) {
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mdmLiftGeometry) {
@@ -3179,17 +3184,21 @@ final class BrowserSession: ObservableObject {
       // Anchor on the bottom-most content row (the nav strip
       // itself), not the element box or the whole content span: a
       // tall bottom container parked the buttons mid-screen on
-      // v1.0.59. The buttons hug the strip, 16pt above its top
-      // edge, and no clearance may exceed 120pt — a stale or
+      // v1.0.59. The buttons hug the strip, 8pt above its top
+      // edge, and no clearance may exceed 104pt — a stale or
       // mismeasured value can never park them mid-screen again.
       var anchorTop = anchorTopForButtons(topEl, z, tr);
-      var c = pillTop - anchorTop + 16;
-      if (c > 120) c = 120;
+      var c = pillTop - anchorTop + 8;
+      if (c > 104) c = 104;
       if (clearance === null || c > clearance) clearance = c;
     }
     if (clearance === null) {
-      if (lastPostedClearance !== null) { lastPostedClearance = null; postLiftGeometry(null); }
+      // Report "no bar" explicitly, including on pages that never
+      // had one (GitHub): otherwise native never hears anything and
+      // the buttons stay at the 100pt pre-report default forever.
+      if (lastPostedClearance !== null || !noBarPosted) { lastPostedClearance = null; noBarPosted = true; postLiftGeometry(null); }
     } else if (lastPostedClearance === null || Math.abs(clearance - lastPostedClearance) > 4) {
+      noBarPosted = false;
       lastPostedClearance = clearance;
       postLiftGeometry(clearance);
     }
