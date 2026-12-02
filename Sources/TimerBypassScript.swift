@@ -24,10 +24,14 @@ import Foundation
 
 extension BrowserSession {
 
-    /// Timer bypass terpadu (v1.0.70): jam virtual 50x (v1.0.69) +
+    /// Timer bypass terpadu (v1.0.71): jam virtual 50x (v1.0.69) +
     /// Universal JS:Void & Timer Link Resolver v1.1.0 (Ruslim).
     /// Satu IIFE, satu tangkapan native, satu wrapper timer — lihat
     /// README-TERAPKAN.md untuk alasan desain & konflik yang diselesaikan.
+    /// v1.0.71: healWraps (pulihkan wrapper kalau halaman restore
+    /// native), stand-down cooldown 10 detik, episodeDone butuh 3x
+    /// scan kosong — perbaikan laporan "kadang jalan kadang tidak,
+    /// reload baru jalan lagi" (2026-12-02).
     static func timerBypassScript(mode: TimerBypassMode, autoGetLink: Bool = false) -> String {
         return #"""
         (function () {
@@ -89,6 +93,8 @@ extension BrowserSession {
           function isArmed() { return !stoodDown && nativeDateNow() < armedUntil; }
           var episodeStart = 0;
           var stoodDown = false;
+          var stoodDownAt = 0; // v1.0.71: kapan stand-down terjadi (untuk cooldown)
+          var emptyScans = 0; // v1.0.71: scan kosong beruntun (episodeDone butuh 3x)
           // --- State episode + auto-klik Get Link (revisi 2026-12-02) ---
           // episodeActive: user sudah tap tombol download / countdown gated
           // terlihat di halaman ini. episodeDone: timer sudah selesai dilewati
@@ -104,6 +110,8 @@ extension BrowserSession {
             armedUntil = nativeDateNow() + ARM_WINDOW;
             episodeStart = 0;
             stoodDown = false;
+            stoodDownAt = 0;
+            emptyScans = 0;
             episodeActive = true;
             episodeDone = false;
             getLinkClicked = false;
@@ -138,8 +146,29 @@ extension BrowserSession {
               return native.apply(window, [fn, d].concat(args));
             };
           }
-          window.setTimeout = wrap(nativeSetTimeout, false);
-          window.setInterval = wrap(nativeSetInterval, true);
+          var wrappedSetTimeout = null;
+          var wrappedSetInterval = null;
+          function installWraps() {
+            wrappedSetTimeout = wrap(nativeSetTimeout, false);
+            wrappedSetInterval = wrap(nativeSetInterval, true);
+            window.setTimeout = wrappedSetTimeout;
+            window.setInterval = wrappedSetInterval;
+          }
+          installWraps();
+          // v1.0.71 — heal: kalau halaman mengembalikan timer/Date asli
+          // (inject telat, navigasi lunak, atau situs restore native),
+          // pasang lagi wrapper-nya. Dipanggil tiap scan (500 ms) — tanpa
+          // reload halaman. Guard identitas mencegah double-wrap.
+          function healWraps() {
+            try {
+              if (window.setTimeout !== wrappedSetTimeout || window.setInterval !== wrappedSetInterval) {
+                if (window.setTimeout !== wrappedSetTimeout) nativeSetTimeout = window.setTimeout.bind(window);
+                if (window.setInterval !== wrappedSetInterval) nativeSetInterval = window.setInterval.bind(window);
+                installWraps();
+              }
+              if (typeof PatchedDate === 'function' && window.Date !== PatchedDate) window.Date = PatchedDate;
+            } catch (e) {}
+          }
           // GM_setClipboard sengaja NO-OP: tidak ada bridge clipboard (keputusan
           // Ruslim 2026-12-02 — tidak ada panel, tidak ada salin link). Shim ini
           // hanya supaya userscript/halaman lain yang memanggilnya tidak crash.
@@ -276,7 +305,16 @@ extension BrowserSession {
             if (window.__mdmTimerFrozen) { deactivateClock(); return; }
             try {
               if (!document.body) return;
+              healWraps(); // v1.0.71: pulihkan wrapper kalau halaman restore native
               var now = nativeDateNow();
+              // v1.0.71: stand-down tidak mengunci selamanya. Setelah cooldown
+              // 10 detik, scan boleh re-arm — timer tahap kedua / situs yang
+              // sempat dikira server-enforced bisa jalan lagi tanpa reload.
+              if (stoodDown && now - stoodDownAt > 10000) {
+                stoodDown = false;
+                stoodDownAt = 0;
+                episodeStart = 0;
+              }
               var gatedSeen = false;
               var els = document.querySelectorAll('a, button, input[type="button"], input[type="submit"]');
               for (var i = 0; i < els.length; i++) {
@@ -300,6 +338,7 @@ extension BrowserSession {
                 activateClock();
                 if (now - episodeStart > SERVER_WAIT_CAP) {
                   stoodDown = true;
+                  stoodDownAt = now; // v1.0.71: catat waktu stand-down (cooldown)
                   episodeStart = 0;
                   deactivateClock();
                   // Server-enforced: timer tidak akan habis sendiri, tapi kalau
@@ -312,12 +351,14 @@ extension BrowserSession {
               }
               if (!gatedSeen) {
                 episodeStart = 0;
+                emptyScans++;
                 if (clockActive && now >= armedUntil) deactivateClock();
-                // Tidak ada lagi tombol download yang terkunci + countdown terlihat:
-                // episode timer dianggap selesai — mulai jendela 60 detik untuk
-                // menemukan tombol Get Link (diketuk manual oleh Ruslim, atau
-                // diklik otomatis hanya kalau toggle auto-klik nyala).
-                if (episodeActive && !episodeDone) markEpisodeDone(now);
+                // v1.0.71: episodeDone baru setelah 3x scan kosong beruntun
+                // (~1,5 detik) — re-render DOM sesaat antar tahap countdown
+                // tidak lagi mematikan jam virtual.
+                if (episodeActive && !episodeDone && emptyScans >= 3) markEpisodeDone(now);
+              } else {
+                emptyScans = 0;
               }
               if (episodeDone) tryClickGetLink(now);
             } catch (e) {}
