@@ -3542,6 +3542,10 @@ final class BrowserSession: ObservableObject {
     /// stands down for that episode so the page proceeds with normal
     /// timing instead of being hammered. It cannot beat
     /// human-verification gates like Cloudflare.
+    /// Experimental (v1.0.69): while armed, page code also sees a
+    /// virtual clock running 50x faster, so wall-clock-deadline
+    /// countdowns expire quickly; the native clock returns when the
+    /// episode ends or stands down.
     static let timerBypassScript = """
     (function() {
       if (window.__mdmTimerBypass) return;
@@ -3551,6 +3555,57 @@ final class BrowserSession: ObservableObject {
       var SERVER_WAIT_CAP = 15000;
       var nativeSetTimeout = window.setTimeout.bind(window);
       var nativeSetInterval = window.setInterval.bind(window);
+      // Virtual clock (experimental, episode-scoped): deadline-based
+      // countdowns recompute `deadline - Date.now()`, so scaling
+      // setTimeout/setInterval cannot shorten them. While an episode
+      // is armed, page code sees a clock running SPEED times faster;
+      // this script's own bookkeeping always uses the captured
+      // natives below, never the patched clock. When the episode
+      // ends or stands down, the native clock is restored.
+      var nativeDateNow = Date.now;
+      var NativeDate = window.Date;
+      var nativePerfNow = null;
+      try { nativePerfNow = performance.now.bind(performance); } catch (e) {}
+      var timeOriginMs = 0;
+      try { timeOriginMs = nativeDateNow() - nativePerfNow(); } catch (e) {}
+      var clockActive = false;
+      var clockBase = 0;
+      var virtualBase = 0;
+      function virtualNow() {
+        if (!clockActive) return nativeDateNow();
+        return virtualBase + (nativeDateNow() - clockBase) * SPEED;
+      }
+      function activateClock() {
+        if (clockActive) return;
+        clockBase = nativeDateNow();
+        virtualBase = clockBase;
+        clockActive = true;
+      }
+      function deactivateClock() {
+        clockActive = false;
+      }
+      try {
+        var PatchedDate = function() {
+          var args = Array.prototype.slice.call(arguments);
+          if (!(this instanceof PatchedDate)) {
+            return new NativeDate(virtualNow()).toString();
+          }
+          if (args.length === 0) return new NativeDate(virtualNow());
+          var Bound = Function.prototype.bind.apply(NativeDate, [null].concat(args));
+          return new Bound();
+        };
+        PatchedDate.prototype = NativeDate.prototype;
+        PatchedDate.now = function() { return virtualNow(); };
+        PatchedDate.parse = NativeDate.parse;
+        PatchedDate.UTC = NativeDate.UTC;
+        window.Date = PatchedDate;
+      } catch (e) {}
+      try {
+        performance.now = function() {
+          if (!clockActive || !nativePerfNow) return nativePerfNow();
+          return virtualNow() - timeOriginMs;
+        };
+      } catch (e) {}
       // Scaling is ARMED only while a download countdown is plausibly
       // running. Otherwise page timers run at native speed, so
       // ordinary pages are untouched. A countdown that stays gated
@@ -3567,7 +3622,7 @@ final class BrowserSession: ObservableObject {
       var armedUntil = 0;
       var episodeStart = 0;
       var stoodDown = false;
-      function isArmed() { return !stoodDown && Date.now() < armedUntil; }
+      function isArmed() { return !stoodDown && nativeDateNow() < armedUntil; }
       function scaleDelay(d) {
         d = Number(d) || 0;
         if (d <= 0) return d;
@@ -3622,16 +3677,17 @@ final class BrowserSession: ObservableObject {
         var href = '';
         try { href = el.getAttribute('href') || ''; } catch (e) {}
         if (DOWNLOAD_RE.test(text) || href.trim().indexOf('javascript:') === 0) {
-          armedUntil = Date.now() + ARM_WINDOW;
+          armedUntil = nativeDateNow() + ARM_WINDOW;
           episodeStart = 0;
           stoodDown = false;
+          activateClock();
         }
       }, true);
       function scan() {
-        if (window.__mdmTimerFrozen) return;
+        if (window.__mdmTimerFrozen) { deactivateClock(); return; }
         try {
           if (!document.body) return;
-          var now = Date.now();
+          var now = nativeDateNow();
           var gatedSeen = false;
           var els = document.querySelectorAll('a, button, input[type="button"], input[type="submit"]');
           for (var i = 0; i < els.length; i++) {
@@ -3647,14 +3703,16 @@ final class BrowserSession: ObservableObject {
             if (stoodDown) continue;
             if (!episodeStart) episodeStart = now;
             armedUntil = now + ARM_WINDOW;
+            activateClock();
             if (now - episodeStart > SERVER_WAIT_CAP) {
               stoodDown = true;
               episodeStart = 0;
+              deactivateClock();
               continue;
             }
             enable(el);
           }
-          if (!gatedSeen) episodeStart = 0;
+          if (!gatedSeen) { episodeStart = 0; if (clockActive && now >= armedUntil) deactivateClock(); }
         } catch (e) {}
       }
       nativeSetInterval(scan, 500);
