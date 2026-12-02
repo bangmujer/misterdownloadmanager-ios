@@ -3654,7 +3654,6 @@ final class BrowserSession: ObservableObject {
       }
     })()
     """
-    """
 
     /// Freeze timers, per site (opt-in, document start, before page
     /// scripts run): on a listed host, setTimeout/setInterval are
