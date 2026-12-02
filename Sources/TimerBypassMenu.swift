@@ -118,7 +118,7 @@ struct TimerBypassMenuView: View {
             }
 
             Section("Mode") {
-                ForEach(TimerBypassMode.allCases) { mode in
+                ForEach(TimerBypassMode.allCases, id: \.self) { mode in
                     Button {
                         modeBinding.wrappedValue = mode
                     } label: {
