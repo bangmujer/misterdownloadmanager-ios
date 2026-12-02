@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.73 — go to link fix (unsigned)
+name: MDM iOS IPA v1.0.75 — all-sites fix (unsigned)
 
 on:
   workflow_dispatch:
