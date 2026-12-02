@@ -328,18 +328,83 @@ final class PoTokenWebViewRunner {
         _ = try? await evaluate("document.readyState")
     }
 
-    /// Langkah 2: evaluate the interpreter script as-is, then verify
-    /// `window[globalName]` exists and has method `a`.
+    /// The global name the interpreter actually registered under.
+    /// Usually the challenge's `globalName`; the shape probe below
+    /// can find a different one when the challenge's name is stale.
+    private var vmGlobalName: String?
+
+    /// Langkah 2: run the interpreter, then verify a VM object with
+    /// method `a` is reachable on `window`.
+    ///
+    /// The interpreter was written to run as a classic `<script>`:
+    /// it reads `this`/`self` and `document.currentScript` semantics.
+    /// Evaluating it through `callAsyncJavaScript` left
+    /// `window[globalName]` undefined on device (no throw, the check
+    /// just came back false) even though the same challenge works as
+    /// a plain script in a JS runtime, so the script is now injected
+    /// as a real `<script>` element first; the direct evaluation is
+    /// kept as a second attempt. When the challenge's global name
+    /// does not resolve, the page is probed for the VM by shape
+    /// instead (an object with a function `a` and a numeric `m`).
     func loadInterpreter(_ challenge: BotGuardChallenge) async throws {
         try await step(.vmUnavailable(step: "Langkah 2 (runtime)")) {
-            let global = jsStringLiteral(challenge.globalName)
-            let script = challenge.interpreterJavascript
-                + "\n; (typeof window[\(global)] !== 'undefined' && typeof window[\(global)].a === 'function')"
-            let value = try await self.evaluate(script)
-            guard (value as? Bool) == true else {
-                throw PoTokenError.vmUnavailable(step: "Langkah 2 (runtime)")
+            MDMLog("[PO] interpreter len=\(challenge.interpreterJavascript.count) dariUrl=\(challenge.interpreterUrl != nil)")
+            if let found = try await self.probeInterpreter(challenge: challenge) {
+                self.vmGlobalName = found
+                return
             }
+            throw PoTokenError.vmUnavailable(step: "Langkah 2 (runtime)")
         }
+    }
+
+    /// Tries, in order: script-tag injection, direct evaluation,
+    /// then a shape probe for the VM under any global name. Returns
+    /// the global name the VM was found under, or nil. Every attempt
+    /// logs only a shape-only verdict — never script content.
+    private func probeInterpreter(challenge: BotGuardChallenge) async throws -> String? {
+        let global = challenge.globalName
+        let globalLit = jsStringLiteral(global)
+        // 1) Classic <script> element — the interpreter's native habitat.
+        let viaTag = """
+        (async () => {
+          try {
+            const s = document.createElement('script');
+            s.textContent = \(jsStringLiteral(challenge.interpreterJavascript));
+            document.head.appendChild(s);
+            s.remove();
+          } catch (e) { return 'inject-threw'; }
+          const vm = window[\(globalLit)];
+          if (!vm) return 'no-global';
+          if (typeof vm.a !== 'function') return 'no-a';
+          return 'ok';
+        })()
+        """
+        let tagResult = (try? await self.evaluate(viaTag)) as? String ?? "eval-nil"
+        MDMLog("[PO] interpreter via script-tag: \(tagResult)")
+        if tagResult == "ok" { return global }
+        // 2) Direct evaluation, the previous method.
+        let viaEval = challenge.interpreterJavascript
+            + "\n; (typeof window[\(globalLit)] !== 'undefined' && typeof window[\(globalLit)].a === 'function')"
+        if (try? await self.evaluate(viaEval)) as? Bool == true { return global }
+        MDMLog("[PO] interpreter via eval: gagal")
+        // 3) Shape probe: any window property shaped like the VM
+        // ({m: number, a: function}) — covers a stale globalName.
+        let shapeProbe = """
+        (() => {
+          for (const k of Object.keys(window)) {
+            try {
+              const v = window[k];
+              if (v && typeof v === 'object' && typeof v.a === 'function' && typeof v.m === 'number') return k;
+            } catch (e) {}
+          }
+          return '';
+        })()
+        """
+        if let found = (try? await self.evaluate(shapeProbe)) as? String, !found.isEmpty {
+            MDMLog("[PO] vm ditemukan di global lain len=\(found.count)")
+            return found
+        }
+        return nil
     }
 
     /// Langkah 3: `vm.a(program, ...)`; keeps the snapshot function
@@ -348,7 +413,7 @@ final class PoTokenWebViewRunner {
     func loadProgram(_ challenge: BotGuardChallenge) async throws {
         try await step(.vmUnavailable(step: "Langkah 3 (load program)")) {
             let program = jsStringLiteral(challenge.program)
-            let global = jsStringLiteral(challenge.globalName)
+            let global = jsStringLiteral(self.vmGlobalName ?? challenge.globalName)
             let script = """
             (async () => {
               const vm = window[\(global)];

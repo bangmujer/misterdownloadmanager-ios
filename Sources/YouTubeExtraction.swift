@@ -28,6 +28,14 @@ import YouTubeKit
 /// request is installed through YouTubeKit's own
 /// `YouTubeModel.customHeaders` override for
 /// `.videoInfosWithDownloadFormats`.
+///
+/// v1.0.77: on a real phone YouTube bot-gates the VISIONOS request
+/// for some videos (the fetch itself throws, code 1, while the
+/// stock IOS fetch on the same video succeeds), so the request now
+/// also carries the watch page's `visitorData` as
+/// `X-Goog-Visitor-Id` — the session the watch page just assigned.
+/// The fetch error log now prints the error itself, not just its
+/// code, so the next device round names the rejection.
 enum YouTubeExtraction {
 
     static func videoID(from url: URL) -> String? {
@@ -96,6 +104,16 @@ enum YouTubeExtraction {
             }
             let video = YTVideo(videoId: videoID)
             let pre = try await video.fetchStreamingInfosThrowing(youtubeModel: model, useCookies: nil)
+            if visionOS, let visitorData = pre.visitorData, !visitorData.isEmpty {
+                // The VISIONOS request is bot-gated without a visitor
+                // ID on some videos/devices (device round v1.0.76: the
+                // VISIONOS fetch threw while the stock IOS fetch on
+                // the same video succeeded). Send the visitorData the
+                // watch page just assigned to this session, the way a
+                // real client does — YouTubeKit forwards
+                // model.visitorData as the X-Goog-Visitor-Id header.
+                model.visitorData = visitorData
+            }
             guard let player = pre.player else {
                 MDMLog("[YT] fetch no-player videoID=\(videoID) visionOS=\(visionOS)")
                 return nil
@@ -105,7 +123,7 @@ enum YouTubeExtraction {
             MDMLog("[YT] fetch ok videoID=\(videoID) visionOS=\(visionOS) formats=\(result.downloadFormats.count + result.defaultFormats.count)")
             return result
         } catch {
-            MDMLog("[YT] fetch error code=\((error as NSError).code) videoID=\(videoID) visionOS=\(visionOS)")
+            MDMLog("[YT] fetch error code=\((error as NSError).code) err=\(error) videoID=\(videoID) visionOS=\(visionOS)")
             return nil
         }
     }
