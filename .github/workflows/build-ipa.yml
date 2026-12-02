@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.76 — youtube visionos fix (unsigned)
+name: MDM iOS IPA v1.0.77 — po-token attestation fix (unsigned)
 
 on:
   workflow_dispatch:
