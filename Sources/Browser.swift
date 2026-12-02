@@ -3722,14 +3722,23 @@ final class BrowserSession: ObservableObject {
             var node = top, isAncestor = false;
             while (node) { if (node === el) { isAncestor = true; break; } node = node.parentElement; }
             if (isAncestor) continue;
+            // Never kill a dialog/modal layer: GitHub's Primer
+            // dialog (a native <dialog> whose class carries
+            // "Overlay") was pointer-events-none'd here the moment
+            // it covered a download button, leaving the whole
+            // dialog visible but untappable (taps fell through to
+            // <html>). Modals are UI, never ad overlays.
+            if (top.closest && top.closest('dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]')) continue;
             var cls = (top.id || '') + ' ' + (top.className || '');
             // Only kill the covering element when it actually looks
             // like an ad overlay. The old textless-element branch
             // permanently disabled taps on ANY transparent layer
             // covering a button (loading veils, thumbnail frames,
             // sticky layers) — taps that randomly stopped working
-            // depending on scroll position.
-            if (/ad|ads|promo|banner|overlay|popup|affiliate/i.test(cls)) {
+            // depending on scroll position. Bare "overlay" is not
+            // ad evidence on its own (legit UI layers use it) and
+            // stays out of the pattern.
+            if (/ad|ads|promo|banner|popup|affiliate/i.test(cls)) {
               top.style.pointerEvents = 'none';
             }
           }
