@@ -3661,6 +3661,8 @@ final class BrowserSession: ObservableObject {
     /// showed the button covered by an overlay whose click opened a
     /// Shopee affiliate popup while the real download never started).
     /// Same-host popups and ordinary tapped links are untouched.
+    /// Trigger hrefs (javascript:, data:, ...) are never intercepted:
+    /// the page's own click handler is the behaviour there.
     static let redirectBlockScript = """
     (function() {
       if (window.__mdmNoRedirect) return;
@@ -3690,6 +3692,16 @@ final class BrowserSession: ObservableObject {
         if (!href || href.charAt(0) === '#') return;
         var u = resolve(href);
         if (!u) return;
+        // Trigger hrefs are not destinations: a javascript: (or
+        // data:/mailto:/tel:) anchor is a BUTTON whose page handler
+        // IS the behaviour -- countdown download buttons use
+        // href="javascript:void(0)" and start their timer in the
+        // click handler. Taking over here (preventDefault +
+        // stopImmediatePropagation) kills that handler, and
+        // location.assign() of a javascript: URL goes nowhere, so
+        // the tap looks completely dead. Only http(s) hrefs are
+        // ever taken over, on every site.
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
         var text = a.innerText || '';
         var isDownload = isFileURL(u) || /\\/download\\//i.test(u.pathname) ||
           a.hasAttribute('download') || /download|unduh/i.test(text);
