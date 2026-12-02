@@ -6,9 +6,28 @@ import YouTubeKit
 /// player JavaScript, and deciphers signatureCipher URLs plus the
 /// throttling `n` parameter in Swift (JavaScriptCore). Its rows need
 /// NO playback first, unlike the player-sniffer sources — but they
-/// can still fail (e.g. a PO-token demand for the client), so the
-/// sniffer and deep-scan rows stay as fallbacks and all sources
-/// merge by URL. Failures are silent: no rows, no error UI.
+/// can still fail, so the sniffer and deep-scan rows stay as
+/// fallbacks and all sources merge by URL. Failures are silent: no
+/// rows, no error UI.
+///
+/// PO-token fix (v1.0.76): YouTubeKit's stock player request uses
+/// the IOS client, and since Aug 2026 Google Video only serves the
+/// first ~1 MB of those stream URLs — later ranged chunks come back
+/// HTTP 403 because the URLs need a GVS proof-of-possession token,
+/// which only the official YouTube app can mint (iOSGuard). Rather
+/// than minting a token, the player request is now sent as the
+/// VISIONOS client (the values yt-dlp ships: clientName VISIONOS
+/// 1.02, RealityDevice17,1, client id 101), whose URLs Google Video
+/// serves whole, with no token and no `n` parameter — verified from
+/// the shell: ranges at byte 0 and at byte 2,000,000 both return
+/// HTTP 206, where the IOS URLs return 206 then 403. VISIONOS
+/// refuses "made for kids" videos (LOGIN_REQUIRED, zero formats),
+/// so a format-less VISIONOS answer falls back to the stock IOS
+/// request — same behaviour as before, 403 included. No token is
+/// minted anywhere and no YouTubeKit code is changed: the VISIONOS
+/// request is installed through YouTubeKit's own
+/// `YouTubeModel.customHeaders` override for
+/// `.videoInfosWithDownloadFormats`.
 enum YouTubeExtraction {
 
     static func videoID(from url: URL) -> String? {
@@ -54,22 +73,103 @@ enum YouTubeExtraction {
         return nil
     }
 
+    /// VISIONOS first (token-exempt URLs), stock IOS request as the
+    /// fallback when VISIONOS returns no usable format.
     private static func fetchDeciphered(videoID: String) async -> VideoInfosWithDownloadFormatsResponse? {
+        if let result = await fetchDeciphered(videoID: videoID, visionOS: true),
+           hasUsableURL(result) {
+            return result
+        }
+        return await fetchDeciphered(videoID: videoID, visionOS: false)
+    }
+
+    private static func hasUsableURL(_ result: VideoInfosWithDownloadFormatsResponse) -> Bool {
+        result.downloadFormats.contains { $0.url != nil } ||
+        result.defaultFormats.contains { $0.url != nil }
+    }
+
+    private static func fetchDeciphered(videoID: String, visionOS: Bool) async -> VideoInfosWithDownloadFormatsResponse? {
         do {
             let model = YouTubeModel()
+            if visionOS {
+                model.customHeaders[.videoInfosWithDownloadFormats] = visionOSPlayerHeaders(model: model)
+            }
             let video = YTVideo(videoId: videoID)
             let pre = try await video.fetchStreamingInfosThrowing(youtubeModel: model, useCookies: nil)
             guard let player = pre.player else {
-                MDMLog("[YT] fetch no-player videoID=\(videoID)")
+                MDMLog("[YT] fetch no-player videoID=\(videoID) visionOS=\(visionOS)")
                 return nil
             }
             var result = try await video.fetchStreamingInfosWithDownloadFormatsThrowing(youtubeModel: model, useCookies: nil)
             try result.deciphersURLs(player: player)
+            MDMLog("[YT] fetch ok videoID=\(videoID) visionOS=\(visionOS) formats=\(result.downloadFormats.count + result.defaultFormats.count)")
             return result
         } catch {
-            MDMLog("[YT] fetch error code=\((error as NSError).code) videoID=\(videoID)")
+            MDMLog("[YT] fetch error code=\((error as NSError).code) videoID=\(videoID) visionOS=\(visionOS)")
             return nil
         }
+    }
+
+    /// Player request as the VISIONOS InnerTube client (client id
+    /// 101): same endpoint, method and shape as YouTubeKit's stock
+    /// IOS request in `YouTubeModel.getFormatAdaptatives()`, only the
+    /// client block, User-Agent and client headers change. Values
+    /// match yt-dlp's `visionos` client (Dec 2026).
+    private static func visionOSPlayerHeaders(model: YouTubeModel) -> HeadersList {
+        HeadersList(
+            url: URL(string: "https://www.youtube.com/youtubei/v1/player")!,
+            method: .POST,
+            headers: [
+                .init(name: "Accept", content: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+                .init(name: "Accept-Encoding", content: "gzip, deflate, br"),
+                .init(name: "Host", content: "www.youtube.com"),
+                .init(name: "User-Agent", content: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"),
+                .init(name: "Accept-Language", content: "\(model.selectedLocale);q=0.9"),
+                .init(name: "Origin", content: "https://www.youtube.com/"),
+                .init(name: "Referer", content: "https://www.youtube.com/"),
+                .init(name: "Content-Type", content: "application/json"),
+                .init(name: "X-Origin", content: "https://www.youtube.com"),
+                .init(name: "X-Youtube-Client-Name", content: "101"),
+                .init(name: "X-Youtube-Client-Version", content: "1.02"),
+            ],
+            customHeaders: [
+                "X-Goog-Visitor-Id": .visitorData
+            ],
+            addQueryAfterParts: [
+                .init(index: 0, encode: false, content: .query)
+            ],
+            httpBody: [
+                #"""
+                {
+                  "contentCheckOk": true,
+                  "context": {
+                    "client": {
+                      "clientName": "VISIONOS",
+                      "clientVersion": "1.02",
+                      "deviceMake": "Apple",
+                      "deviceModel": "RealityDevice17,1",
+                      "hl": "\#(model.selectedLocaleLanguageCode)",
+                      "osName": "visionOS",
+                      "osVersion": "26.5.23O471",
+                      "timeZone": "UTC",
+                      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                      "utcOffsetMinutes": 0
+                    }
+                  },
+                  "playbackContext": {
+                    "contentPlaybackContext": {
+                      "html5Preference": "HTML5_PREF_WANTS"
+                    }
+                  },
+                  "racyCheckOk": true,
+                  "videoId": "
+                """#,
+                #""}"#
+            ],
+            parameters: [
+                .init(name: "prettyPrint", content: "false")
+            ]
+        )
     }
 
     private static func rows(from result: VideoInfosWithDownloadFormatsResponse) -> [GrabbedMedia] {
