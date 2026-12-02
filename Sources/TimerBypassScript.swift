@@ -24,7 +24,7 @@ import Foundation
 
 extension BrowserSession {
 
-    /// Timer bypass terpadu (v1.0.72): jam virtual 50x (v1.0.69) +
+    /// Timer bypass terpadu (v1.0.73): jam virtual 50x (v1.0.69) +
     /// Universal JS:Void & Timer Link Resolver v1.1.0 (Ruslim).
     /// Satu IIFE, satu tangkapan native, satu wrapper timer — lihat
     /// README-TERAPKAN.md untuk alasan desain & konflik yang diselesaikan.
@@ -35,6 +35,9 @@ extension BrowserSession {
     /// v1.0.72: guard auto-klik — jeda 1,5 detik setelah episodeDone +
     /// tidak ada teks countdown tersisa (laporan 2026-12-03: auto-klik
     /// ON bikin timer tidak bisa dilewati).
+    /// v1.0.73: GET_LINK_RE + "Go to Link" dan varian lain (laporan
+    /// 2026-12-03 + screenshot freesupportfiles: tombol "Go to Link"
+    /// tidak pernah terklik otomatis).
     static func timerBypassScript(mode: TimerBypassMode, autoGetLink: Bool = false) -> String {
         return #"""
         (function () {
@@ -181,12 +184,13 @@ extension BrowserSession {
           if (typeof window.GM_setClipboard !== 'function') {
             window.GM_setClipboard = function () {};
           }
-          var DOWNLOAD_RE = /(download|unduh|get\s*link|continue|lanjutkan|free\s*download)/i;
+          var DOWNLOAD_RE = /(download|unduh|get\s*link|continue|lanjutkan|free\s*download|go\s*to\s*link|go\s*to\s*download)/i;
           var COUNT_RE = /(\d+)\s*(seconds?|secs?|detik)/i;
           var WAIT_RE = /please\s*wait|mohon\s*tunggu|waiting|preparing/i;
           // Teks tombol Get Link (dan sejenisnya). DOWNLOAD_NOW tidak masuk ke
           // sini dengan sengaja: tombol awal "Download Now" bukan target klik.
-          var GET_LINK_RE = /get\s*link|get\s*download|download\s*link|generate\s*link|create\s*link|ambil\s*link|dapatkan\s*link|tampilkan\s*link/i;
+          // v1.0.73: + "Go to Link" (freesupportfiles) dan varian lain.
+          var GET_LINK_RE = /get\s*link|get\s*download|download\s*link|generate\s*link|create\s*link|ambil\s*link|dapatkan\s*link|tampilkan\s*link|go\s*to\s*link|go\s*to\s*download|visit\s*link|open\s*link|continue\s*to|get\s*file|download\s*file|buka\s*link/i;
           function isHidden(el) {
             var s = window.getComputedStyle(el);
             return s.display === 'none' || s.visibility === 'hidden';
@@ -220,8 +224,8 @@ extension BrowserSession {
               if (!isClickableVisible(el)) continue;
               var score = 1;
               var idCls = ((el.id || '') + ' ' + (el.className && el.className.baseVal !== undefined ? el.className.baseVal : (el.className || ''))).toLowerCase();
-              if (idCls.indexOf('golink') !== -1 || idCls.indexOf('get-link') !== -1 || idCls.indexOf('getlink') !== -1) score += 3;
-              if (/^\s*get\s*link\s*$/i.test(text)) score += 1;
+              if (idCls.indexOf('golink') !== -1 || idCls.indexOf('get-link') !== -1 || idCls.indexOf('getlink') !== -1 || idCls.indexOf('gotolink') !== -1 || idCls.indexOf('go-to-link') !== -1) score += 3;
+              if (/^\s*[✓✔]?\s*(get\s*link|go\s*to\s*link)\s*$/i.test(text)) score += 1;
               var href = '';
               try { href = el.getAttribute('href') || ''; } catch (e) {}
               if (href && href.indexOf('javascript:') !== 0 && href !== '#') score += 1;
