@@ -42,6 +42,11 @@ extension BrowserSession {
     /// teksnya sudah berubah sejak di-tap (satu elemen yang berubah
     /// wujud, freesupportfiles) + klik auto-klik tidak re-arm episode
     /// — dibuktikan harness lokal jsdom di /tmp/mdm-test (2026-12-03).
+    /// v1.0.75: generalisasi semua-situs (permintaan Ruslim "berlaku
+    /// ke semua web juga") — trigger yang sempat terkunci boleh diklik
+    /// walau teksnya tetap, tombol download yang sempat terkunci jadi
+    /// kandidat fallback, countdown di mana pun di halaman cukup
+    /// untuk menganggap tombol terkunci sebagai gated.
     static func timerBypassScript(mode: TimerBypassMode, autoGetLink: Bool = false) -> String {
         return #"""
         (function () {
@@ -113,6 +118,8 @@ extension BrowserSession {
           // batas 60 detik setelah episode selesai untuk menemukan tombol Get Link.
           var initialTrigger = null;
           var initialTriggerText = ''; // v1.0.74: teks trigger saat di-tap
+          var gatedEls = []; // v1.0.75: tombol yang sempat terkunci saat episode
+          var triggerWasGated = false; // v1.0.75: trigger sempat terkunci saat episode
           var episodeActive = false;
           var episodeDone = false;
           var getLinkClicked = false;
@@ -132,6 +139,8 @@ extension BrowserSession {
             clickGraceUntil = 0;
             initialTrigger = triggerEl || null;
             initialTriggerText = triggerEl ? String(triggerEl.innerText || triggerEl.value || '').trim() : '';
+            gatedEls = [];
+            triggerWasGated = false;
             activateClock();
           }
           function markEpisodeDone(now) {
@@ -231,7 +240,9 @@ extension BrowserSession {
               // SAMA seperti saat di-tap. Kalau teksnya sudah berubah (satu
               // elemen yang sama berubah wujud jadi tombol Get Link, seperti
               // di freesupportfiles), dia target yang sah.
-              if (el === initialTrigger && text === initialTriggerText) continue;
+              // v1.0.75: juga boleh kalau trigger sempat terkunci saat episode
+              // (tombol sama, teks tetap "Download", tapi sempat disabled).
+              if (el === initialTrigger && text === initialTriggerText && !triggerWasGated) continue;
               if (!isClickableVisible(el)) continue;
               var score = 1;
               var idCls = ((el.id || '') + ' ' + (el.className && el.className.baseVal !== undefined ? el.className.baseVal : (el.className || ''))).toLowerCase();
@@ -241,6 +252,24 @@ extension BrowserSession {
               try { href = el.getAttribute('href') || ''; } catch (e) {}
               if (href && href.indexOf('javascript:') !== 0 && href !== '#') score += 1;
               if (score > bestScore) { bestScore = score; best = el; }
+            }
+            if (best) return best;
+            // v1.0.75 — fallback semua-situs: tombol download biasa yang sempat
+            // terkunci saat episode lalu sudah terbuka (mis. tombol "Download"
+            // yang tadinya disabled + countdown terpisah, atau "Continue").
+            // Hanya kandidat yang tercatat di gatedEls, dan hanya kalau tidak
+            // ada tombol Get Link.
+            for (var j = 0; j < els.length; j++) {
+              var el2 = els[j];
+              if (gatedEls.indexOf(el2) === -1) continue;
+              try { if (!document.documentElement.contains(el2)) continue; } catch (e) {}
+              var text2 = (el2.innerText || el2.value || el2.getAttribute('aria-label') || '').trim();
+              if (!DOWNLOAD_RE.test(text2)) continue;
+              if (!isClickableVisible(el2)) continue;
+              var score2 = 1;
+              var idCls2 = ((el2.id || '') + ' ' + (el2.className && el2.className.baseVal !== undefined ? el2.className.baseVal : (el2.className || ''))).toLowerCase();
+              if (idCls2.indexOf('download') !== -1) score2 += 1;
+              if (score2 > bestScore) { bestScore = score2; best = el2; }
             }
             return best;
           }
@@ -356,6 +385,16 @@ extension BrowserSession {
                 episodeStart = 0;
               }
               var gatedSeen = false;
+              // v1.0.75: teks countdown di mana pun di halaman sudah cukup —
+              // countdown tidak harus menempel di tombol (pola situs lain).
+              var pageCountdown = hasCountdownText();
+              // v1.0.75: catat kalau trigger sempat terkunci saat episode
+              // (tombol yang sama berubah wujud tapi teksnya tetap "Download").
+              if (initialTrigger) {
+                try {
+                  if (initialTrigger.disabled || initialTrigger.getAttribute('aria-disabled') === 'true' || initialTrigger.classList.contains('disabled') || isHidden(initialTrigger)) triggerWasGated = true;
+                } catch (e) {}
+              }
               var els = document.querySelectorAll('a, button, input[type="button"], input[type="submit"]');
               for (var i = 0; i < els.length; i++) {
                 var el = els[i];
@@ -364,7 +403,7 @@ extension BrowserSession {
                 var gated = el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('disabled') || isHidden(el);
                 if (!gated) continue;
                 var near = nearbyText(el);
-                if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near))) continue;
+                if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near) || pageCountdown)) continue;
                 gatedSeen = true;
                 if (stoodDown) continue;
                 if (!episodeStart) episodeStart = now;
@@ -373,7 +412,12 @@ extension BrowserSession {
                   episodeDone = false;
                   getLinkClicked = false;
                   initialTrigger = null;
+                  gatedEls = [];
+                  triggerWasGated = false;
                 }
+                // v1.0.75: catat tombol yang sempat terkunci (untuk fallback
+                // auto-klik kalau tombol itu terbuka setelah countdown).
+                if (gatedEls.indexOf(el) === -1) gatedEls.push(el);
                 armedUntil = now + ARM_WINDOW;
                 activateClock();
                 // v1.0.72: selama tombol gated masih terlihat, geser terus
