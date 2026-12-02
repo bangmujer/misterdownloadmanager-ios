@@ -3559,7 +3559,12 @@ final class BrowserSession: ObservableObject {
       // reveal its link, so the bypass stands down for that episode
       // and the page proceeds with normal timing. A fresh tap starts
       // a fresh episode.
-      var armedUntil = Date.now() + ARM_WINDOW;
+      // No arm at load: arming here would scale every timer on
+      // every page for the first 30s, so ordinary pages break
+      // (carousels/sliders race, polling spins). Arming happens
+      // only on a download tap, or when the scanner sights a
+      // gated countdown already on the page.
+      var armedUntil = 0;
       var episodeStart = 0;
       var stoodDown = false;
       function isArmed() { return !stoodDown && Date.now() < armedUntil; }
