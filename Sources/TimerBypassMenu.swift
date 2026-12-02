@@ -109,6 +109,27 @@ struct TimerBypassMenuView: View {
         )
     }
 
+    private func modeRow(_ mode: TimerBypassMode) -> some View {
+        Button {
+            modeBinding.wrappedValue = mode
+        } label: {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(mode.title).foregroundStyle(.primary)
+                    Text(mode.subtitle)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if store.browserSettings.timerBypassMode == mode {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(.accentColor)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.browserSettings.skipTimers)
+    }
+
     var body: some View {
         Form {
             Section("Lewati Timer") {
@@ -118,26 +139,9 @@ struct TimerBypassMenuView: View {
             }
 
             Section("Mode") {
-                ForEach(TimerBypassMode.allCases, id: \.self) { mode in
-                    Button {
-                        modeBinding.wrappedValue = mode
-                    } label: {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(mode.title).foregroundStyle(.primary)
-                                Text(mode.subtitle)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if store.browserSettings.timerBypassMode == mode {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.accentColor)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!store.browserSettings.skipTimers)
-                }
+                modeRow(.virtualClock)
+                modeRow(.resolver)
+                modeRow(.both)
                 Text("Kenapa tidak ada mode \"Resolver saja, global\"? Pelajaran v1.0.68: scaling timer di semua halaman sejak load membuat carousel/slider balapan. Di semua mode, scaling timer HANYA aktif selama episode countdown.")
                     .font(.caption).foregroundStyle(.secondary)
             }
