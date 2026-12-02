@@ -24,7 +24,7 @@ import Foundation
 
 extension BrowserSession {
 
-    /// Timer bypass terpadu (v1.0.71): jam virtual 50x (v1.0.69) +
+    /// Timer bypass terpadu (v1.0.72): jam virtual 50x (v1.0.69) +
     /// Universal JS:Void & Timer Link Resolver v1.1.0 (Ruslim).
     /// Satu IIFE, satu tangkapan native, satu wrapper timer — lihat
     /// README-TERAPKAN.md untuk alasan desain & konflik yang diselesaikan.
@@ -32,6 +32,9 @@ extension BrowserSession {
     /// native), stand-down cooldown 10 detik, episodeDone butuh 3x
     /// scan kosong — perbaikan laporan "kadang jalan kadang tidak,
     /// reload baru jalan lagi" (2026-12-02).
+    /// v1.0.72: guard auto-klik — jeda 1,5 detik setelah episodeDone +
+    /// tidak ada teks countdown tersisa (laporan 2026-12-03: auto-klik
+    /// ON bikin timer tidak bisa dilewati).
     static func timerBypassScript(mode: TimerBypassMode, autoGetLink: Bool = false) -> String {
         return #"""
         (function () {
@@ -106,6 +109,7 @@ extension BrowserSession {
           var episodeDone = false;
           var getLinkClicked = false;
           var getLinkDeadline = 0;
+          var clickGraceUntil = 0; // v1.0.72: auto-klik baru boleh setelah waktu ini
           function armEpisode(triggerEl) {
             armedUntil = nativeDateNow() + ARM_WINDOW;
             episodeStart = 0;
@@ -116,6 +120,7 @@ extension BrowserSession {
             episodeDone = false;
             getLinkClicked = false;
             getLinkDeadline = 0;
+            clickGraceUntil = 0;
             initialTrigger = triggerEl || null;
             activateClock();
           }
@@ -123,6 +128,7 @@ extension BrowserSession {
             if (!episodeActive || episodeDone) return;
             episodeDone = true;
             getLinkDeadline = now + GET_LINK_WINDOW;
+            clickGraceUntil = now + 1500; // v1.0.72: jeda sebelum auto-klik boleh
             deactivateClock();
           }
           function scaleDelay(d) {
@@ -229,12 +235,28 @@ extension BrowserSession {
           // jendela 60 detik. Berhenti diam-diam kalau tombol tidak muncul.
           // (el.click()), tanpa preventDefault: handler halaman + no-redirect
           // MDM tetap jalan seperti kalau user mengetuknya sendiri.
+          // v1.0.72: jangan auto-klik selama teks countdown masih terlihat di
+          // halaman — klik prematur saat timer masih jalan bisa me-restart /
+          // memindah alur halaman, dan countdown setelahnya jalan normal
+          // karena jam virtual sudah dimatikan. Gagal aman: user ketuk manual.
+          function hasCountdownText() {
+            try {
+              if (!document.body) return false;
+              var t = document.body.innerText || '';
+              return COUNT_RE.test(t) || WAIT_RE.test(t);
+            } catch (e) { return false; }
+          }
           function tryClickGetLink(now) {
             if (!MDN_AUTO_GET_LINK) return false;
             if (!episodeDone || getLinkClicked) return false;
             if (now > getLinkDeadline) { episodeActive = false; return false; }
+            // v1.0.72: jeda 1,5 detik setelah episodeDone + pastikan tidak ada
+            // teks countdown yang tersisa — cegah klik prematur saat timer
+            // sebenarnya masih jalan (kasus auto-klik ON di v1.0.70).
+            if (now < clickGraceUntil) return false;
             var btn = findGetLinkButton();
             if (!btn) return false;
+            if (hasCountdownText()) return false;
             try {
               btn.click();
               getLinkClicked = true;
@@ -336,6 +358,10 @@ extension BrowserSession {
                 }
                 armedUntil = now + ARM_WINDOW;
                 activateClock();
+                // v1.0.72: selama tombol gated masih terlihat, geser terus
+                // jeda auto-klik — klik hanya boleh 1,5 detik setelah tombol
+                // gated terakhir terlihat.
+                if (episodeDone) clickGraceUntil = now + 1500;
                 if (now - episodeStart > SERVER_WAIT_CAP) {
                   stoodDown = true;
                   stoodDownAt = now; // v1.0.71: catat waktu stand-down (cooldown)
