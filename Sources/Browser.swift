@@ -689,6 +689,12 @@ struct BrowserSettings: Codable {
     /// existing installs (see loadBrowserSettings). The switch itself
     /// stays fully user-controllable afterwards.
     var skipTimersDefaultApplied: Bool = false
+    /// Mode timer bypass (v1.0.70, lihat TimerBypassMenuView).
+    /// Default .virtualClock = perilaku v1.0.69 persis.
+    var timerBypassMode: TimerBypassMode = .virtualClock
+    /// Otomatis klik tombol "Get Link" setelah timer dilewati (v1.0.70).
+    /// Default false — Ruslim mengetuk Get Link sendiri.
+    var autoClickGetLink: Bool = false
     // Freeze timers: on these hosts, page timers (setTimeout/setInterval)
     // never fire — countdown/trial timers stop instead of speeding up.
     // Hosts, e.g. ["example.com"]; subdomains match too.
@@ -1991,7 +1997,7 @@ final class BrowserSession: ObservableObject {
                     // pages, link shorteners) when enabled.
                     if settings.skipTimers {
                         ucc.addUserScript(WKUserScript(
-                            source: BrowserSession.timerBypassScript,
+                            source: BrowserSession.timerBypassScript(mode: settings.timerBypassMode, autoGetLink: settings.autoClickGetLink),
                             injectionTime: .atDocumentStart,
                             forMainFrameOnly: true))
                     }
@@ -3525,202 +3531,6 @@ final class BrowserSession: ObservableObject {
       }
       setTimeout(scan, 800);
       setInterval(scan, 3000);
-    })()
-    """
-
-    /// Timer bypass (on by default since v1.0.65): countdown waits on
-    /// download / link-shortener pages are usually plain
-    /// setTimeout/setInterval counters in page JavaScript. This runs at
-    /// document start, before page scripts, and divides timer delays by
-    /// 50 while a download countdown is plausibly running, so a
-    /// 10-second countdown finishes in ~0.2s; a scanner also re-enables
-    /// download buttons that a countdown left disabled or hidden.
-    /// Scaling is ARMED only around download triggers and visible
-    /// countdowns — ordinary pages keep native timing. A countdown that
-    /// stays gated long after its scaled timers are exhausted is
-    /// enforced server-side (or by a wall-clock deadline): the bypass
-    /// stands down for that episode so the page proceeds with normal
-    /// timing instead of being hammered. It cannot beat
-    /// human-verification gates like Cloudflare.
-    /// Experimental (v1.0.69): while armed, page code also sees a
-    /// virtual clock running 50x faster, so wall-clock-deadline
-    /// countdowns expire quickly; the native clock returns when the
-    /// episode ends or stands down.
-    static let timerBypassScript = """
-    (function() {
-      if (window.__mdmTimerBypass) return;
-      window.__mdmTimerBypass = true;
-      var SPEED = 50;
-      var ARM_WINDOW = 30000;
-      var SERVER_WAIT_CAP = 15000;
-      var nativeSetTimeout = window.setTimeout.bind(window);
-      var nativeSetInterval = window.setInterval.bind(window);
-      // Virtual clock (experimental, episode-scoped): deadline-based
-      // countdowns recompute `deadline - Date.now()`, so scaling
-      // setTimeout/setInterval cannot shorten them. While an episode
-      // is armed, page code sees a clock running SPEED times faster;
-      // this script's own bookkeeping always uses the captured
-      // natives below, never the patched clock. When the episode
-      // ends or stands down, the native clock is restored.
-      var nativeDateNow = Date.now;
-      var NativeDate = window.Date;
-      var nativePerfNow = null;
-      try { nativePerfNow = performance.now.bind(performance); } catch (e) {}
-      var timeOriginMs = 0;
-      try { timeOriginMs = nativeDateNow() - nativePerfNow(); } catch (e) {}
-      var clockActive = false;
-      var clockBase = 0;
-      var virtualBase = 0;
-      function virtualNow() {
-        if (!clockActive) return nativeDateNow();
-        return virtualBase + (nativeDateNow() - clockBase) * SPEED;
-      }
-      function activateClock() {
-        if (clockActive) return;
-        clockBase = nativeDateNow();
-        virtualBase = clockBase;
-        clockActive = true;
-      }
-      function deactivateClock() {
-        clockActive = false;
-      }
-      try {
-        var PatchedDate = function() {
-          var args = Array.prototype.slice.call(arguments);
-          if (!(this instanceof PatchedDate)) {
-            return new NativeDate(virtualNow()).toString();
-          }
-          if (args.length === 0) return new NativeDate(virtualNow());
-          var Bound = Function.prototype.bind.apply(NativeDate, [null].concat(args));
-          return new Bound();
-        };
-        PatchedDate.prototype = NativeDate.prototype;
-        PatchedDate.now = function() { return virtualNow(); };
-        PatchedDate.parse = NativeDate.parse;
-        PatchedDate.UTC = NativeDate.UTC;
-        window.Date = PatchedDate;
-      } catch (e) {}
-      try {
-        performance.now = function() {
-          if (!clockActive || !nativePerfNow) return nativePerfNow();
-          return virtualNow() - timeOriginMs;
-        };
-      } catch (e) {}
-      // Scaling is ARMED only while a download countdown is plausibly
-      // running. Otherwise page timers run at native speed, so
-      // ordinary pages are untouched. A countdown that stays gated
-      // long after its scaled timers are exhausted is enforced
-      // server-side (or by a wall-clock deadline): scaling can never
-      // reveal its link, so the bypass stands down for that episode
-      // and the page proceeds with normal timing. A fresh tap starts
-      // a fresh episode.
-      // No arm at load: arming here would scale every timer on
-      // every page for the first 30s, so ordinary pages break
-      // (carousels/sliders race, polling spins). Arming happens
-      // only on a download tap, or when the scanner sights a
-      // gated countdown already on the page.
-      var armedUntil = 0;
-      var episodeStart = 0;
-      var stoodDown = false;
-      function isArmed() { return !stoodDown && nativeDateNow() < armedUntil; }
-      function scaleDelay(d) {
-        d = Number(d) || 0;
-        if (d <= 0) return d;
-        return Math.max(0, Math.floor(d / SPEED));
-      }
-      function wrap(native) {
-        return function(fn, delay) {
-          if (window.__mdmTimerFrozen) return 0;
-          var args = Array.prototype.slice.call(arguments, 2);
-          var d = isArmed() ? scaleDelay(delay) : (Number(delay) || 0);
-          return native.apply(window, [fn, d].concat(args));
-        };
-      }
-      window.setTimeout = wrap(nativeSetTimeout);
-      window.setInterval = wrap(nativeSetInterval);
-      var DOWNLOAD_RE = /(download|unduh|get\\s*link|continue|lanjutkan|free\\s*download)/i;
-      var COUNT_RE = /(\\d+)\\s*(seconds?|secs?|detik)/i;
-      var WAIT_RE = /please\\s*wait|mohon\\s*tunggu|waiting|preparing/i;
-      function isHidden(el) {
-        var s = window.getComputedStyle(el);
-        return s.display === 'none' || s.visibility === 'hidden';
-      }
-      function enable(el) {
-        try {
-          el.removeAttribute('disabled');
-          el.removeAttribute('aria-disabled');
-          el.classList.remove('disabled');
-          el.style.pointerEvents = 'auto';
-          el.style.opacity = '';
-          if (isHidden(el)) el.style.setProperty('display', 'inline-block', 'important');
-        } catch (e) {}
-      }
-      function nearbyText(el) {
-        var text = '';
-        var node = el;
-        for (var level = 0; level < 2 && node; level++) {
-          node = node.parentElement;
-          if (!node) break;
-          text += ' ' + (node.innerText || '');
-        }
-        return text;
-      }
-      // A tap on a download trigger re-arms: the page handler is
-      // about to create the countdown timers, and they must be
-      // scaled. This listener never prevents or stops anything.
-      document.addEventListener('click', function(ev) {
-        if (window.__mdmTimerFrozen) return;
-        var t = ev.target;
-        var el = t && t.closest ? t.closest('a[href], button, [role="button"]') : null;
-        if (!el) return;
-        var text = el.innerText || el.value || '';
-        var href = '';
-        try { href = el.getAttribute('href') || ''; } catch (e) {}
-        if (DOWNLOAD_RE.test(text) || href.trim().indexOf('javascript:') === 0) {
-          armedUntil = nativeDateNow() + ARM_WINDOW;
-          episodeStart = 0;
-          stoodDown = false;
-          activateClock();
-        }
-      }, true);
-      function scan() {
-        if (window.__mdmTimerFrozen) { deactivateClock(); return; }
-        try {
-          if (!document.body) return;
-          var now = nativeDateNow();
-          var gatedSeen = false;
-          var els = document.querySelectorAll('a, button, input[type="button"], input[type="submit"]');
-          for (var i = 0; i < els.length; i++) {
-            var el = els[i];
-            var text = (el.innerText || el.value || el.getAttribute('aria-label') || '');
-            if (!DOWNLOAD_RE.test(text)) continue;
-            var gated = el.disabled || el.getAttribute('aria-disabled') === 'true' ||
-              el.classList.contains('disabled') || isHidden(el);
-            if (!gated) continue;
-            var near = nearbyText(el);
-            if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near))) continue;
-            gatedSeen = true;
-            if (stoodDown) continue;
-            if (!episodeStart) episodeStart = now;
-            armedUntil = now + ARM_WINDOW;
-            activateClock();
-            if (now - episodeStart > SERVER_WAIT_CAP) {
-              stoodDown = true;
-              episodeStart = 0;
-              deactivateClock();
-              continue;
-            }
-            enable(el);
-          }
-          if (!gatedSeen) { episodeStart = 0; if (clockActive && now >= armedUntil) deactivateClock(); }
-        } catch (e) {}
-      }
-      nativeSetInterval(scan, 500);
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', scan);
-      } else {
-        scan();
-      }
     })()
     """
 
@@ -9171,12 +8981,26 @@ struct AdBlockPanelView: View {
                     Toggle("Background playback", isOn: binding(\.backgroundPlayback))
                     Toggle("Picture in Picture", isOn: binding(\.pictureInPicture))
                 }
+                Section("Lewati Timer") {
+                    Toggle("Lewati timer", isOn: binding(\.skipTimers))
+                    NavigationLink {
+                        TimerBypassMenuView()
+                    } label: {
+                        HStack {
+                            Text("Mode & auto-klik Get Link")
+                            Spacer()
+                            Text(store.browserSettings.timerBypassMode.title)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!store.browserSettings.skipTimers)
+                }
                 Section("Konten") {
                     Toggle("Blokir popup", isOn: binding(\.blockPopups))
                     Toggle("Pratinjau link", isOn: binding(\.linkPreview))
                     Toggle("Deteksi alamat", isOn: binding(\.detectAddresses))
                     Toggle("Web Inspector", isOn: binding(\.webInspector))
-                    Toggle("Lewati timer", isOn: binding(\.skipTimers))
                     Toggle("Tanpa redirect", isOn: binding(\.noRedirects))
                 }
                 Section("Gestur") {
