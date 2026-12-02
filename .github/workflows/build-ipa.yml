@@ -1,4 +1,4 @@
-name: Build MDM iOS IPA (unsigned)
+name: MDM iOS IPA v1.0.72 — auto-click guard (unsigned)
 
 on:
   workflow_dispatch:
