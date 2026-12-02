@@ -24,7 +24,7 @@ import Foundation
 
 extension BrowserSession {
 
-    /// Timer bypass terpadu (v1.0.73): jam virtual 50x (v1.0.69) +
+    /// Timer bypass terpadu (v1.0.74): jam virtual 50x (v1.0.69) +
     /// Universal JS:Void & Timer Link Resolver v1.1.0 (Ruslim).
     /// Satu IIFE, satu tangkapan native, satu wrapper timer — lihat
     /// README-TERAPKAN.md untuk alasan desain & konflik yang diselesaikan.
@@ -38,6 +38,10 @@ extension BrowserSession {
     /// v1.0.73: GET_LINK_RE + "Go to Link" dan varian lain (laporan
     /// 2026-12-03 + screenshot freesupportfiles: tombol "Go to Link"
     /// tidak pernah terklik otomatis).
+    /// v1.0.74: initialTrigger boleh jadi target auto-klik kalau
+    /// teksnya sudah berubah sejak di-tap (satu elemen yang berubah
+    /// wujud, freesupportfiles) + klik auto-klik tidak re-arm episode
+    /// — dibuktikan harness lokal jsdom di /tmp/mdm-test (2026-12-03).
     static func timerBypassScript(mode: TimerBypassMode, autoGetLink: Bool = false) -> String {
         return #"""
         (function () {
@@ -108,11 +112,13 @@ extension BrowserSession {
           // getLinkClicked: guard sekali-klik per episode. getLinkDeadline:
           // batas 60 detik setelah episode selesai untuk menemukan tombol Get Link.
           var initialTrigger = null;
+          var initialTriggerText = ''; // v1.0.74: teks trigger saat di-tap
           var episodeActive = false;
           var episodeDone = false;
           var getLinkClicked = false;
           var getLinkDeadline = 0;
           var clickGraceUntil = 0; // v1.0.72: auto-klik baru boleh setelah waktu ini
+          var autoClicking = false; // v1.0.74: klik programmatic auto-klik tidak re-arm
           function armEpisode(triggerEl) {
             armedUntil = nativeDateNow() + ARM_WINDOW;
             episodeStart = 0;
@@ -125,6 +131,7 @@ extension BrowserSession {
             getLinkDeadline = 0;
             clickGraceUntil = 0;
             initialTrigger = triggerEl || null;
+            initialTriggerText = triggerEl ? String(triggerEl.innerText || triggerEl.value || '').trim() : '';
             activateClock();
           }
           function markEpisodeDone(now) {
@@ -218,9 +225,13 @@ extension BrowserSession {
             var els = document.querySelectorAll('a, button, input[type="button"], input[type="submit"], [role="button"]');
             for (var i = 0; i < els.length; i++) {
               var el = els[i];
-              if (el === initialTrigger) continue;
               var text = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
               if (!GET_LINK_RE.test(text)) continue;
+              // v1.0.74: initialTrigger hanya dilewati kalau teksnya MASIH
+              // SAMA seperti saat di-tap. Kalau teksnya sudah berubah (satu
+              // elemen yang sama berubah wujud jadi tombol Get Link, seperti
+              // di freesupportfiles), dia target yang sah.
+              if (el === initialTrigger && text === initialTriggerText) continue;
               if (!isClickableVisible(el)) continue;
               var score = 1;
               var idCls = ((el.id || '') + ' ' + (el.className && el.className.baseVal !== undefined ? el.className.baseVal : (el.className || ''))).toLowerCase();
@@ -262,11 +273,13 @@ extension BrowserSession {
             if (!btn) return false;
             if (hasCountdownText()) return false;
             try {
+              autoClicking = true; // v1.0.74: klik ini tidak boleh re-arm episode
               btn.click();
+              autoClicking = false;
               getLinkClicked = true;
               episodeActive = false;
               return true;
-            } catch (e) { return false; }
+            } catch (e) { autoClicking = false; return false; }
           }
           function enable(el) {
             try {
@@ -290,6 +303,7 @@ extension BrowserSession {
           }
           document.addEventListener('click', function (ev) {
             if (window.__mdmTimerFrozen) return;
+            if (autoClicking) return; // v1.0.74: klik auto-klik bukan tap user
             var t = ev.target;
             var el = t && t.closest ? t.closest('a[href], button, [role="button"]') : null;
             if (!el) return;
