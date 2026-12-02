@@ -46,6 +46,17 @@ struct FileSharingView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
+                    } else if store.settings.remoteControlEnabled {
+                        Image(systemName: "wifi.exclamationmark")
+                            .font(.largeTitle)
+                            .foregroundStyle(Color.mdmAccent)
+                        Text("Perangkat ini belum terhubung ke WiFi, jadi tidak ada alamat berbagi. Hubungkan perangkat ini ke WiFi yang sama dengan perangkat tujuan, lalu nonaktifkan dan aktifkan lagi Remote control agar alamat berbagi diperbarui.")
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.secondary)
+                        Text("Hanya WiFi rumah yang dipercaya, dan hanya selama aplikasi terbuka. Setiap request wajib membawa token pairing.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                     } else {
                         Image(systemName: "wifi")
                             .font(.largeTitle)

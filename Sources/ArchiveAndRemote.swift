@@ -101,8 +101,15 @@ final class RemoteServer {
         }
         listener?.stateUpdateHandler = { state in
             if case .ready = state {
-                let address = "http://\(Self.localIPAddress() ?? "localhost"):\(port)/?token=\(MDMSecrets.ensureRemoteToken())"
-                Task { @MainActor in store.remoteAddress = address }
+                if let ip = Self.localIPAddress() {
+                    let address = "http://\(ip):\(port)/?token=\(MDMSecrets.ensureRemoteToken())"
+                    Task { @MainActor in store.remoteAddress = address }
+                } else {
+                    // No LAN address (phone not on Wi-Fi): leave the
+                    // address unset so the sheet says so instead of
+                    // showing a dead localhost/cellular URL.
+                    Task { @MainActor in store.remoteAddress = nil }
+                }
             }
         }
         listener?.newConnectionHandler = { [weak self] connection in
@@ -331,25 +338,36 @@ final class RemoteServer {
         done.wait()
     }
 
+    /// The LAN address other devices should open: the Wi-Fi
+    /// interface (en0) first. The old version returned the FIRST up
+    /// IPv4 interface in getifaddrs order, which on a phone off Wi-Fi
+    /// is the cellular interface (pdp_ip0, a carrier CGNAT 10.x
+    /// address) — the QR then showed a URL no device on the Wi-Fi
+    /// could open. Cellular, VPN tunnels (utun*) and awdl0 are never
+    /// LAN addresses; nil means "not on Wi-Fi" so the UI can say so
+    /// instead of showing a dead URL.
     static func localIPAddress() -> String? {
-        var address: String?
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
+        var fallback: String?
         for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
             let flags = Int32(ptr.pointee.ifa_flags)
-            if (flags & Int32(IFF_UP)) != 0, (flags & Int32(IFF_LOOPBACK)) == 0 {
-                let addr = ptr.pointee.ifa_addr.pointee
-                if addr.sa_family == UInt8(AF_INET) {
-                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    if getnameinfo(ptr.pointee.ifa_addr, socklen_t(addr.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
-                        let name = String(cString: hostname)
-                        if !name.hasPrefix("127.") { address = name; break }
-                    }
-                }
+            guard (flags & Int32(IFF_UP)) != 0, (flags & Int32(IFF_LOOPBACK)) == 0 else { continue }
+            guard let ifaAddr = ptr.pointee.ifa_addr else { continue }
+            let name = String(cString: ptr.pointee.ifa_name)
+            let addr = ifaAddr.pointee
+            guard addr.sa_family == UInt8(AF_INET) else { continue }
+            var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(ifaAddr, socklen_t(addr.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(cString: hostname)
+            guard !ip.hasPrefix("127.") else { continue }
+            if name == "en0" { return ip }
+            if fallback == nil, !name.hasPrefix("pdp_ip"), !name.hasPrefix("utun"), name != "awdl0" {
+                fallback = ip
             }
         }
-        return address
+        return fallback
     }
 }
 
