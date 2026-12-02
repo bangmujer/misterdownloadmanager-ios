@@ -122,7 +122,7 @@ struct TimerBypassMenuView: View {
                 Spacer()
                 if store.browserSettings.timerBypassMode == mode {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.accentColor)
+                        .foregroundStyle(Color.accentColor)
                 }
             }
         }
