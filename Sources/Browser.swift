@@ -1830,7 +1830,12 @@ final class BrowserSession: ObservableObject {
     /// re-apply them when a tab leaves a compat host without recompiling.
     private var compiledLists: [WKContentRuleList] = []
 
-    func applyRulesAndScripts(settings: BrowserSettings) {
+    /// Applies content rules + user scripts. Rule compilation runs on a
+    /// background queue, so the new bundle is registered asynchronously;
+    /// callers that must act only after registration (e.g. reloading the
+    /// page so the new scripts run in the fresh document) pass
+    /// `completion`, which runs on the main queue after configureContent.
+    func applyRulesAndScripts(settings: BrowserSettings, completion: (() -> Void)? = nil) {
         latestSettings = settings
         AdBlockRules.compile(settings: settings) { [weak self] lists in
             AdBlockRules.compileExtensionRules(settings: settings) { [weak self] extLists in
@@ -1842,6 +1847,7 @@ final class BrowserSession: ObservableObject {
                     for (_, webView) in self.webViews {
                         self.configureContent(for: webView, settings: settings, lists: allLists)
                     }
+                    completion?()
                 }
             }
         }
@@ -5621,9 +5627,15 @@ struct BrowserView: View {
                 session.applyZoomToCurrent()
                 return
             }
-            session.applyRulesAndScripts(settings: settings)
-            session.applyMediaPlaybackSettings(settings)
-            session.reload()
+            // Reload only after the new scripts are registered: the
+            // compile runs on a background queue, and a reload issued
+            // before it finishes loads the document with the PREVIOUS
+            // script set, so a just-flipped switch (e.g. Lewati timer)
+            // looks dead until the next reload.
+            session.applyRulesAndScripts(settings: settings) {
+                session.applyMediaPlaybackSettings(settings)
+                session.reload()
+            }
         }
         // Theme change: push the new color scheme to every web view
         // and reload the open page so sites like Google re-evaluate
