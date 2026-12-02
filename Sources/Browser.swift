@@ -682,7 +682,13 @@ struct BrowserSettings: Codable {
     // the ⋯-menu entry appear in the browser; off hides both.
     var showDevToolsButton: Bool = true
     // Timer bypass: speed up countdown waits on download pages.
-    var skipTimers: Bool = false
+    // On by default since v1.0.65; the one-time migration in
+    // loadBrowserSettings turns it on for existing installs too.
+    var skipTimers: Bool = true
+    /// One-time migration marker: v1.0.65 turned the bypass on for
+    /// existing installs (see loadBrowserSettings). The switch itself
+    /// stays fully user-controllable afterwards.
+    var skipTimersDefaultApplied: Bool = false
     // Freeze timers: on these hosts, page timers (setTimeout/setInterval)
     // never fire — countdown/trial timers stop instead of speeding up.
     // Hosts, e.g. ["example.com"]; subdomains match too.
@@ -3516,38 +3522,56 @@ final class BrowserSession: ObservableObject {
     })()
     """
 
-    /// Timer bypass (best effort, opt-in): countdown waits on download /
-    /// link-shortener pages are usually plain setTimeout/setInterval
-    /// counters in page JavaScript. This runs at document start, before
-    /// page scripts, and divides every timer delay by 50, so a 10-second
-    /// countdown finishes in ~0.2s; a scanner also re-enables download
-    /// buttons that a countdown left disabled or hidden. It cannot beat
-    /// waits enforced server-side (the link is generated only after the
-    /// server's own delay) or human-verification gates like Cloudflare.
+    /// Timer bypass (on by default since v1.0.65): countdown waits on
+    /// download / link-shortener pages are usually plain
+    /// setTimeout/setInterval counters in page JavaScript. This runs at
+    /// document start, before page scripts, and divides timer delays by
+    /// 50 while a download countdown is plausibly running, so a
+    /// 10-second countdown finishes in ~0.2s; a scanner also re-enables
+    /// download buttons that a countdown left disabled or hidden.
+    /// Scaling is ARMED only around download triggers and visible
+    /// countdowns — ordinary pages keep native timing. A countdown that
+    /// stays gated long after its scaled timers are exhausted is
+    /// enforced server-side (or by a wall-clock deadline): the bypass
+    /// stands down for that episode so the page proceeds with normal
+    /// timing instead of being hammered. It cannot beat
+    /// human-verification gates like Cloudflare.
     static let timerBypassScript = """
     (function() {
       if (window.__mdmTimerBypass) return;
       window.__mdmTimerBypass = true;
       var SPEED = 50;
+      var ARM_WINDOW = 30000;
+      var SERVER_WAIT_CAP = 15000;
       var nativeSetTimeout = window.setTimeout.bind(window);
       var nativeSetInterval = window.setInterval.bind(window);
+      // Scaling is ARMED only while a download countdown is plausibly
+      // running. Otherwise page timers run at native speed, so
+      // ordinary pages are untouched. A countdown that stays gated
+      // long after its scaled timers are exhausted is enforced
+      // server-side (or by a wall-clock deadline): scaling can never
+      // reveal its link, so the bypass stands down for that episode
+      // and the page proceeds with normal timing. A fresh tap starts
+      // a fresh episode.
+      var armedUntil = Date.now() + ARM_WINDOW;
+      var episodeStart = 0;
+      var stoodDown = false;
+      function isArmed() { return !stoodDown && Date.now() < armedUntil; }
       function scaleDelay(d) {
         d = Number(d) || 0;
         if (d <= 0) return d;
         return Math.max(0, Math.floor(d / SPEED));
       }
-      window.setTimeout = function(fn, delay) {
-        // Freeze wins over bypass: if the freeze script ran (before or
-        // after this one), page timers must never fire at all.
-        if (window.__mdmTimerFrozen) return 0;
-        var args = Array.prototype.slice.call(arguments, 2);
-        return nativeSetTimeout.apply(window, [fn, scaleDelay(delay)].concat(args));
-      };
-      window.setInterval = function(fn, delay) {
-        if (window.__mdmTimerFrozen) return 0;
-        var args = Array.prototype.slice.call(arguments, 2);
-        return nativeSetInterval.apply(window, [fn, scaleDelay(delay)].concat(args));
-      };
+      function wrap(native) {
+        return function(fn, delay) {
+          if (window.__mdmTimerFrozen) return 0;
+          var args = Array.prototype.slice.call(arguments, 2);
+          var d = isArmed() ? scaleDelay(delay) : (Number(delay) || 0);
+          return native.apply(window, [fn, d].concat(args));
+        };
+      }
+      window.setTimeout = wrap(nativeSetTimeout);
+      window.setInterval = wrap(nativeSetInterval);
       var DOWNLOAD_RE = /(download|unduh|get\\s*link|continue|lanjutkan|free\\s*download)/i;
       var COUNT_RE = /(\\d+)\\s*(seconds?|secs?|detik)/i;
       var WAIT_RE = /please\\s*wait|mohon\\s*tunggu|waiting|preparing/i;
@@ -3575,12 +3599,29 @@ final class BrowserSession: ObservableObject {
         }
         return text;
       }
+      // A tap on a download trigger re-arms: the page handler is
+      // about to create the countdown timers, and they must be
+      // scaled. This listener never prevents or stops anything.
+      document.addEventListener('click', function(ev) {
+        if (window.__mdmTimerFrozen) return;
+        var t = ev.target;
+        var el = t && t.closest ? t.closest('a[href], button, [role="button"]') : null;
+        if (!el) return;
+        var text = el.innerText || el.value || '';
+        var href = '';
+        try { href = el.getAttribute('href') || ''; } catch (e) {}
+        if (DOWNLOAD_RE.test(text) || href.trim().indexOf('javascript:') === 0) {
+          armedUntil = Date.now() + ARM_WINDOW;
+          episodeStart = 0;
+          stoodDown = false;
+        }
+      }, true);
       function scan() {
-        // Frozen site: do not re-enable timer-gated buttons either —
-        // the bypass scanner must stay out of the way entirely.
         if (window.__mdmTimerFrozen) return;
         try {
           if (!document.body) return;
+          var now = Date.now();
+          var gatedSeen = false;
           var els = document.querySelectorAll('a, button, input[type="button"], input[type="submit"]');
           for (var i = 0; i < els.length; i++) {
             var el = els[i];
@@ -3590,8 +3631,19 @@ final class BrowserSession: ObservableObject {
               el.classList.contains('disabled') || isHidden(el);
             if (!gated) continue;
             var near = nearbyText(el);
-            if (COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near)) enable(el);
+            if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near))) continue;
+            gatedSeen = true;
+            if (stoodDown) continue;
+            if (!episodeStart) episodeStart = now;
+            armedUntil = now + ARM_WINDOW;
+            if (now - episodeStart > SERVER_WAIT_CAP) {
+              stoodDown = true;
+              episodeStart = 0;
+              continue;
+            }
+            enable(el);
           }
+          if (!gatedSeen) episodeStart = 0;
         } catch (e) {}
       }
       nativeSetInterval(scan, 500);
@@ -3601,6 +3653,7 @@ final class BrowserSession: ObservableObject {
         scan();
       }
     })()
+    """
     """
 
     /// Freeze timers, per site (opt-in, document start, before page

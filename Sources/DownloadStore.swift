@@ -266,6 +266,17 @@ final class DownloadStore: ObservableObject {
             }
             seeded = true
         }
+        // Timer bypass default-on (v1.0.65): "Lewati timer" now
+        // defaults to on, and existing installs get it turned on
+        // once — saved JSON from before already carries
+        // skipTimers=false, which a default change alone cannot
+        // override. The switch stays fully user-controllable
+        // afterwards; this block never runs again.
+        if !decoded.skipTimersDefaultApplied {
+            decoded.skipTimers = true
+            decoded.skipTimersDefaultApplied = true
+            seeded = true
+        }
         browserSettings = decoded
         if seeded { saveBrowserSettings() }
     }
