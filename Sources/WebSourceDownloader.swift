@@ -440,22 +440,25 @@ final class WebSourceDownloader: ObservableObject {
         var text = html
         var map: [String: String] = [:]
         for (raw, local) in rawMap where map[raw] == nil { map[raw] = local }
-        for quote in ["\"", "'"] {
-            let pattern = quote == "\"" ? #/srcset="([^"]*)"/# : #/srcset='([^']*)'/#
-            for m in text.matches(of: pattern).reversed() {
-                let value = String(m.1)
-                let parts = value.split(separator: ",", omittingEmptySubsequences: false)
-                var changed = false
-                let rewritten = parts.map { part -> String in
-                    var tokens = part.split(separator: " ", omittingEmptySubsequences: true)
-                    guard let first = tokens.first, let local = map[String(first)] else { return String(part) }
-                    tokens[0] = Substring(local)
-                    changed = true
-                    return tokens.joined(separator: " ")
-                }.joined(separator: ",")
-                guard changed else { continue }
-                text.replaceSubrange(m.1.range, with: rewritten)
-            }
+        func rewriteValue(_ value: String) -> String? {
+            let parts = value.split(separator: ",", omittingEmptySubsequences: false)
+            var changed = false
+            let rewritten = parts.map { part -> String in
+                var tokens = part.split(separator: " ", omittingEmptySubsequences: true)
+                guard let first = tokens.first, let local = map[String(first)] else { return String(part) }
+                tokens[0] = Substring(local)
+                changed = true
+                return tokens.joined(separator: " ")
+            }.joined(separator: ",")
+            return changed ? rewritten : nil
+        }
+        text = text.replacing(#/srcset="([^"]*)"/#) { m in
+            guard let rewritten = rewriteValue(String(m.1)) else { return String(m.0) }
+            return "srcset=\"" + rewritten + "\""
+        }
+        text = text.replacing(#/srcset='([^']*)'/#) { m in
+            guard let rewritten = rewriteValue(String(m.1)) else { return String(m.0) }
+            return "srcset='" + rewritten + "'"
         }
         return text
     }
@@ -464,19 +467,17 @@ final class WebSourceDownloader: ObservableObject {
     /// attributes, so url(...) strings inside <script> code are untouched.
     private static func rewriteInlineStyleURLs(in html: String, pageURL: URL, localByAbsolute: [String: String]) -> String {
         var text = html
-        let styleBlock = #/<style[^>]*>(.*?)</style>/#
-        for m in text.matches(of: styleBlock).reversed() {
-            let inner = String(m.1)
+        text = text.replacing(#/(?s)(<style[^>]*>)(.*?)(</style>)/#) { m in
+            let inner = String(m.2)
             let rewritten = rewriteCSSReferences(in: inner, baseURL: pageURL, localByAbsolute: localByAbsolute)
-            guard rewritten != inner else { continue }
-            text.replaceSubrange(m.1.range, with: rewritten)
+            guard rewritten != inner else { return String(m.0) }
+            return String(m.1) + rewritten + String(m.3)
         }
-        let styleAttr = #/style="([^"]*)"/#
-        for m in text.matches(of: styleAttr).reversed() {
+        text = text.replacing(#/style="([^"]*)"/#) { m in
             let inner = String(m.1)
             let rewritten = rewriteCSSReferences(in: inner, baseURL: pageURL, localByAbsolute: localByAbsolute)
-            guard rewritten != inner else { continue }
-            text.replaceSubrange(m.1.range, with: rewritten)
+            guard rewritten != inner else { return String(m.0) }
+            return "style=\"" + rewritten + "\""
         }
         return text
     }

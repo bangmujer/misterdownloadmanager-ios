@@ -1189,6 +1189,9 @@ extension BrowserSession {
             case .dom: color = "#4f46e5"
             case .track: color = "#dc2626"
             case .sse: color = "#0891b2"
+            case .eval: color = "#7c3aed"
+            case .wasm: color = "#4b5563"
+            case .intercept: color = "#ea580c"
             }
             return "<span style=\"display:inline-block;background:" + color + ";color:#fff;border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600\">" + esc(label) + "</span>"
         }
@@ -1266,11 +1269,15 @@ extension BrowserSession {
             case .dom: kindName = "DOM"
             case .track: kindName = "Pelacak"
             case .sse: kindName = "SSE"
+            case .eval: kindName = "Eval"
+            case .wasm: kindName = "WASM"
+            case .intercept: kindName = "Intercept"
             }
             var oneLine = esc(e.url)
             if e.kind == .hmac { oneLine = esc(e.algo + " " + e.hash + " — " + String(e.message.prefix(120))) }
             if e.kind == .track || e.kind == .dom { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .ws || e.kind == .sse { oneLine = esc(String(e.message.prefix(160))) }
+            if e.kind == .eval || e.kind == .wasm || e.kind == .intercept { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .key { oneLine = esc(String(e.keyInfo.prefix(160))) }
             if e.kind == .hash { oneLine = esc(String(e.hex.prefix(80))) }
             var more = ""
@@ -1936,7 +1943,7 @@ private struct ReplayView: View {
     @State private var method: String
     @State private var url: String
     @State private var headersText: String
-    @State private var body: String
+    @State private var bodyText: String
     @State private var response = ""
     @State private var sending = false
 
@@ -1945,7 +1952,7 @@ private struct ReplayView: View {
         _method = State(initialValue: event.method.isEmpty ? "GET" : event.method)
         _url = State(initialValue: event.url)
         _headersText = State(initialValue: event.reqHeaders.sorted(by: { $0.key < $1.key }).map { $0.key + ": " + $0.value }.joined(separator: "\n"))
-        _body = State(initialValue: event.reqBody)
+        _bodyText = State(initialValue: event.reqBody)
     }
 
     var body: some View {
@@ -1957,7 +1964,7 @@ private struct ReplayView: View {
                     Text("Header (satu per baris, format Kunci: Nilai)").font(.caption).foregroundStyle(.secondary)
                     TextEditor(text: $headersText).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
                     Text("Body").font(.caption).foregroundStyle(.secondary)
-                    TextEditor(text: $body).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
+                    TextEditor(text: $bodyText).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
                 }
                 Section {
                     Button(sending ? "Mengirim…" : "Kirim") { send() }
@@ -1987,7 +1994,7 @@ private struct ReplayView: View {
             guard parts.count == 2 else { continue }
             request.setValue(String(parts[1]).trimmingCharacters(in: .whitespaces), forHTTPHeaderField: String(parts[0]).trimmingCharacters(in: .whitespaces))
         }
-        if !body.isEmpty { request.httpBody = Data(body.utf8) }
+        if !bodyText.isEmpty { request.httpBody = Data(bodyText.utf8) }
         sending = true
         response = ""
         let started = Date()
@@ -1995,7 +2002,7 @@ private struct ReplayView: View {
             do {
                 let (data, resp) = try await URLSession.shared.data(for: request)
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
-                let status = (resp as? HTTPURLResponse)?.status ?? 0
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 let text = String(data: data, encoding: .utf8) ?? "[bukan teks, \(data.count) byte]"
                 await MainActor.run {
                     response = "HTTP \(status) · \(ms) ms · \(data.count) byte\n\n" + String(text.prefix(4000))
@@ -2237,14 +2244,14 @@ private struct BreakpointSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var url: String
     @State private var headersText: String
-    @State private var body: String
+    @State private var bodyText: String
 
     init(event: ForensicEvent, session: BrowserSession) {
         self.event = event
         self.session = session
         _url = State(initialValue: event.url)
         _headersText = State(initialValue: event.reqHeaders.sorted(by: { $0.key < $1.key }).map { $0.key + ": " + $0.value }.joined(separator: "\n"))
-        _body = State(initialValue: event.reqBody)
+        _bodyText = State(initialValue: event.reqBody)
     }
 
     private func parseHeaders() -> [String: String] {
@@ -2278,11 +2285,11 @@ private struct BreakpointSheet: View {
                     Text("Header (satu per baris, format Kunci: Nilai)").font(.caption).foregroundStyle(.secondary)
                     TextEditor(text: $headersText).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
                     Text("Body").font(.caption).foregroundStyle(.secondary)
-                    TextEditor(text: $body).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
+                    TextEditor(text: $bodyText).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
                 }
                 Section {
                     Button("Lanjutkan") {
-                        session.resolveBreakpoint(event, action: "continue", newURL: url == event.url ? nil : url, newHeaders: parseHeaders(), newBody: body, changedHeaders: changedHeaders())
+                        session.resolveBreakpoint(event, action: "continue", newURL: url == event.url ? nil : url, newHeaders: parseHeaders(), newBody: bodyText, changedHeaders: changedHeaders())
                         dismiss()
                     }
                     Button("Batalkan request") {
