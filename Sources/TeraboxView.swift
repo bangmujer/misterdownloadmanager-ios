@@ -6,8 +6,10 @@ import SwiftUI
 /// and no login. The share is resolved through Terabox's own anonymous
 /// WAP API (see TeraboxSession); a link that needs a login, is
 /// region-blocked, or has expired reports Terabox's own error
-/// instead of a faked link. Download links expire quickly, so each
-/// tap starts its download right away.
+/// instead of a faked link. Putar streams the HLS playlist
+/// (/share/streaming, HMAC-signed); Unduh uses the signed direct link
+/// (/share/download, computed sign). Both links expire quickly, so
+/// each tap starts right away.
 struct TeraboxView: View {
     @EnvironmentObject var store: DownloadStore
     @Environment(\.dismiss) var dismiss
@@ -184,7 +186,9 @@ struct TeraboxView: View {
         playing.insert(file.id)
         defer { playing.remove(file.id) }
         do {
-            let url = try await client.downloadLink(for: file)
+            // Putar streams the HLS playlist (/share/streaming, HMAC-signed),
+            // not the download link — the dlink is only for Unduh.
+            let url = try await client.streamURL(for: file)
             playName = file.name
             playURL = url
         } catch {

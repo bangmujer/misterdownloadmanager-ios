@@ -1,35 +1,42 @@
+import CryptoKit
 import Foundation
+import JavaScriptCore
 
 /// Terabox share-link resolver, no login and no Terabox app: the same
-/// anonymous WAP flow third-party Terabox downloaders use.
+/// anonymous flow Terabox's own web share page uses (read live from its
+/// JS bundles, Dec 2026, and reproduced against a real share).
 ///
 /// 1. `GET /wap/share/filelist?surl=…` — session cookies + `jsToken`
 ///    (hidden in an eval(decodeURIComponent("…%28%22TOKEN%22%29…")) blob).
 /// 2. `GET /api/shorturlinfo?app_id=250528&shorturl=…&root=1` — `sign`,
 ///    `timestamp`, `shareid`, `uk`, and the root file list.
-/// 3. `GET /share/list?…&dir=…` — children of a shared folder.
-/// 4. `GET /share/download?…&fid_list=[fs_id]` — a signed `dlink` for
-///    one file, handed to the normal segmented download queue.
+/// 3. Play (Putar): `GET /share/streaming?uk=…&shareid=…&type=M3U8_AUTO_<q>`
+///    `&fid=<fs_id>&sign=<HMAC-SHA1(clienttype+channel+browserid+timestamp)>`
+///    `&timestamp=…&jsToken=…&esl=1&isplayer=1&ehps=1&clienttype=0&app_id=250528`
+///    `&web=1&channel=dubox` — HMAC key `iuuPc64E4Fhn0rTXEzrnbLph0o5qyEEa`
+///    (hardcoded in Terabox's own public JS). Answers a real M3U8 playlist
+///    (verified live: M3U8_AUTO_360 returns #EXTM3U; 1080 answers errno 130
+///    when that transcode does not exist, so qualities are tried 1080→720→
+///    480→360 until one returns a playlist). AVPlayer plays the playlist.
+/// 4. Download (Unduh): `GET /api/home/info` returns `sign1/sign2/sign3/`
+///    `timestamp`; the download sign is `base64(sign2_fn(sign3, sign1))`
+///    where `sign2` is a JS function source evaluated in JavaScriptCore —
+///    the shorturlinfo sign is NOT valid for the download (verified live:
+///    GET and POST with it both answer errno 2). Then
+///    `POST /share/download` — query `scene=&bdstoken=&shareid=&type=dlink`
+///    `&sign=&timestamp=&need_speed=0` (+ the common params), form body
+///    `product=share&uk=&fid_list="[<fs_id>]"&primaryid=` — answers a `dlink`
+///    array, handed to the normal segmented download queue.
+///    NOTE: /api/home/info answers HTTP 302 → / from this VM under every
+///    variant tried (GET/POST, all param sets, browser headers, both
+///    www.terabox.com and 1024terabox.com) — the sandbox egress looks
+///    bot-gated for that sign-minting endpoint. Whether it answers on a
+///    real phone is decided by the on-device test's [TB] logs, not by
+///    this VM; the home/info step is logged so the result is visible.
+/// 5. `GET /share/list?…&dir=…` — children of a shared folder (still
+///    errno 2 in practice; flat shares resolve through shorturlinfo's
+///    root list instead).
 ///
-/// Verified live (real 7-file share, 30 Nov 2026, from this VM):
-/// the WAP page embeds shareid/uk/sign/timestamp and shorturlinfo
-/// answers errno 0 + the root file list ONLY when those page values
-/// are sent as input (errno 2 without them). /share/download still
-/// answered errno 2 from this VM under every parameter variant tried
-/// (POST, surl instead of shorturl, fresh timestamp, pcftoken/CSRF,
-/// path) — whether it works from a phone session is decided by the
-/// on-device test, not by this VM. Varian POST — yang sempat
-/// disarankan dari luar — sudah termasuk yang dicoba dari VM ini
-/// dan tetap menjawab errno 2; tidak ada bukti VM bahwa mengganti
-/// method/parameter memperbaikinya. /share/list likewise still errno 2;
-/// flat shares resolve through shorturlinfo's root list instead.
-/// KNOWN GAP, intentionally unchanged in the diagnostics round:
-/// this session keeps its cookies in a manual dict on an ephemeral
-/// session (never HTTPCookieStorage.shared), and download requests
-/// send no Cookie header at all — only the full share URL as Referer
-/// (TeraboxView passes the pasted link) and the app UA. Whether the
-/// CDN needs the WAP cookies on the download is decided by the
-/// on-device test's [DL]/[TB] logs, not by guessing here.
 struct TeraboxFile: Identifiable, Hashable {
     var id: String { "\(fsID)-\(path)" }
     let fsID: Int64
@@ -83,6 +90,16 @@ final class TeraboxSession {
     private var shareID = ""
     private var uk = ""
     private var jsToken: String?
+    /// The web client's dp-logid: <6-digit session>"00"<8-digit user>"0001"
+    /// (generated per session by its dplogid lib; a log id, not a secret).
+    private var dpLogID: String = {
+        let session = Int.random(in: 100000...999999)
+        let user = Int.random(in: 10000000...99999999)
+        return "\(session)00\(user)0001"
+    }()
+    /// The computed download sign + its timestamp, cached per session
+    /// (the web client's getSign() does the same for a page lifetime).
+    private var downloadSign: (sign: String, timestamp: String)?
 
     init(userAgent: String) {
         self.userAgent = userAgent
@@ -165,27 +182,31 @@ final class TeraboxSession {
         return Self.files(from: json)
     }
 
-    /// Signed direct download link for one file. The link expires
-    /// quickly, so callers must start the download right away.
+    /// Signed direct download link for one file. The web client's exact
+    /// flow: a computed sign from /api/home/info (NOT the shorturlinfo
+    /// sign — that one answers errno 2 here), then POST /share/download
+    /// with the sign/timestamp in the query and the file ids in the form
+    /// body. The link expires quickly, so callers must start the
+    /// download right away.
     func downloadLink(for file: TeraboxFile) async throws -> URL {
-        var items: [URLQueryItem] = [
-            URLQueryItem(name: "app_id", value: "250528"),
-            URLQueryItem(name: "channel", value: "dubox"),
-            URLQueryItem(name: "product", value: "share"),
-            URLQueryItem(name: "clienttype", value: "0"),
-            URLQueryItem(name: "web", value: "1"),
-            URLQueryItem(name: "dp-logid", value: ""),
-            URLQueryItem(name: "nozip", value: "0"),
-            URLQueryItem(name: "uk", value: uk),
-            URLQueryItem(name: "sign", value: sign),
+        let (sign, timestamp) = try await fetchDownloadSign()
+        var query: [URLQueryItem] = commonQueryItems()
+        query.append(contentsOf: [
+            URLQueryItem(name: "scene", value: ""),
+            URLQueryItem(name: "bdstoken", value: ""),
             URLQueryItem(name: "shareid", value: shareID),
-            URLQueryItem(name: "primaryid", value: shareID),
+            URLQueryItem(name: "type", value: "dlink"),
+            URLQueryItem(name: "sign", value: sign),
             URLQueryItem(name: "timestamp", value: timestamp),
-            URLQueryItem(name: "fid_list", value: "[\(file.fsID)]"),
-            URLQueryItem(name: "shorturl", value: surl),
+            URLQueryItem(name: "need_speed", value: "0"),
+        ])
+        let body: [String: String] = [
+            "product": "share",
+            "uk": uk,
+            "fid_list": "[\(file.fsID)]",
+            "primaryid": shareID,
         ]
-        if let jsToken { items.append(URLQueryItem(name: "jsToken", value: jsToken)) }
-        let json = try await getJSON(path: "/share/download", query: items, referer: baseReferer)
+        let json = try await postJSON(path: "/share/download", query: query, body: body, referer: baseReferer)
         let errno = Self.intValue(json["errno"])
         if errno != 0 { MDMLog("[TB] download errno=\(errno)") }
         guard errno == 0 else { throw Self.error(for: json) }
@@ -209,6 +230,115 @@ final class TeraboxSession {
         MDMLog("[TB] download dlinkHost=\(url.host ?? "-")")
         return url
     }
+
+    /// Streaming (HLS) URL for one video file — the Putar path. The web
+    /// client's own construction: sign = HMAC-SHA1(clienttype + channel +
+    /// browserid + timestamp) with the key hardcoded in its public JS.
+    /// Qualities are tried 1080 → 720 → 480 → 360; the first whose
+    /// response is a playlist (#EXTM3U) wins (a missing transcode answers
+    /// errno 130). AVPlayer plays the returned m3u8 URL natively.
+    func streamURL(for file: TeraboxFile) async throws -> URL {
+        guard let browserid = cookies["browserid"], !browserid.isEmpty else {
+            throw TeraboxError(errno: -1, message: "Sesi Terabox tidak punya browserid — ulangi Cari file dulu.")
+        }
+        let timestamp = String(Int(Date().timeIntervalSince1970))
+        let message = "0" + "dubox" + browserid + timestamp
+        let key = SymmetricKey(data: Data(Self.streamingHMACKey.utf8))
+        let mac = HMAC<SHA1>.authenticationCode(for: Data(message.utf8), using: key)
+        let sign = mac.map { String(format: "%02x", $0) }.joined()
+        for quality in [1080, 720, 480, 360] {
+            var components = URLComponents(string: "\(apiBase)/share/streaming")!
+            components.queryItems = [
+                URLQueryItem(name: "uk", value: uk),
+                URLQueryItem(name: "shareid", value: shareID),
+                URLQueryItem(name: "type", value: "M3U8_AUTO_\(quality)"),
+                URLQueryItem(name: "fid", value: String(file.fsID)),
+                URLQueryItem(name: "sign", value: sign),
+                URLQueryItem(name: "timestamp", value: timestamp),
+                URLQueryItem(name: "jsToken", value: jsToken ?? ""),
+                URLQueryItem(name: "esl", value: "1"),
+                URLQueryItem(name: "isplayer", value: "1"),
+                URLQueryItem(name: "ehps", value: "1"),
+                URLQueryItem(name: "clienttype", value: "0"),
+                URLQueryItem(name: "app_id", value: "250528"),
+                URLQueryItem(name: "web", value: "1"),
+                URLQueryItem(name: "channel", value: "dubox"),
+            ]
+            guard let url = components.url else { continue }
+            do {
+                let (data, _) = try await getData(url: url, referer: baseReferer)
+                let text = String(data: data, encoding: .utf8) ?? ""
+                if text.hasPrefix("#EXTM3U") {
+                    MDMLog("[TB] stream quality=\(quality) ok")
+                    return url
+                }
+                // A JSON errno (e.g. 130 = transcode missing) — try the
+                // next quality down instead of failing the whole Putar.
+                MDMLog("[TB] stream quality=\(quality) miss prefix=\(text.prefix(40))")
+            } catch {
+                MDMLog("[TB] stream quality=\(quality) error=\(error.localizedDescription)")
+            }
+        }
+        throw TeraboxError(errno: -1, message: "Terabox tidak punya streaming untuk video ini (semua kualitas gagal).")
+    }
+
+    /// The download sign, computed the way the web client does: fetch the
+    /// sign materials from /api/home/info, evaluate the sign2 JS function
+    /// with (sign3, sign1) in JavaScriptCore, base64 the result. Cached
+    /// per session, like the web client's getSign().
+    private func fetchDownloadSign() async throws -> (sign: String, timestamp: String) {
+        if let cached = downloadSign { return cached }
+        let json = try await getJSON(path: "/api/home/info", query: commonQueryItems(), referer: baseReferer)
+        let errno = Self.intValue(json["errno"])
+        guard errno == 0 else {
+            MDMLog("[TB] homeinfo errno=\(errno)")
+            throw Self.error(for: json)
+        }
+        guard let sign1 = Self.stringValue(json["sign1"]),
+              let sign2 = Self.stringValue(json["sign2"]),
+              let sign3 = Self.stringValue(json["sign3"]),
+              let timestamp = Self.stringValue(json["timestamp"]) ?? (json["timestamp"] as? NSNumber)?.stringValue,
+              !sign1.isEmpty, !sign2.isEmpty, !sign3.isEmpty, !timestamp.isEmpty else {
+            MDMLog("[TB] homeinfo missing sign fields keys=\(json.keys.sorted())")
+            throw TeraboxError(errno: -1, message: "Terabox tidak mengembalikan bahan tanda tangan unduhan (home/info).")
+        }
+        guard let context = JSContext() else {
+            throw TeraboxError(errno: -1, message: "Mesin JavaScript tidak tersedia untuk menghitung tanda tangan Terabox.")
+        }
+        context.setObject(sign2, forKeyedSubscript: "sign2src" as NSString)
+        guard let fn = context.evaluateScript("new Function('return ' + sign2src)()"), !fn.isUndefined else {
+            MDMLog("[TB] homeinfo sign2 eval failed")
+            throw TeraboxError(errno: -1, message: "Gagal menjalankan fungsi tanda tangan Terabox.")
+        }
+        guard let result = fn.call(withArguments: [sign3, sign1])?.toString(), !result.isEmpty else {
+            MDMLog("[TB] homeinfo sign2 call empty")
+            throw TeraboxError(errno: -1, message: "Fungsi tanda tangan Terabox tidak mengembalikan nilai.")
+        }
+        // zd() in the web client is standard base64 of the string's bytes.
+        let sign = Data(result.utf8).base64EncodedString()
+        MDMLog("[TB] homeinfo ok sign=true ts=\(timestamp)")
+        let cached = (sign: sign, timestamp: timestamp)
+        downloadSign = cached
+        return cached
+    }
+
+    /// The common query params the web client's axios instance adds to
+    /// every API call (app_id/web/channel/clienttype/jsToken/dp-logid).
+    private func commonQueryItems() -> [URLQueryItem] {
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "app_id", value: "250528"),
+            URLQueryItem(name: "web", value: "1"),
+            URLQueryItem(name: "channel", value: "dubox"),
+            URLQueryItem(name: "clienttype", value: "0"),
+            URLQueryItem(name: "dp-logid", value: dpLogID),
+        ]
+        if let jsToken { items.append(URLQueryItem(name: "jsToken", value: jsToken)) }
+        return items
+    }
+
+    /// The HMAC key for the streaming sign, hardcoded in Terabox's own
+    /// public share-page JS (not a secret — it ships in their bundle).
+    private static let streamingHMACKey = "iuuPc64E4Fhn0rTXEzrnbLph0o5qyEEa"
 
     // MARK: - API steps
 
@@ -290,6 +420,44 @@ final class TeraboxSession {
             throw TeraboxError(errno: -1, message: "URL Terabox tidak valid.")
         }
         let (data, _) = try await getData(url: url, referer: referer)
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let json = object as? [String: Any] else {
+            let preview = String(data: data.prefix(120), encoding: .utf8) ?? ""
+            throw TeraboxError(errno: -1, message: "Respons Terabox bukan JSON: \(preview)")
+        }
+        return json
+    }
+
+    /// POST with a form-urlencoded body (the web client's apiPost), for
+    /// /share/download: the query carries the signed params, the body
+    /// carries product/uk/fid_list/primaryid.
+    private func postJSON(path: String, query: [URLQueryItem], body: [String: String], referer: String?) async throws -> [String: Any] {
+        var components = URLComponents(string: "\(apiBase)\(path)")!
+        components.queryItems = query
+        guard let url = components.url else {
+            throw TeraboxError(errno: -1, message: "URL Terabox tidak valid.")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
+        if !cookies.isEmpty {
+            let header = cookies.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "; ")
+            request.setValue(header, forHTTPHeaderField: "Cookie")
+        }
+        let encoded = body.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")" }.joined(separator: "&")
+        request.httpBody = Data(encoded.utf8)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw TeraboxError(errno: -1, message: "Tidak ada respons dari Terabox.")
+        }
+        captureCookies(from: http)
+        guard (200..<300).contains(http.statusCode) else {
+            throw TeraboxError(errno: http.statusCode, message: "Terabox menjawab HTTP \(http.statusCode). Coba lagi nanti.")
+        }
         guard let object = try? JSONSerialization.jsonObject(with: data),
               let json = object as? [String: Any] else {
             let preview = String(data: data.prefix(120), encoding: .utf8) ?? ""
@@ -409,7 +577,7 @@ final class TeraboxSession {
             // session) can pass it.
             message = "Terabox meminta verifikasi tambahan untuk link ini (errno 400210, need verify_v2). Buka linknya di tab Browser — kalau videonya bisa diputar di sana, salin linknya dari halaman itu dan ulangi di sini."
         case 2, -9:
-            message = "Link ini butuh kode ekstraksi atau sudah kedaluwarsa (errno \(errno)). Isi kode ekstraksinya kalau ada."
+            message = "Terabox menolak permintaan ini (errno \(errno)) — linknya mungkin butuh kode ekstraksi, sudah kedaluwarsa, atau tanda tangan unduhannya ditolak. Isi kode ekstraksinya kalau ada, atau ulangi Cari file."
         default:
             if showMsg.lowercased().contains("login") || showMsg.lowercased().contains("sign in") {
                 message = "Link ini butuh login Terabox, jadi tidak bisa diunduh tanpa akun. Buka linknya di tab Browser dan login dulu."
