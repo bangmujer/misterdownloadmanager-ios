@@ -5,11 +5,12 @@ import UniformTypeIdentifiers
 /// Browser, AI chat, My Files, Tools. Settings and API Tester live
 /// inside Tools (Paket B, Fase 4).
 enum AppTab: Hashable {
-    case downloads, browser, ai, files, tools
+    case downloads, browser, music, ai, files, tools
 }
 
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
+    @StateObject private var player = MediaPlayer()
     @Environment(\.mdmScale) var scale
     @State private var selectedTab: AppTab = .downloads
     @State private var showingAdd = false
@@ -37,13 +38,14 @@ struct ContentView: View {
                 // shows the same root views as the iPhone tabs.
                 NavigationSplitView {
                     List(selection: sidebarSelection) {
-                        ForEach([AppTab.downloads, .browser, .ai, .files, .tools], id: \.self) { tab in
+                        ForEach([AppTab.downloads, .browser, .music, .ai, .files, .tools], id: \.self) { tab in
                             Label(sidebarLabel(for: tab), systemImage: sidebarIcon(for: tab)).tag(tab)
                         }
                     }
                     .navigationTitle("Mister Download Manager")
                 } detail: {
                     detailView(for: selectedTab)
+                        .safeAreaInset(edge: .bottom) { MiniPlayerView() }
                 }
             } else {
                 // The system tab bar: on iOS 26 it renders as the floating
@@ -60,6 +62,9 @@ struct ContentView: View {
                     detailView(for: .browser)
                         .tabItem { Label("Browser", systemImage: "globe") }
                         .tag(AppTab.browser)
+                    detailView(for: .music)
+                        .tabItem { Label("Musik", systemImage: "music.note") }
+                        .tag(AppTab.music)
                     detailView(for: .ai)
                         .tabItem { Label("AI", systemImage: "sparkles") }
                         .tag(AppTab.ai)
@@ -70,6 +75,7 @@ struct ContentView: View {
                         .tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }
                         .tag(AppTab.tools)
                 }
+                .safeAreaInset(edge: .bottom) { MiniPlayerView() }
             }
         }
         .onChange(of: store.aiHandoff) { handoff in
@@ -82,6 +88,9 @@ struct ContentView: View {
             Text(store.lastImportMessage ?? "")
         }
         .onAppear { KeyboardDismissTap.installOnce() }
+        .environmentObject(player)
+        .fullScreenCover(item: $player.videoTrack) { track in NativeVideoPlayerView(url: track.url) }
+        .sheet(isPresented: $player.showFullPlayer) { FullPlayerView() }
     }
 
     /// One source for the five root views, shared by the iPhone tab bar
@@ -120,6 +129,8 @@ struct ContentView: View {
                         Button("Batal", role: .cancel) {}
                     }
             }
+        case .music:
+            MusicLibraryView()
         case .browser:
             BrowserView(onExitToDownloads: { selectedTab = .downloads })
         case .ai:
@@ -139,6 +150,7 @@ struct ContentView: View {
         switch tab {
         case .downloads: return "Downloads"
         case .browser: return "Browser"
+        case .music: return "Musik"
         case .ai: return "AI"
         case .files: return "My Files"
         case .tools: return "Tools"
@@ -149,6 +161,7 @@ struct ContentView: View {
         switch tab {
         case .downloads: return "arrow.down.circle"
         case .browser: return "globe"
+        case .music: return "music.note"
         case .ai: return "sparkles"
         case .files: return "folder"
         case .tools: return "wrench.and.screwdriver"
@@ -629,6 +642,7 @@ struct AddURLView: View {
 
 struct DownloadDetailView: View {
     @EnvironmentObject var store: DownloadStore
+    @EnvironmentObject var player: MediaPlayer
     var item: DownloadItem
     @State private var extracted: [URL] = []
     @State private var extractMessage = ""
@@ -688,6 +702,9 @@ struct DownloadDetailView: View {
                     }
                 }
                 if item.state == .completed {
+                    if let kind = playableKind {
+                        Button("Putar") { player.playFile(url: store.downloadsDir.appendingPathComponent(item.fileName), kind: kind) }
+                    }
                     ShareLink(item: store.downloadsDir.appendingPathComponent(item.fileName)) { Label("Share file", systemImage: "square.and.arrow.up") }
                     if ArchiveExtractor.isSupportedArchive(item.fileName) {
                         Button("Extract ZIP here") { extract() }
@@ -782,6 +799,14 @@ struct DownloadDetailView: View {
     /// audio after the video title, e.g. "Judul Video.m4a"). Only
     /// MP4-family audio is offered: AVFoundation's MP4 passthrough
     /// cannot carry Opus/WebM audio either.
+    /// Audio/video kind of this file, if the player can open it.
+    private var playableKind: MediaTrack.Kind? {
+        let ext = (item.fileName as NSString).pathExtension.lowercased()
+        if MediaPlayer.audioExtensions.contains(ext) { return .audio }
+        if MediaPlayer.videoExtensions.contains(ext) { return .video }
+        return nil
+    }
+
     private var mergeAudioURL: URL? {
         guard item.state == .completed else { return nil }
         let ext = (item.fileName as NSString).pathExtension.lowercased()
