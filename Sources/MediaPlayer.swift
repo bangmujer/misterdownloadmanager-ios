@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import SwiftUI
+import UIKit
 
 /// One playable file found by the library auto-scan.
 struct MediaTrack: Identifiable, Equatable {
@@ -33,11 +34,19 @@ final class MediaPlayer: ObservableObject {
     @Published private(set) var queue: [MediaTrack] = []
     @Published var showFullPlayer = false
     @Published var videoTrack: MediaTrack?
+    /// Artwork for the track now playing: the video's first frame
+    /// for a music video, the file's embedded cover for audio.
+    @Published private(set) var currentArtwork: UIImage?
     @Published var shuffle = false
     @Published var repeatMode: RepeatMode = .off
 
     var audioTracks: [MediaTrack] { tracks.filter { $0.kind == .audio } }
     var videoTracks: [MediaTrack] { tracks.filter { $0.kind == .video } }
+    /// Audio + video files, both playable as audio: a music video's
+    /// soundtrack is a song. This is what the Musik segment lists —
+    /// a library of downloaded music videos showed as empty before
+    /// because only audio-only files were listed.
+    var musicTracks: [MediaTrack] { tracks.filter { $0.kind == .audio || $0.kind == .video } }
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -77,13 +86,13 @@ final class MediaPlayer: ObservableObject {
         tracks = found.sorted { $0.modifiedAt > $1.modifiedAt }
     }
 
-    /// Play one audio track, with `list` as the queue after it.
+    /// Play one track, with `list` as the queue after it. Video
+    /// files play as audio here (their soundtrack) — the native
+    /// video player is only used via playVideo(_:).
     func play(track: MediaTrack, in list: [MediaTrack]) {
-        guard track.kind == .audio else { return }
-        let audio = list.filter { $0.kind == .audio }
-        guard !audio.isEmpty else { return }
-        queue = audio
-        queueIndex = audio.firstIndex(of: track) ?? 0
+        guard !list.isEmpty else { return }
+        queue = list
+        queueIndex = list.firstIndex(of: track) ?? 0
         loadCurrentAndPlay()
     }
 
@@ -183,7 +192,9 @@ final class MediaPlayer: ObservableObject {
         player?.replaceCurrentItem(with: AVPlayerItem(url: track.url))
         player?.play()
         isPlaying = true
+        currentArtwork = nil
         Task { await loadMetadata(for: track) }
+        loadArtwork(for: track)
     }
 
     private func itemDidFinish() {
@@ -206,6 +217,37 @@ final class MediaPlayer: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)
+    }
+
+    /// Artwork for the now-playing sheet (the Spotify album-art
+    /// feel): a music video gets its first frame as a thumbnail,
+    /// an audio file gets its embedded cover when it has one.
+    /// The thumbnail generation runs off the main thread so a
+    /// large video file never stutters playback.
+    private func loadArtwork(for track: MediaTrack) {
+        Task.detached { [weak self] in
+            var image: UIImage?
+            if track.kind == .video {
+                let asset = AVURLAsset(url: track.url)
+                let gen = AVAssetImageGenerator(asset: asset)
+                gen.appliesPreferredTrackTransform = true
+                gen.maximumSize = CGSize(width: 600, height: 600)
+                if let cg = try? gen.copyCGImage(at: CMTime(seconds: 1, preferredTimescale: 600), actualTime: nil) {
+                    image = UIImage(cgImage: cg)
+                }
+            } else {
+                let asset = AVURLAsset(url: track.url)
+                if let items = try? await asset.load(.commonMetadata),
+                   let data = items.first(where: { $0.identifier == .commonIdentifierArtwork })?.dataValue {
+                    image = UIImage(data: data)
+                }
+            }
+            guard let image else { return }
+            await MainActor.run {
+                guard let self, self.current?.id == track.id else { return }
+                self.currentArtwork = image
+            }
+        }
     }
 
     /// Real song title/artist from the file's own metadata when it
@@ -280,11 +322,20 @@ struct FullPlayerView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(LinearGradient(colors: [.accentColor, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 260, height: 260)
-                    .overlay(Image(systemName: "music.note").font(.system(size: 72)).foregroundStyle(.white.opacity(0.9)))
-                    .padding(.top, 8)
+                if let art = player.currentArtwork {
+                    Image(uiImage: art)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 260, height: 260)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .padding(.top, 8)
+                } else {
+                    RoundedRectangle(cornerRadius: 20)
+                        .fill(LinearGradient(colors: [.accentColor, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 260, height: 260)
+                        .overlay(Image(systemName: "music.note").font(.system(size: 72)).foregroundStyle(.white.opacity(0.9)))
+                        .padding(.top, 8)
+                }
                 VStack(spacing: 4) {
                     Text(player.current?.title ?? "Tidak ada lagu").font(.title2.weight(.bold)).lineLimit(2).multilineTextAlignment(.center)
                     Text(player.current?.artist ?? "MDM").font(.subheadline).foregroundStyle(.secondary)
@@ -361,6 +412,35 @@ struct FullPlayerView: View {
     }
 }
 
+/// Full-screen video with an always-visible close button. The
+/// native player's own Done control is not reachable in the
+/// fullscreen landscape chrome (reported on-device: once a video
+/// is playing there is no way out), so this overlay X is the way
+/// out — it pauses and dismisses. It sits below the player's own
+/// top chrome so the two never overlap.
+struct VideoPlayerScreen: View {
+    @EnvironmentObject var player: MediaPlayer
+    var track: MediaTrack
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            NativeVideoPlayerView(url: track.url)
+                .ignoresSafeArea()
+            Button { player.videoTrack = nil } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color.black.opacity(0.6))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 56)
+            .padding(.leading, 16)
+        }
+    }
+}
+
 /// The native Apple video player (AVPlayerViewController): system
 /// playback controls, AirPlay, picture-in-picture, Done button.
 struct NativeVideoPlayerView: UIViewControllerRepresentable {
@@ -374,4 +454,9 @@ struct NativeVideoPlayerView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: ()) {
+        controller.player?.pause()
+        controller.player = nil
+    }
 }

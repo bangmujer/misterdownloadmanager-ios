@@ -10,7 +10,7 @@ struct MusicLibraryView: View {
     @State private var segment = 0 // 0 = Musik, 1 = Video
 
     private var shownTracks: [MediaTrack] {
-        segment == 0 ? player.audioTracks : player.videoTracks
+        segment == 0 ? player.musicTracks : player.videoTracks
     }
 
     // No NavigationStack of its own: this view is pushed from the
@@ -45,7 +45,11 @@ struct MusicLibraryView: View {
                 } else {
                     List(shownTracks) { track in
                         Button {
-                            if track.kind == .video { player.playVideo(track) }
+                            // Musik segment: a video plays as audio in
+                            // the Spotify-style player (its soundtrack
+                            // is the song). Video segment: the native
+                            // video player.
+                            if segment == 1 { player.playVideo(track) }
                             else { player.play(track: track, in: shownTracks) }
                         } label: {
                             HStack(spacing: 12) {
