@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.90 — Terabox web inline play, no page hang (unsigned)
+name: MDM iOS IPA v1.0.91 — Terabox web cleanup, no ads or promos (unsigned)
 
 on:
   workflow_dispatch:
