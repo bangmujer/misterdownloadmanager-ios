@@ -5241,14 +5241,12 @@ private struct DrmTimelineView: View {
     }
 
     @ViewBuilder private func licenseRefreshRow(i: Int, r: ForensicEvent, licReqs: [ForensicEvent], tf: DateFormatter) -> some View {
+        let title = "\(tf.string(from: r.time)) · \(r.method) \(URL(string: r.url)?.host ?? r.url)"
+        let gap: TimeInterval? = i > 0 ? r.time.timeIntervalSince(licReqs[i - 1].time) : nil
+        let sub = gap.map { "jeda \(Self.gapText($0)) dari lisensi sebelumnya" } ?? "lisensi pertama di rekaman ini"
         VStack(alignment: .leading, spacing: 2) {
-            Text(tf.string(from: r.time) + " · " + r.method + " " + (URL(string: r.url)?.host ?? r.url)).font(.caption).bold()
-            if i > 0 {
-                let gap = r.time.timeIntervalSince(licReqs[i - 1].time)
-                Text("jeda " + Self.gapText(gap) + " dari lisensi sebelumnya").font(.caption2).foregroundStyle(.secondary)
-            } else {
-                Text("lisensi pertama di rekaman ini").font(.caption2).foregroundStyle(.secondary)
-            }
+            Text(title).font(.caption).bold()
+            Text(sub).font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -5264,9 +5262,12 @@ private struct DrmTimelineView: View {
     @ViewBuilder private func perSiteRow(h: String, evs: [ForensicEvent]) -> some View {
         let systems = Array(Set(evs.map { $0.keyInfo }.filter { !$0.isEmpty })).sorted()
         let kids = Array(Set(evs.flatMap { $0.drmKids })).sorted()
+        let systemsText = systems.isEmpty ? "—" : systems.joined(separator: ", ")
+        let kidsText = kids.isEmpty ? "" : " · KID: \(kids.joined(separator: ", "))"
+        let detail = "Sistem: \(systemsText) · \(evs.count) event\(kidsText)"
         VStack(alignment: .leading, spacing: 2) {
             Text(h).font(.caption).bold()
-            Text("Sistem: " + (systems.isEmpty ? "—" : systems.joined(separator: ", ")) + " · \(evs.count) event" + (kids.isEmpty ? "" : " · KID: " + kids.joined(separator: ", "))).font(.caption2).foregroundStyle(.secondary)
+            Text(detail).font(.caption2).foregroundStyle(.secondary)
         }
     }
 
