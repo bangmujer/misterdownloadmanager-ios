@@ -26,11 +26,22 @@ struct MusicLibraryView: View {
                 .pickerStyle(.segmented)
                 .padding()
                 if shownTracks.isEmpty {
-                    ContentUnavailableView(
-                        segment == 0 ? "Belum ada musik" : "Belum ada video",
-                        systemImage: segment == 0 ? "music.note" : "film",
-                        description: Text("Download lagu atau video dulu — begitu selesai, file-nya langsung muncul di sini.")
-                    )
+                    // Plain VStack, not ContentUnavailableView: the
+                    // app's deployment target is iOS 16.0 and that
+                    // view needs iOS 17+ (run #361 failed on it).
+                    VStack(spacing: 12) {
+                        Image(systemName: segment == 0 ? "music.note" : "film")
+                            .font(.system(size: 48))
+                            .foregroundStyle(.secondary)
+                        Text(segment == 0 ? "Belum ada musik" : "Belum ada video")
+                            .font(.headline)
+                        Text("Download lagu atau video dulu — begitu selesai, file-nya langsung muncul di sini.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(shownTracks) { track in
                         Button {
