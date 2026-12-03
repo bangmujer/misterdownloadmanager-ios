@@ -282,8 +282,8 @@ enum JSBeautifier {
                 var j = i
                 while j < n && isIdChar(chars[j]) { j += 1 }
                 let word = String(chars[i..<j])
-                if !atLineStart, let prev = out.last {
-                    if prev.isLetter || prev.isNumber || prev == "_" || prev == "$" || prev == "'" || prev == "\"" || prev == ")" || prev == "]" {
+                if !atLineStart, let prev = out.last, let pc = prev.last {
+                    if pc.isLetter || pc.isNumber || prev == "_" || prev == "$" || prev == "'" || prev == "\"" || prev == ")" || prev == "]" {
                         emit(" ")
                     }
                 }
@@ -486,6 +486,7 @@ enum StorageExporter {
 
 // MARK: - 7. Simpan response
 
+@MainActor
 enum ResponseSaver {
     static func save(entry: DevNetworkEntry) -> URL? {
         guard !entry.responseBody.isEmpty else { return nil }
@@ -509,5 +510,236 @@ enum ResponseSaver {
             try Data(entry.responseBody.utf8).write(to: dest)
             return dest
         } catch { return nil }
+    }
+}
+
+// MARK: - 8. Pemindai secret di JS (v1.0.98)
+
+struct SecretFinding: Identifiable {
+    var id = UUID()
+    var file: String
+    var pattern: String
+    var severity: String
+    var value: String
+    var line: Int
+    var context: String
+}
+
+enum SecretScanner {
+    struct Pattern {
+        var name: String
+        var severity: String
+        var regex: String
+    }
+
+    static let patterns: [Pattern] = [
+        Pattern(name: "AWS Access Key", severity: "Tinggi", regex: "AKIA[0-9A-Z]{16}"),
+        Pattern(name: "GitHub Token", severity: "Tinggi", regex: "(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}"),
+        Pattern(name: "OpenAI Key", severity: "Tinggi", regex: "sk-(proj-)?[A-Za-z0-9_-]{20,}"),
+        Pattern(name: "Google API Key", severity: "Tinggi", regex: "AIza[0-9A-Za-z_\\-]{35}"),
+        Pattern(name: "Slack Token", severity: "Tinggi", regex: "xox[baprs]-[A-Za-z0-9\\-]{10,}"),
+        Pattern(name: "Stripe Key", severity: "Tinggi", regex: "(sk|pk)_(live|test)_[A-Za-z0-9]{16,}"),
+        Pattern(name: "SendGrid Key", severity: "Tinggi", regex: "SG\\.[A-Za-z0-9_\\-]{22}\\.[A-Za-z0-9_\\-]{43}"),
+        Pattern(name: "Private Key", severity: "Tinggi", regex: "-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----"),
+        Pattern(name: "JWT", severity: "Sedang", regex: "eyJ[A-Za-z0-9_\\-]+\\.eyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+"),
+        Pattern(name: "Bearer Token", severity: "Sedang", regex: "Bearer [A-Za-z0-9._\\-]{20,}"),
+        Pattern(name: "Secret Assignment", severity: "Sedang", regex: "(?i)(api[_-]?key|api[_-]?secret|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\\s*[:=]\\s*['\"][^'\"]{8,}['\"]"),
+        Pattern(name: "Password Assignment", severity: "Sedang", regex: "(?i)(password|passwd)\\s*[:=]\\s*['\"][^'\"]{4,}['\"]")
+    ]
+
+    /// Scans one JS source for hardcoded secrets. Returns one finding per
+    /// match (value truncated to 120 chars; the full value is one tap away
+    /// via the copy button in the UI).
+    static func scan(text: String, file: String) -> [SecretFinding] {
+        var out: [SecretFinding] = []
+        let lines = text.components(separatedBy: "\n")
+        var lineStart = 0
+        var lineStarts: [Int] = []
+        for line in lines { lineStarts.append(lineStart); lineStart += line.count + 1 }
+        func lineNumber(for offset: Int) -> Int {
+            var lo = 0, hi = lineStarts.count - 1, ans = 1
+            while lo <= hi {
+                let mid = (lo + hi) / 2
+                if lineStarts[mid] <= offset { ans = mid + 1; lo = mid + 1 } else { hi = mid - 1 }
+            }
+            return ans
+        }
+        for p in patterns {
+            guard let re = try? NSRegularExpression(pattern: p.regex) else { continue }
+            let ns = text as NSString
+            for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let value = ns.substring(with: m.range)
+                let ln = lineNumber(for: m.range.location)
+                let ctx = (ln >= 1 && ln <= lines.count) ? lines[ln - 1].trimmingCharacters(in: .whitespaces).prefix(160) : ""
+                out.append(SecretFinding(file: file, pattern: p.name, severity: p.severity, value: String(value.prefix(120)), line: ln, context: String(ctx)))
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - 9. Auto-decode (v1.0.98)
+
+struct AutoDecode: Identifiable {
+    var id = UUID()
+    var label: String
+    var value: String
+}
+
+enum AutoDecoder {
+    /// Tries to decode a value: JWT (header + payload), base64 / base64url,
+    /// hex, and URL percent-encoding. Returns only decodings that produce
+    /// readable text different from the input (max 5).
+    static func decodings(for input: String) -> [AutoDecode] {
+        let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return [] }
+        var out: [AutoDecode] = []
+        func add(_ label: String, _ value: String) {
+            guard !value.isEmpty, value != s, out.count < 5,
+                  !out.contains(where: { $0.value == value }) else { return }
+            out.append(AutoDecode(label: label, value: value))
+        }
+        func readable(_ t: String) -> Bool {
+            guard !t.isEmpty else { return false }
+            let printable = t.unicodeScalars.filter { $0.isASCII && ($0.value >= 32 && $0.value < 127 || $0.value == 10 || $0.value == 13 || $0.value == 9) }.count
+            return Double(printable) / Double(t.unicodeScalars.count) > 0.85
+        }
+        // JWT: three base64url parts, first two decode to JSON.
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 3,
+           let hd = WebForensics.base64URLDecode(String(parts[0])),
+           let pd = WebForensics.base64URLDecode(String(parts[1])),
+           let ht = String(data: hd, encoding: .utf8), ht.hasPrefix("{"),
+           let pt = String(data: pd, encoding: .utf8), pt.hasPrefix("{") {
+            add("JWT header", prettyJSON(ht))
+            add("JWT payload", prettyJSON(pt))
+            return out
+        }
+        // Whole string as base64 / base64url.
+        if let d = dataFromBase64(s), let t = String(data: d, encoding: .utf8), readable(t) {
+            add("Base64", t)
+        }
+        // Whole string as hex.
+        if let d = dataFromHex(s), let t = String(data: d, encoding: .utf8), readable(t) {
+            add("Hex", t)
+        }
+        // URL percent-encoding.
+        if s.contains("%"), let t = s.removingPercentEncoding, t != s, readable(t) {
+            add("URL-decode", t)
+        }
+        // Tokens inside the string: base64-ish and hex runs.
+        let ns = s as NSString
+        if let re = try? NSRegularExpression(pattern: "[A-Za-z0-9+/=_\\-]{20,}") {
+            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+                let token = ns.substring(with: m.range)
+                if let d = dataFromBase64(token), let t = String(data: d, encoding: .utf8), readable(t), t != token {
+                    add("Base64 di dalam teks", t)
+                }
+                if out.count >= 5 { break }
+            }
+        }
+        if let re = try? NSRegularExpression(pattern: "\\b[0-9a-fA-F]{16,}\\b") {
+            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+                let token = ns.substring(with: m.range)
+                if let d = dataFromHex(token), let t = String(data: d, encoding: .utf8), readable(t), t != token {
+                    add("Hex di dalam teks", t)
+                }
+                if out.count >= 5 { break }
+            }
+        }
+        return out
+    }
+
+    private static func prettyJSON(_ text: String) -> String {
+        guard let d = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: d),
+              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+              let out = String(data: pretty, encoding: .utf8) else { return text }
+        return out
+    }
+
+    private static func dataFromBase64(_ s: String) -> Data? {
+        var t = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let pad = (4 - t.count % 4) % 4
+        t += String(repeating: "=", count: pad)
+        guard t.count >= 16, t.count % 4 == 0 else { return nil }
+        return Data(base64Encoded: t)
+    }
+
+    private static func dataFromHex(_ s: String) -> Data? {
+        guard s.count >= 16, s.count % 2 == 0, s.allSatisfy({ $0.isHexDigit }) else { return nil }
+        var data = Data()
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let next = s.index(idx, offsetBy: 2)
+            guard let byte = UInt8(s[idx..<next], radix: 16) else { return nil }
+            data.append(byte)
+            idx = next
+        }
+        return data
+    }
+}
+
+// MARK: - 10. Peta panggilan / call graph (v1.0.98)
+
+struct CallGraphNode: Identifiable {
+    var id: String
+    var label: String
+    var detail: String
+    var count: Int
+}
+
+struct CallGraphEdge: Identifiable {
+    var id: String { from + "->" + to }
+    var from: String
+    var to: String
+    var count: Int
+}
+
+struct CallGraphData {
+    var scripts: [CallGraphNode]
+    var endpoints: [CallGraphNode]
+    var edges: [CallGraphEdge]
+}
+
+enum CallGraph {
+    /// Builds a bipartite call graph from recorded requests: the caller
+    /// script (first stack frame's file, or "(halaman)" when the stack is
+    /// missing) on the left, the endpoint it called on the right.
+    static func build(from events: [ForensicEvent], maxNodes: Int = 30) -> CallGraphData {
+        var scriptCounts: [String: Int] = [:]
+        var endpointCounts: [String: Int] = [:]
+        var edgeCounts: [String: [String: Int]] = [:]
+        let urlRe = try? NSRegularExpression(pattern: "https?://[^\\s\\)\"']+")
+        for e in events where e.kind == .request {
+            guard let url = URL(string: e.url), let host = url.host else { continue }
+            let endpoint = e.method.uppercased() + " " + host + url.path
+            var caller = "(halaman)"
+            if let first = e.stack.split(separator: "\n").first {
+                let line = String(first)
+                if let re = urlRe, let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) {
+                    let found = (line as NSString).substring(with: m.range)
+                    if let u = URL(string: found) {
+                        let last = u.lastPathComponent
+                        caller = last.isEmpty ? (u.host ?? found) : last
+                    } else { caller = found }
+                }
+            }
+            scriptCounts[caller, default: 0] += 1
+            endpointCounts[endpoint, default: 0] += 1
+            edgeCounts[caller, default: [:]][endpoint, default: 0] += 1
+        }
+        let scripts = scriptCounts.sorted { $0.value > $1.value }.prefix(maxNodes).map {
+            CallGraphNode(id: $0.key, label: $0.key, detail: "\($0.value)x panggilan", count: $0.value)
+        }
+        let endpoints = endpointCounts.sorted { $0.value > $1.value }.prefix(maxNodes).map {
+            CallGraphNode(id: $0.key, label: $0.key, detail: "\($0.value)x dipanggil", count: $0.value)
+        }
+        var edges: [CallGraphEdge] = []
+        for (from, tos) in edgeCounts {
+            for (to, count) in tos { edges.append(CallGraphEdge(from: from, to: to, count: count)) }
+        }
+        edges.sort { $0.count > $1.count }
+        return CallGraphData(scripts: scripts, endpoints: endpoints, edges: edges)
     }
 }

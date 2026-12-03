@@ -36,7 +36,7 @@ import Foundation
 // MARK: - Models
 
 enum ForensicEventKind: String, Codable {
-    case request, hmac, key, hash, ws, dom, track, sse
+    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept
 }
 
 struct TokenFinding: Identifiable, Codable {
@@ -54,6 +54,41 @@ struct M3U8Info: Codable {
     var segments: Int
     var tokenParams: [String]
     var isMaster: Bool
+}
+
+/// One intercept / breakpoint rule (v1.0.98). `match` is a URL substring.
+/// mode intercept: the action runs silently on every match. mode
+/// breakpoint: the request pauses until the user releases or cancels it.
+/// action replaceResponse only applies to fetch (XHR cannot substitute a
+/// response); the other actions apply to fetch and XHR.
+enum InterceptMode: String, Codable, CaseIterable {
+    case intercept, breakpoint
+}
+
+enum InterceptAction: String, Codable, CaseIterable {
+    case block, replaceURL, setHeader, replaceBody, replaceResponse
+}
+
+struct InterceptRule: Identifiable, Codable {
+    var id = UUID()
+    var name: String
+    var match: String
+    var mode: InterceptMode = .intercept
+    var action: InterceptAction = .block
+    var value: String = ""
+    var header: String = ""
+    var enabled = true
+
+    var modeLabel: String { mode == .intercept ? "Intercept" : "Breakpoint" }
+    var actionLabel: String {
+        switch action {
+        case .block: return "Blokir request"
+        case .replaceURL: return "Ganti URL"
+        case .setHeader: return "Set header"
+        case .replaceBody: return "Ganti body"
+        case .replaceResponse: return "Ganti respons"
+        }
+    }
 }
 
 /// Diff between two recordings (baseline vs current): what appeared and
@@ -130,6 +165,7 @@ struct ForensicEvent: Identifiable, Codable {
     var hex: String = ""
     var b64: String = ""
     var direction: String = ""
+    var bpId: String = ""
     var tokens: [TokenFinding] = []
     var m3u8: M3U8Info?
 }
@@ -137,8 +173,8 @@ struct ForensicEvent: Identifiable, Codable {
 // MARK: - Hook script
 
 enum WebForensics {
-    static let recordFlagOn = "window.__mdmForensicsOn = true; if (window.__mdmForensicsWatchCryptoJS) window.__mdmForensicsWatchCryptoJS(); if (window.__mdmForensicsDomSnapshot) window.__mdmForensicsDomSnapshot();"
-    static let recordFlagOff = "window.__mdmForensicsOn = false;"
+    static let recordFlagOn = "window.__mdmForensicsOn = true; if (window.__mdmForensicsWatchCryptoJS) window.__mdmForensicsWatchCryptoJS(); if (window.__mdmForensicsDomSnapshot) window.__mdmForensicsDomSnapshot(); if (window.__mdmForensicsHookEval) window.__mdmForensicsHookEval();"
+    static let recordFlagOff = "window.__mdmForensicsOn = false; if (window.__mdmForensicsUnhookEval) window.__mdmForensicsUnhookEval();"
 
     static let hookScript = """
     (function() {
@@ -198,32 +234,106 @@ enum WebForensics {
         } catch (e) {}
         return h;
       }
-      var origFetch = window.fetch;
-      window.fetch = function mdmForensicFetch() {
-        if (!on()) return origFetch.apply(this, arguments);
-        var url = '', method = 'GET', reqHeaders = {}, reqBody = '';
+      // ---- Intercept & breakpoint (v1.0.98): rules come from native as
+      // window.__mdmInterceptRules (array of {id,name,match,mode,action,
+      // value,header,enabled}); __mdmInterceptOn is the master switch.
+      // Only fetch/XHR can be intercepted — navigation, images, scripts
+      // and WebSocket loads never pass through here.
+      var bpSeq = 0;
+      var bpPending = {};
+      var bpPendingXHR = {};
+      function findRule(url, method, kind) {
         try {
-          var input = arguments[0];
-          url = (typeof input === 'string') ? input : (input && input.url) || '';
-          var opts = arguments[1] || {};
-          method = opts.method || (input && input.method) || 'GET';
-          reqHeaders = readHeaders(input, opts);
-          if (opts.body) reqBody = shortStr(opts.body, 4000);
-          else if (input && input.body) { try { reqBody = shortStr(input.body, 4000); } catch (e0) {} }
+          if (!window.__mdmInterceptOn || !window.__mdmInterceptRules) return null;
+          for (var r = 0; r < window.__mdmInterceptRules.length; r++) {
+            var rule = window.__mdmInterceptRules[r];
+            if (!rule.enabled || rule.mode !== kind) continue;
+            if (String(url).indexOf(rule.match) !== -1) return rule;
+          }
         } catch (e) {}
-        var stk = stackOf();
+        return null;
+      }
+      function applyInterceptRule(rule, url, method, headers, body) {
+        var out = { url: url, method: method, headers: headers, body: body, blocked: false, changed: [], changedHeader: null };
+        try {
+          if (rule.action === 'block') { out.blocked = true; return out; }
+          if (rule.action === 'replaceURL' && rule.value) { out.url = rule.value; out.changed.push('URL diganti'); }
+          if (rule.action === 'setHeader' && rule.header) {
+            var nh = {};
+            for (var k in headers) { nh[k] = headers[k]; }
+            nh[rule.header] = rule.value || '';
+            out.headers = nh;
+            out.changedHeader = { name: rule.header, value: rule.value || '' };
+            out.changed.push('header ' + rule.header + ' diset');
+          }
+          if (rule.action === 'replaceBody' && rule.value !== undefined && rule.value !== null) { out.body = rule.value; out.changed.push('body diganti'); }
+          if (rule.action === 'replaceResponse') { out.changed.push('respons diganti (fetch saja)'); }
+        } catch (e) {}
+        return out;
+      }
+      function breakpointFetch(rule, url, method, headers, rawBody, dispBody, stk) {
+        var id = 'bp' + (++bpSeq) + '_' + Date.now();
+        return new Promise(function(resolve, reject) {
+          bpPending[id] = { resolve: resolve, reject: reject, rule: rule, url: url, method: method, headers: headers, body: rawBody };
+          post({kind: 'forensic', type: 'breakpoint', bpId: id, method: method, url: String(url), reqHeaders: headers, reqBody: dispBody, message: rule.name, stack: stk});
+          setTimeout(function() {
+            if (bpPending[id]) { delete bpPending[id]; resolve({ url: url, method: method, headers: headers, body: rawBody }); }
+          }, 60000);
+        });
+      }
+      function resolveXHRBreakpoint(id, action, newUrl, newHeaders, newBody) {
+        var p = bpPendingXHR[id];
+        if (!p) return;
+        delete bpPendingXHR[id];
+        if (action === 'cancel') {
+          try { p.xhr.dispatchEvent(new Event('error')); } catch (e) {}
+          return;
+        }
+        try {
+          if (newUrl) { origOpen.call(p.xhr, p.xhr.__mdmFMethod || 'GET', newUrl); p.xhr.__mdmFURL = newUrl; }
+          if (newHeaders) {
+            p.xhr.__mdmFReqHeaders = p.xhr.__mdmFReqHeaders || {};
+            for (var hk in newHeaders) { origSetHeader.call(p.xhr, hk, newHeaders[hk]); p.xhr.__mdmFReqHeaders[hk] = newHeaders[hk]; }
+          }
+          origSend.call(p.xhr, (newBody === undefined || newBody === null) ? p.body : newBody);
+        } catch (e) {}
+      }
+      window.__mdmBreakpointResolve = function(id, action, newUrl, newHeaders, newBody, changedHeaders) {
+        var p = bpPending[id];
+        if (p) {
+          delete bpPending[id];
+          if (action === 'cancel') { p.reject(new Error('Cancelled by breakpoint')); return; }
+          p.resolve({ url: newUrl || p.url, method: p.method, headers: newHeaders || p.headers, body: (newBody === undefined || newBody === null) ? p.body : newBody });
+          return;
+        }
+        resolveXHRBreakpoint(id, action, newUrl, changedHeaders, newBody);
+      };
+      var origFetch = window.fetch;
+      function mdmDoFetch(origArgs, url, method, headers, body, stk, replaceResp) {
+        var args = origArgs;
+        if (!args) {
+          var init = { method: method || 'GET' };
+          if (headers) init.headers = headers;
+          if (body !== undefined && body !== null && body !== '') init.body = body;
+          args = [url, init];
+        }
+        var dispBody = (typeof body === 'string') ? String(body).slice(0, 4000) : (body ? '[binary]' : '');
         var start = performance.now();
-        return origFetch.apply(this, arguments).then(function(res) {
+        return origFetch.apply(window, args).then(function(res) {
           var h = {};
           try { res.headers.forEach(function(v, k) { h[k] = v; }); } catch (e2) {}
           var mime = '';
           try { mime = res.headers.get('content-type') || ''; } catch (e3) {}
           var isM3U8 = String(url).indexOf('.m3u8') !== -1;
           var done = false;
-          function send(status, body) {
+          function send(status, b) {
             if (done) return; done = true;
             if (!on()) return;
-            post({kind: 'forensic', type: 'request', method: method, url: String(url), status: status, duration: Math.round(performance.now() - start), reqHeaders: reqHeaders, reqBody: reqBody, resHeaders: h, resBody: body || '', mime: mime, stack: stk});
+            post({kind: 'forensic', type: 'request', method: method, url: String(url), status: status, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, resHeaders: h, resBody: b || '', mime: mime, stack: stk});
+          }
+          if (replaceResp !== undefined && replaceResp !== null) {
+            send(res.status, String(replaceResp).slice(0, 20000));
+            try { return new Response(replaceResp, { status: res.status, headers: { 'Content-Type': 'text/plain' } }); } catch (e9) { return res; }
           }
           try {
             var p = res.clone().text();
@@ -234,9 +344,44 @@ enum WebForensics {
           setTimeout(function() { send(res.status, ''); }, 2000);
           return res;
         }).catch(function(err) {
-          if (on()) post({kind: 'forensic', type: 'request', method: method, url: String(url), status: 0, duration: Math.round(performance.now() - start), reqHeaders: reqHeaders, reqBody: reqBody, resHeaders: {}, resBody: '', mime: '', stack: stk});
+          if (on()) post({kind: 'forensic', type: 'request', method: method, url: String(url), status: 0, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, resHeaders: {}, resBody: '', mime: '', stack: stk});
           throw err;
         });
+      }
+      window.fetch = function mdmForensicFetch() {
+        if (!on()) return origFetch.apply(this, arguments);
+        var url = '', method = 'GET', reqHeaders = {}, reqBody = '', origBody = '';
+        try {
+          var input = arguments[0];
+          url = (typeof input === 'string') ? input : (input && input.url) || '';
+          var opts = arguments[1] || {};
+          method = opts.method || (input && input.method) || 'GET';
+          reqHeaders = readHeaders(input, opts);
+          origBody = opts.body || (input && input.body) || '';
+          if (opts.body) reqBody = shortStr(opts.body, 4000);
+          else if (input && input.body) { try { reqBody = shortStr(input.body, 4000); } catch (e0) {} }
+        } catch (e) {}
+        var stk = stackOf();
+        var bpRule = findRule(url, method, 'breakpoint');
+        if (bpRule) {
+          return breakpointFetch(bpRule, url, method, reqHeaders, origBody, reqBody, stk).then(function(d) {
+            return mdmDoFetch(null, d.url, method, d.headers, d.body, stk, null);
+          });
+        }
+        var iRule = findRule(url, method, 'intercept');
+        if (iRule) {
+          var applied = applyInterceptRule(iRule, url, method, reqHeaders, origBody);
+          if (applied.blocked) {
+            post({kind: 'forensic', type: 'intercept', method: method, url: String(url), status: 403, message: 'Rule ' + iRule.name + ': diblokir', stack: stk});
+            try { return Promise.resolve(new Response('', { status: 403, statusText: 'Blocked by MDM' })); } catch (e8) { return Promise.reject(new Error('Blocked by MDM intercept rule: ' + iRule.name)); }
+          }
+          if (applied.changed.length) {
+            post({kind: 'forensic', type: 'intercept', method: method, url: String(applied.url), status: 0, message: 'Rule ' + iRule.name + ': ' + applied.changed.join(', '), stack: stk});
+          }
+          var rr = (iRule.action === 'replaceResponse') ? iRule.value : null;
+          return mdmDoFetch(null, applied.url, method, applied.headers, applied.body, stk, rr);
+        }
+        return mdmDoFetch(arguments, url, method, reqHeaders, origBody, stk, null);
       };
       var origOpen = XMLHttpRequest.prototype.open;
       var origSend = XMLHttpRequest.prototype.send;
@@ -274,6 +419,33 @@ enum WebForensics {
         }
         xhr.addEventListener('load', done);
         xhr.addEventListener('error', done);
+        var xbpRule = findRule(xhr.__mdmFURL || '', xhr.__mdmFMethod || 'GET', 'breakpoint');
+        if (xbpRule) {
+          var xbpId = 'bp' + (++bpSeq) + '_' + Date.now();
+          bpPendingXHR[xbpId] = { xhr: xhr, body: body, start: start, stk: stk };
+          post({kind: 'forensic', type: 'breakpoint', bpId: xbpId, method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), reqHeaders: xhr.__mdmFReqHeaders || {}, reqBody: reqBody, message: xbpRule.name, stack: stk});
+          setTimeout(function() { resolveXHRBreakpoint(xbpId, 'continue', null, null, null); }, 60000);
+          return;
+        }
+        var xiRule = findRule(xhr.__mdmFURL || '', xhr.__mdmFMethod || 'GET', 'intercept');
+        if (xiRule) {
+          var xapplied = applyInterceptRule(xiRule, xhr.__mdmFURL || '', xhr.__mdmFMethod || 'GET', xhr.__mdmFReqHeaders || {}, body);
+          if (xapplied.blocked) {
+            post({kind: 'forensic', type: 'intercept', method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), status: 403, message: 'Rule ' + xiRule.name + ': diblokir', stack: stk});
+            try { xhr.dispatchEvent(new Event('error')); } catch (e5) {}
+            return;
+          }
+          if (xapplied.changed.length) {
+            post({kind: 'forensic', type: 'intercept', method: xhr.__mdmFMethod || 'GET', url: String(xapplied.url), status: 0, message: 'Rule ' + xiRule.name + ': ' + xapplied.changed.join(', '), stack: stk});
+          }
+          if (xapplied.url !== (xhr.__mdmFURL || '')) {
+            try { origOpen.call(xhr, xhr.__mdmFMethod || 'GET', xapplied.url); xhr.__mdmFURL = xapplied.url; } catch (e6) {}
+          }
+          if (xapplied.changedHeader) {
+            try { origSetHeader.call(xhr, xapplied.changedHeader.name, xapplied.changedHeader.value); xhr.__mdmFReqHeaders = xapplied.headers; } catch (e7) {}
+          }
+          return origSend.call(xhr, xapplied.body);
+        }
         return origSend.apply(this, arguments);
       };
       function hookSubtle() {
@@ -428,7 +600,12 @@ enum WebForensics {
         try {
           var d = n.tagName ? n.tagName.toLowerCase() : '#text';
           if (n.id) d += '#' + n.id;
-          if (n.className && typeof n.className === 'string') d += '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.');
+          if (n.className && typeof n.className === 'string') {
+            var clsParts = n.className.trim().split(' ');
+            var cls = [];
+            for (var ci = 0; ci < clsParts.length && cls.length < 2; ci++) { if (clsParts[ci]) cls.push(clsParts[ci]); }
+            if (cls.length) d += '.' + cls.join('.');
+          }
           if (n.src) d += ' src=' + String(n.src).slice(0, 120);
           return d;
         } catch (e) { return '?'; }
@@ -550,6 +727,98 @@ enum WebForensics {
           }
         } catch (e) {}
       }
+      // ---- eval & WASM detection (v1.0.98): installed lazily when
+      // recording starts (direct eval keeps its local scope until then),
+      // restored when recording stops.
+      var origEvalFn = null, origFunctionCtor = null;
+      var origWasmInstantiate = null, origWasmInstantiateStreaming = null, origWasmCompile = null, origWasmCompileStreaming = null;
+      var origSetTimeout = null, origSetInterval = null;
+      function wasmSize(b) {
+        try {
+          if (!b) return '';
+          if (b.byteLength !== undefined) return b.byteLength + ' B';
+          return '';
+        } catch (e) { return ''; }
+      }
+      function hookEvalWasm() {
+        try {
+          if (window.__mdmFEvalHooked) return;
+          window.__mdmFEvalHooked = true;
+          origEvalFn = window.eval;
+          window.eval = function(code) {
+            if (on()) post({kind: 'forensic', type: 'eval', url: location.href, message: String(code).slice(0, 500), stack: stackOf()});
+            return origEvalFn(code);
+          };
+          origFunctionCtor = window.Function;
+          window.Function = function() {
+            if (on()) {
+              var parts = [];
+              for (var a = 0; a < arguments.length; a++) { try { parts.push(String(arguments[a]).slice(0, 200)); } catch (e) { parts.push('[?]'); } }
+              post({kind: 'forensic', type: 'eval', url: location.href, message: 'new Function(' + parts.join(', ') + ')', stack: stackOf()});
+            }
+            return origFunctionCtor.apply(this, arguments);
+          };
+          window.Function.prototype = origFunctionCtor.prototype;
+          if (window.WebAssembly) {
+            if (WebAssembly.instantiate) {
+              origWasmInstantiate = WebAssembly.instantiate;
+              WebAssembly.instantiate = function(bytes, imports) {
+                if (on()) post({kind: 'forensic', type: 'wasm', url: location.href, message: 'WebAssembly.instantiate ' + wasmSize(bytes), stack: stackOf()});
+                return origWasmInstantiate.apply(WebAssembly, arguments);
+              };
+            }
+            if (WebAssembly.instantiateStreaming) {
+              origWasmInstantiateStreaming = WebAssembly.instantiateStreaming;
+              WebAssembly.instantiateStreaming = function(source, imports) {
+                if (on()) post({kind: 'forensic', type: 'wasm', url: location.href, message: 'WebAssembly.instantiateStreaming', stack: stackOf()});
+                return origWasmInstantiateStreaming.apply(WebAssembly, arguments);
+              };
+            }
+            if (WebAssembly.compile) {
+              origWasmCompile = WebAssembly.compile;
+              WebAssembly.compile = function(bytes) {
+                if (on()) post({kind: 'forensic', type: 'wasm', url: location.href, message: 'WebAssembly.compile ' + wasmSize(bytes), stack: stackOf()});
+                return origWasmCompile.apply(WebAssembly, arguments);
+              };
+            }
+            if (WebAssembly.compileStreaming) {
+              origWasmCompileStreaming = WebAssembly.compileStreaming;
+              WebAssembly.compileStreaming = function(source) {
+                if (on()) post({kind: 'forensic', type: 'wasm', url: location.href, message: 'WebAssembly.compileStreaming', stack: stackOf()});
+                return origWasmCompileStreaming.apply(WebAssembly, arguments);
+              };
+            }
+          }
+          origSetTimeout = window.setTimeout;
+          window.setTimeout = function(fn, ms) {
+            if (typeof fn === 'string' && on()) post({kind: 'forensic', type: 'eval', url: location.href, message: 'setTimeout(string): ' + String(fn).slice(0, 500), stack: stackOf()});
+            return origSetTimeout.apply(window, arguments);
+          };
+          origSetInterval = window.setInterval;
+          window.setInterval = function(fn, ms) {
+            if (typeof fn === 'string' && on()) post({kind: 'forensic', type: 'eval', url: location.href, message: 'setInterval(string): ' + String(fn).slice(0, 500), stack: stackOf()});
+            return origSetInterval.apply(window, arguments);
+          };
+        } catch (e) {}
+      }
+      function unhookEvalWasm() {
+        try {
+          if (!window.__mdmFEvalHooked) return;
+          window.__mdmFEvalHooked = false;
+          if (origEvalFn) window.eval = origEvalFn;
+          if (origFunctionCtor) window.Function = origFunctionCtor;
+          if (window.WebAssembly) {
+            if (origWasmInstantiate) WebAssembly.instantiate = origWasmInstantiate;
+            if (origWasmInstantiateStreaming) WebAssembly.instantiateStreaming = origWasmInstantiateStreaming;
+            if (origWasmCompile) WebAssembly.compile = origWasmCompile;
+            if (origWasmCompileStreaming) WebAssembly.compileStreaming = origWasmCompileStreaming;
+          }
+          if (origSetTimeout) window.setTimeout = origSetTimeout;
+          if (origSetInterval) window.setInterval = origSetInterval;
+        } catch (e) {}
+      }
+      window.__mdmForensicsHookEval = hookEvalWasm;
+      window.__mdmForensicsUnhookEval = unhookEvalWasm;
       hookDom();
       hookTracking();
       hookBeaconSSE();
@@ -693,10 +962,12 @@ extension BrowserSession {
     static let forensicEventCap = 500
 
     func appendForensic(body: [String: Any]) {
-        guard forensicRecording else { return }
         let type = body["type"] as? String ?? "request"
+        // Intercept & breakpoint work even when recording is off (they are
+        // standalone tools); their events still land in the timeline.
+        guard forensicRecording || type == "intercept" || type == "breakpoint" else { return }
         var event = ForensicEvent(
-            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : .request,
+            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "intercept" || type == "breakpoint" ? .intercept : .request,
             method: body["method"] as? String ?? "",
             url: body["url"] as? String ?? "",
             status: (body["status"] as? NSNumber)?.intValue ?? 0,
@@ -713,7 +984,8 @@ extension BrowserSession {
             message: body["message"] as? String ?? "",
             hex: body["hex"] as? String ?? "",
             b64: body["b64"] as? String ?? "",
-            direction: body["direction"] as? String ?? "")
+            direction: body["direction"] as? String ?? "",
+            bpId: body["bpId"] as? String ?? "")
         if event.kind == .request {
             let host = URL(string: event.url)?.host ?? "web"
             let hmacs = (forensicEvents[host] ?? []).filter { $0.kind == .hmac }
@@ -727,6 +999,9 @@ extension BrowserSession {
         if bucket.count >= Self.forensicEventCap { bucket.removeFirst(bucket.count - Self.forensicEventCap + 1) }
         bucket.append(event)
         forensicEvents[host] = bucket
+        if type == "breakpoint" && !event.bpId.isEmpty {
+            pendingBreakpoint = event
+        }
     }
 
     func startForensicRecording() {
@@ -741,6 +1016,7 @@ extension BrowserSession {
             DispatchQueue.main.async { self?.forensicStorageBefore = (cookies, local, session) }
         }
         evaluateJS(WebForensics.recordFlagOn, completion: nil)
+        applyInterceptRules()
     }
 
     func stopForensicRecording() {
@@ -765,6 +1041,94 @@ extension BrowserSession {
     func reapplyForensicsFlag(to webView: WKWebView) {
         guard forensicRecording else { return }
         webView.evaluateJavaScript(WebForensics.recordFlagOn, completionHandler: nil)
+        applyInterceptRules()
+    }
+
+    // MARK: - v1.0.98: intercept & breakpoint rules
+
+    static var interceptRulesFileURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("mdm-intercept-rules.json")
+    }
+
+    func loadInterceptRules() {
+        guard let data = try? Data(contentsOf: Self.interceptRulesFileURL),
+              let rules = try? JSONDecoder().decode([InterceptRule].self, from: data) else { return }
+        interceptRules = rules
+    }
+
+    func saveInterceptRules() {
+        guard let data = try? JSONEncoder().encode(interceptRules) else { return }
+        try? data.write(to: Self.interceptRulesFileURL, options: .atomic)
+    }
+
+    /// Pushes the rules + master switch to the current page (and re-pushes
+    /// after every navigation via reapplyForensicsFlag).
+    func applyInterceptRules() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(interceptRules),
+              let json = String(data: data, encoding: .utf8) else { return }
+        let script = "window.__mdmInterceptRules = " + json + "; window.__mdmInterceptOn = " + (interceptEnabled ? "true" : "false") + ";"
+        evaluateJS(script, completion: nil)
+    }
+
+    /// Resolves a paused breakpoint: "continue" (optionally with edited
+    /// URL / headers / body) or "cancel" (the request fails as aborted).
+    func resolveBreakpoint(_ event: ForensicEvent, action: String, newURL: String?, newHeaders: [String: String]?, newBody: String?, changedHeaders: [String: String]? = nil) {
+        pendingBreakpoint = nil
+        var args: [Any] = [event.bpId, action]
+        args.append(newURL ?? NSNull())
+        args.append(newHeaders ?? NSNull())
+        args.append(newBody ?? NSNull())
+        args.append(changedHeaders ?? NSNull())
+        guard let data = try? JSONSerialization.data(withJSONObject: args),
+              let json = String(data: data, encoding: .utf8) else { return }
+        evaluateJS("if (window.__mdmBreakpointResolve) window.__mdmBreakpointResolve.apply(null, " + json + ");", completion: nil)
+    }
+
+    /// Downloads every script the page loads (external + inline) and scans
+    /// them for hardcoded secrets. Uses the page's cookies so protected
+    /// scripts come along too.
+    func scanPageSecrets(completion: @escaping ([SecretFinding]) -> Void) {
+        let collect = "(function(){ var urls=[]; document.querySelectorAll('script[src]').forEach(function(s){ urls.push(s.src); }); var inline=[]; document.querySelectorAll('script:not([src])').forEach(function(s){ inline.push(s.textContent || ''); }); return JSON.stringify({urls: urls, inline: inline}); })();"
+        evaluateJS(collect) { [weak self] result, _ in
+            guard let self = self, let json = result as? String,
+                  let data = json.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+            let urls = (obj["urls"] as? [String] ?? []).compactMap { URL(string: $0) }
+            let inline = obj["inline"] as? [String] ?? []
+            let webView = self.webViews[self.selectedID]
+            webView?.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                Task.detached {
+                    var findings: [SecretFinding] = []
+                    for (i, code) in inline.enumerated() {
+                        findings += SecretScanner.scan(text: code, file: "inline #" + String(i + 1))
+                    }
+                    let session = URLSession(configuration: .default)
+                    for url in urls {
+                        var req = URLRequest(url: url, timeoutInterval: 30)
+                        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+                        let matching = cookies.filter { c in
+                            guard let host = url.host else { return false }
+                            return host == c.domain || host.hasSuffix(c.domain) || c.domain.hasSuffix(host)
+                        }
+                        if !matching.isEmpty {
+                            req.setValue(matching.map { $0.name + "=" + $0.value }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+                        }
+                        if let (data, _) = try? await session.data(for: req),
+                           let text = String(data: data, encoding: .utf8) {
+                            findings += SecretScanner.scan(text: text, file: url.lastPathComponent)
+                        }
+                    }
+                    let done = findings
+                    DispatchQueue.main.async { completion(done) }
+                }
+            }
+        }
     }
 
     func exportStorage(completion: @escaping (URL?) -> Void) {
@@ -990,6 +1354,11 @@ struct ForensicsView: View {
     @State private var showDiff = false
     @State private var replayEvent: ForensicEvent?
     @State private var selectedHost: String? = nil
+    @State private var showingIntercept = false
+    @State private var showingCallGraph = false
+    @State private var showingSecrets = false
+    @State private var scanningSecrets = false
+    @State private var secretFindings: [SecretFinding] = []
 
     /// Websites that have recordings, most events first.
     private var hosts: [String] {
@@ -1010,7 +1379,7 @@ struct ForensicsView: View {
         session.forensicEvents[activeHost] ?? []
     }
 
-    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci"] }
+    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept"] }
 
     private var endpoints: [ApiEndpoint] {
         EndpointExtractor.extract(from: hostEvents, pageHost: activeHost)
@@ -1031,6 +1400,9 @@ struct ForensicsView: View {
             e.kind == .request && (e.resHeaders.keys.contains { $0.lowercased() == "set-cookie" } || e.reqHeaders.keys.contains { $0.lowercased() == "cookie" })
         }
         case "Kunci": list = hostEvents.filter { $0.kind == .key || $0.kind == .hash }
+        case "Eval": list = hostEvents.filter { $0.kind == .eval }
+        case "WASM": list = hostEvents.filter { $0.kind == .wasm }
+        case "Intercept": list = hostEvents.filter { $0.kind == .intercept }
         default: list = hostEvents
         }
         let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1122,6 +1494,26 @@ struct ForensicsView: View {
                                 .buttonStyle(.bordered)
                                 .tint(filter == f ? .accentColor : .secondary)
                         }
+                    }
+                    .padding(.horizontal)
+                }
+                .padding(.bottom, 8)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        Button("Intercept & Breakpoint") { showingIntercept = true }
+                            .buttonStyle(.bordered)
+                        Button("Peta Panggilan") { showingCallGraph = true }
+                            .buttonStyle(.bordered)
+                        Button(scanningSecrets ? "Memindai…" : "Pindai Secret di JS") {
+                            scanningSecrets = true
+                            session.scanPageSecrets { found in
+                                secretFindings = found
+                                scanningSecrets = false
+                                showingSecrets = true
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(scanningSecrets)
                     }
                     .padding(.horizontal)
                 }
@@ -1228,6 +1620,19 @@ struct ForensicsView: View {
             .sheet(item: $replayEvent) { event in
                 ReplayView(event: event)
             }
+            .sheet(isPresented: $showingIntercept) {
+                InterceptRulesView(session: session)
+            }
+            .sheet(isPresented: $showingCallGraph) {
+                CallGraphView(events: hostEvents)
+            }
+            .sheet(isPresented: $showingSecrets) {
+                SecretScanView(findings: secretFindings)
+            }
+            .sheet(item: $session.pendingBreakpoint) { event in
+                BreakpointSheet(event: event, session: session)
+            }
+            .onAppear { session.loadInterceptRules() }
         }
     }
 }
@@ -1259,6 +1664,9 @@ private struct ForensicRowView: View {
         case .dom: return "list.bullet.rectangle"
         case .track: return "eye.slash"
         case .sse: return "antenna.radiowaves.left.and.right"
+        case .eval: return "function"
+        case .wasm: return "cpu"
+        case .intercept: return "arrow.triangle.2.circlepath"
         }
     }
 
@@ -1272,6 +1680,9 @@ private struct ForensicRowView: View {
         case .dom: return .indigo
         case .track: return .red
         case .sse: return .cyan
+        case .eval: return .purple
+        case .wasm: return .gray
+        case .intercept: return .orange
         }
     }
 
@@ -1296,6 +1707,12 @@ private struct ForensicRowView: View {
             return "Pelacak: " + event.message
         case .sse:
             return "SSE ← " + (URL(string: event.url)?.host ?? event.url)
+        case .eval:
+            return "eval: " + String(event.message.prefix(60))
+        case .wasm:
+            return "WebAssembly: " + String(event.message.prefix(60))
+        case .intercept:
+            return event.bpId.isEmpty ? "Intercept: " + event.message : "Breakpoint: " + event.message
         }
     }
 
@@ -1304,6 +1721,26 @@ private struct ForensicRowView: View {
         case .request:
             var bits: [String] = []
             if event.status > 0 { bits.append("HTTP \(event.status)") }
+            if event.kind == .eval {
+                DetailSection(title: "Kode yang dieksekusi (eval)") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                    Text("eval() / new Function() / setTimeout(string) menjalankan kode sebagai string — tempat umum kode disembunyikan. Lihat \"Siapa yang memanggil\" di atas untuk skrip pemanggilnya.").font(.caption2).foregroundStyle(.secondary)
+                    if !event.message.isEmpty { DecodeSection(text: event.message) }
+                }
+            }
+            if event.kind == .wasm {
+                DetailSection(title: "WebAssembly") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                    Text("Halaman ini memuat/mengompilasi modul WebAssembly. Kunci atau logika yang dikompilasi ke WASM tidak bisa dibaca dari sini — yang tercatat hanya kapan dan oleh siapa modul itu dimuat.").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            if event.kind == .intercept {
+                DetailSection(title: "Intercept / Breakpoint") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                    Text(event.method + " " + event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    if !event.bpId.isEmpty { Text("Request ini sempat ditahan breakpoint — dilepas atau dibatalkan dari sheet breakpoint.").font(.caption2).foregroundStyle(.secondary) }
+                }
+            }
             if let m = event.m3u8 { bits.append(m.isMaster ? "m3u8 master · \(m.variants) varian" : "m3u8 · \(m.segments) segmen") }
             if !event.tokens.isEmpty { bits.append(event.tokens.map { $0.kind }.joined(separator: ", ")) }
             return bits.isEmpty ? event.url : bits.joined(separator: " · ")
@@ -1322,6 +1759,12 @@ private struct ForensicRowView: View {
             return event.stack.isEmpty ? "dipanggil dari halaman" : String(event.stack.split(separator: "\n").first ?? "")
         case .sse:
             return String(event.message.prefix(90))
+        case .eval:
+            return event.stack.isEmpty ? "kode dijalankan halaman" : String(event.stack.split(separator: "\n").first ?? "")
+        case .wasm:
+            return event.stack.isEmpty ? "modul dimuat halaman" : String(event.stack.split(separator: "\n").first ?? "")
+        case .intercept:
+            return (event.method.isEmpty ? "" : event.method + " ") + event.url
         }
     }
 
@@ -1424,11 +1867,13 @@ private struct ForensicDetailView: View {
                 Button("Salin sebagai cURL") { UIPasteboard.general.string = CurlBuilder.command(for: event) }
                 if !event.reqBody.isEmpty {
                     DetailSection(title: "Request body") { Text(event.reqBody).font(.caption2).textSelection(.enabled) }
+                    DecodeSection(text: event.reqBody)
                 }
                 if event.status > 0 {
                     DetailSection(title: "Response (\(event.status), \(event.durationMs) ms)") {
                         if !event.resBody.isEmpty { Text(String(event.resBody.prefix(2000))).font(.caption2).textSelection(.enabled) }
                     }
+                    if !event.resBody.isEmpty { DecodeSection(text: event.resBody) }
                 }
                 Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
             }
@@ -1445,6 +1890,38 @@ private struct DetailSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).bold().foregroundStyle(.secondary)
             content()
+        }
+    }
+}
+
+/// One-tap auto-decode: JWT / base64 / hex / URL-encoded values inside a
+/// body or token, shown with a copy button.
+private struct DecodeSection: View {
+    var text: String
+    @State private var decoded: [AutoDecode]? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let decoded = decoded {
+                if decoded.isEmpty {
+                    Text("Tidak ada nilai yang bisa di-decode (base64/hex/JWT/URL-encoded) di teks ini.").font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    ForEach(decoded) { d in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(d.label).font(.caption2).bold()
+                            Text(d.value).font(.caption2).textSelection(.enabled)
+                            Button("Salin hasil decode") { UIPasteboard.general.string = d.value }
+                                .font(.caption2)
+                        }
+                        .padding(.bottom, 2)
+                    }
+                }
+            } else {
+                Button("Decode otomatis (base64/hex/JWT/URL)") {
+                    decoded = AutoDecoder.decodings(for: text)
+                }
+                .font(.caption)
+            }
         }
     }
 }
@@ -1576,6 +2053,388 @@ private struct ForensicDiffView: View {
             .navigationTitle("Bandingkan dengan baseline")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+}
+
+// MARK: - v1.0.98: Intercept & Breakpoint UI
+
+private struct InterceptRulesView: View {
+    @ObservedObject var session: BrowserSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var editingRule: InterceptRule? = nil
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle("Intercept aktif", isOn: $session.interceptEnabled)
+                        .onChange(of: session.interceptEnabled) { _ in
+                            session.saveInterceptRules()
+                            session.applyInterceptRules()
+                        }
+                    Text("Berlaku untuk fetch/XHR di halaman yang sedang dibuka. Navigasi, gambar, dan skrip tidak bisa di-intercept. Ganti respons hanya berlaku untuk fetch. Breakpoint menahan request sampai 60 detik lalu lanjut otomatis. Master switch ini mati lagi saat app ditutup — sengaja, supaya tidak ada rule yang diam-diam memblokir.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Section("Rule (\(session.interceptRules.count))") {
+                    if session.interceptRules.isEmpty {
+                        Text("Belum ada rule. Ketuk Tambah untuk membuat yang pertama — mis. blokir tracker, atau tahan request yang membawa token.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(session.interceptRules) { rule in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rule.name).font(.subheadline)
+                                Text(rule.modeLabel + " · " + (rule.mode == .intercept ? rule.actionLabel : "tahan & tunggu keputusan")).font(.caption2).foregroundStyle(.secondary)
+                                Text("URL mengandung: " + rule.match).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                                if rule.mode == .intercept && !rule.value.isEmpty {
+                                    Text("→ " + rule.value).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { rule.enabled },
+                                set: { v in
+                                    if let i = session.interceptRules.firstIndex(where: { $0.id == rule.id }) {
+                                        session.interceptRules[i].enabled = v
+                                        session.saveInterceptRules()
+                                        session.applyInterceptRules()
+                                    }
+                                }
+                            ))
+                            .labelsHidden()
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { editingRule = rule }
+                    }
+                    .onDelete { offsets in
+                        session.interceptRules.remove(atOffsets: offsets)
+                        session.saveInterceptRules()
+                        session.applyInterceptRules()
+                    }
+                }
+            }
+            .navigationTitle("Intercept & Breakpoint")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tambah") { editingRule = InterceptRule(name: "", match: "") }
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Selesai") { dismiss() }
+                }
+            }
+            .sheet(item: $editingRule) { rule in
+                AddInterceptRuleView(session: session, rule: rule)
+            }
+        }
+    }
+}
+
+private struct AddInterceptRuleView: View {
+    @ObservedObject var session: BrowserSession
+    var rule: InterceptRule
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var match: String
+    @State private var mode: InterceptMode
+    @State private var action: InterceptAction
+    @State private var value: String
+    @State private var header: String
+    @State private var enabled: Bool
+
+    init(session: BrowserSession, rule: InterceptRule) {
+        self.session = session
+        self.rule = rule
+        _name = State(initialValue: rule.name)
+        _match = State(initialValue: rule.match)
+        _mode = State(initialValue: rule.mode)
+        _action = State(initialValue: rule.action)
+        _value = State(initialValue: rule.value)
+        _header = State(initialValue: rule.header)
+        _enabled = State(initialValue: rule.enabled)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Rule") {
+                    TextField("Nama (mis. Blokir tracker)", text: $name)
+                    TextField("URL mengandung…", text: $match).autocapitalization(.none).autocorrectionDisabled()
+                    Picker("Mode", selection: $mode) {
+                        Text("Intercept — jalan otomatis").tag(InterceptMode.intercept)
+                        Text("Breakpoint — tahan & tanya dulu").tag(InterceptMode.breakpoint)
+                    }
+                    Toggle("Aktif", isOn: $enabled)
+                }
+                if mode == .intercept {
+                    Section("Aksi") {
+                        Picker("Aksi", selection: $action) {
+                            Text("Blokir request").tag(InterceptAction.block)
+                            Text("Ganti URL").tag(InterceptAction.replaceURL)
+                            Text("Set header").tag(InterceptAction.setHeader)
+                            Text("Ganti body").tag(InterceptAction.replaceBody)
+                            Text("Ganti respons (fetch saja)").tag(InterceptAction.replaceResponse)
+                        }
+                        if action == .replaceURL {
+                            TextField("URL baru (lengkap)", text: $value).autocapitalization(.none).autocorrectionDisabled()
+                        }
+                        if action == .setHeader {
+                            TextField("Nama header", text: $header).autocapitalization(.none).autocorrectionDisabled()
+                            TextField("Nilai header", text: $value).autocapitalization(.none).autocorrectionDisabled()
+                        }
+                        if action == .replaceBody {
+                            Text("Body baru").font(.caption).foregroundStyle(.secondary)
+                            TextEditor(text: $value).font(.system(.caption, design: .monospaced)).frame(minHeight: 80)
+                        }
+                        if action == .replaceResponse {
+                            Text("Respons pengganti").font(.caption).foregroundStyle(.secondary)
+                            TextEditor(text: $value).font(.system(.caption, design: .monospaced)).frame(minHeight: 80)
+                        }
+                    }
+                } else {
+                    Section {
+                        Text("Request yang cocok ditahan sampai 60 detik. Lu bisa lihat isinya, ubah URL/header/body, lalu Lanjutkan atau Batalkan dari sheet yang muncul.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle(rule.name.isEmpty ? "Rule baru" : "Edit rule")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Simpan") { save(); dismiss() }.disabled(name.isEmpty || match.isEmpty)
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Batal") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func save() {
+        var r = rule
+        r.name = name
+        r.match = match
+        r.mode = mode
+        r.action = action
+        r.value = value
+        r.header = header
+        r.enabled = enabled
+        if let i = session.interceptRules.firstIndex(where: { $0.id == r.id }) {
+            session.interceptRules[i] = r
+        } else {
+            session.interceptRules.append(r)
+        }
+        session.saveInterceptRules()
+        session.applyInterceptRules()
+    }
+}
+
+private struct BreakpointSheet: View {
+    var event: ForensicEvent
+    @ObservedObject var session: BrowserSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var url: String
+    @State private var headersText: String
+    @State private var body: String
+
+    init(event: ForensicEvent, session: BrowserSession) {
+        self.event = event
+        self.session = session
+        _url = State(initialValue: event.url)
+        _headersText = State(initialValue: event.reqHeaders.sorted(by: { $0.key < $1.key }).map { $0.key + ": " + $0.value }.joined(separator: "\n"))
+        _body = State(initialValue: event.reqBody)
+    }
+
+    private func parseHeaders() -> [String: String] {
+        var out: [String: String] = [:]
+        for line in headersText.split(separator: "\n") {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            out[String(parts[0]).trimmingCharacters(in: .whitespaces)] = String(parts[1]).trimmingCharacters(in: .whitespaces)
+        }
+        return out
+    }
+
+    /// Headers whose value changed (or that are new) — only these are
+    /// re-set on an XHR, so unchanged headers are never sent twice.
+    private func changedHeaders() -> [String: String] {
+        let edited = parseHeaders()
+        var out: [String: String] = [:]
+        for (k, v) in edited where event.reqHeaders[k] != v { out[k] = v }
+        return out
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Request ditahan — " + event.message) {
+                    Text(event.method + " " + event.url).font(.caption).foregroundStyle(.secondary)
+                    Text("Dilepas otomatis setelah 60 detik bila tidak ada keputusan.").font(.caption2).foregroundStyle(.secondary)
+                }
+                Section("Bisa diedit sebelum dilepas") {
+                    TextField("URL", text: $url).autocapitalization(.none).autocorrectionDisabled()
+                    Text("Header (satu per baris, format Kunci: Nilai)").font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $headersText).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
+                    Text("Body").font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $body).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
+                }
+                Section {
+                    Button("Lanjutkan") {
+                        session.resolveBreakpoint(event, action: "continue", newURL: url == event.url ? nil : url, newHeaders: parseHeaders(), newBody: body, changedHeaders: changedHeaders())
+                        dismiss()
+                    }
+                    Button("Batalkan request") {
+                        session.resolveBreakpoint(event, action: "cancel", newURL: nil, newHeaders: nil, newBody: nil)
+                        dismiss()
+                    }
+                    .foregroundStyle(.red)
+                }
+            }
+            .navigationTitle("Breakpoint")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+// MARK: - v1.0.98: Secret scanner UI
+
+private struct SecretScanView: View {
+    var findings: [SecretFinding]
+    @Environment(\.dismiss) private var dismiss
+    @State private var copiedID: UUID? = nil
+
+    private var grouped: [(String, [SecretFinding])] {
+        var order: [String] = []
+        var map: [String: [SecretFinding]] = [:]
+        for f in findings {
+            if map[f.file] == nil { order.append(f.file) }
+            map[f.file, default: []].append(f)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if findings.isEmpty {
+                    Text("Tidak ada secret yang ketemu di script halaman ini. Pola yang dicari: AWS/GitHub/OpenAI/Google/Slack/Stripe/SendGrid key, private key, JWT, Bearer, dan assignment api_key/secret/password.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("\(findings.count) temuan di \(grouped.count) file. Nilai yang ditampilkan terpotong; ketuk Salin untuk nilai lengkapnya.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ForEach(grouped, id: \.0) { file, items in
+                        Section(file) {
+                            ForEach(items) { f in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack {
+                                        Text(f.pattern).font(.caption).bold()
+                                        Text(f.severity).font(.caption2).foregroundStyle(f.severity == "Tinggi" ? .red : .orange)
+                                        Spacer()
+                                        Text("baris \(f.line)").font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Text(f.value).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                    if !f.context.isEmpty {
+                                        Text(f.context).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                    }
+                                    Button(copiedID == f.id ? "Disalin ✓" : "Salin nilai") {
+                                        UIPasteboard.general.string = f.value
+                                        copiedID = f.id
+                                    }
+                                    .font(.caption2)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Secret di JS")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+}
+
+// MARK: - v1.0.98: Call graph UI
+
+private struct CallGraphView: View {
+    var events: [ForensicEvent]
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: String? = nil
+
+    private let rowHeight: CGFloat = 44
+    private let leftWidth: CGFloat = 150
+    private let rightWidth: CGFloat = 150
+    private let gap: CGFloat = 60
+
+    var body: some View {
+        NavigationStack {
+            let graph = CallGraph.build(from: events)
+            let height = max(CGFloat(max(graph.scripts.count, graph.endpoints.count)) * rowHeight + 20, 120)
+            ScrollView([.horizontal, .vertical]) {
+                if graph.edges.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "point.3.connected.trianglepath.dotted").font(.largeTitle).foregroundStyle(.secondary)
+                        Text("Belum ada request dengan pemanggil yang terlacak. Rekam dulu saat halaman memanggil API, lalu buka peta ini lagi.")
+                            .multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.horizontal, 32)
+                    }
+                    .frame(width: 340, height: 300)
+                } else {
+                    ZStack(alignment: .topLeading) {
+                        Canvas { context, _ in
+                            for edge in graph.edges {
+                                guard let fi = graph.scripts.firstIndex(where: { $0.id == edge.from }),
+                                      let ti = graph.endpoints.firstIndex(where: { $0.id == edge.to }) else { continue }
+                                let y1 = 10 + CGFloat(fi) * rowHeight + rowHeight / 2
+                                let y2 = 10 + CGFloat(ti) * rowHeight + rowHeight / 2
+                                let highlighted = selected == nil || selected == edge.from || selected == edge.to
+                                var path = Path()
+                                path.move(to: CGPoint(x: leftWidth + 4, y: y1))
+                                path.addCurve(to: CGPoint(x: leftWidth + gap - 4, y: y2),
+                                              control1: CGPoint(x: leftWidth + gap / 2, y: y1),
+                                              control2: CGPoint(x: leftWidth + gap / 2, y: y2))
+                                context.stroke(path, with: .color(highlighted ? (selected == nil ? Color.blue.opacity(0.45) : Color.orange) : Color.gray.opacity(0.15)), lineWidth: highlighted ? 2 : 1)
+                            }
+                        }
+                        .frame(width: leftWidth + gap + rightWidth, height: height)
+                        ForEach(Array(graph.scripts.enumerated()), id: \.element.id) { i, node in
+                            Button {
+                                selected = (selected == node.id) ? nil : node.id
+                            } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(node.label).font(.caption).bold().lineLimit(1)
+                                    Text(node.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                .frame(width: leftWidth - 8, alignment: .leading)
+                                .padding(4)
+                                .background(selected == node.id ? Color.orange.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                            .position(x: leftWidth / 2, y: 10 + CGFloat(i) * rowHeight + rowHeight / 2)
+                        }
+                        ForEach(Array(graph.endpoints.enumerated()), id: \.element.id) { i, node in
+                            Button {
+                                selected = (selected == node.id) ? nil : node.id
+                            } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(node.label).font(.caption).bold().lineLimit(1)
+                                    Text(node.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                .frame(width: rightWidth - 8, alignment: .leading)
+                                .padding(4)
+                                .background(selected == node.id ? Color.orange.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                            .position(x: leftWidth + gap + rightWidth / 2, y: 10 + CGFloat(i) * rowHeight + rowHeight / 2)
+                        }
+                    }
+                    .frame(width: leftWidth + gap + rightWidth, height: height)
+                }
+            }
+            .navigationTitle("Peta Panggilan")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Selesai") { dismiss() } } }
         }
     }
 }

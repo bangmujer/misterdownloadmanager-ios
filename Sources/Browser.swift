@@ -1352,6 +1352,12 @@ final class BrowserSession: ObservableObject {
     var forensicStartTime: Date?
     var forensicStorageBefore: (String, [String: String], [String: String])?
     @Published var forensicStorageDiff: [String] = []
+    /// Intercept & breakpoint rules (v1.0.98) — persisted to
+    /// mdm-intercept-rules.json; pushed to the page via applyInterceptRules().
+    @Published var interceptRules: [InterceptRule] = []
+    @Published var interceptEnabled = false
+    /// The breakpoint currently waiting for the user's decision (nil when none).
+    @Published var pendingBreakpoint: ForensicEvent?
 
     init() {
         // Restore the previous session: open tabs (URLs only, private
