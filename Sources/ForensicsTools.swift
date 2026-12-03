@@ -759,7 +759,7 @@ enum DownloadScriptBuilder {
             shLines.append("# Butuh yt-dlp terinstal: pip install yt-dlp")
             phpLines.append("// Video YouTube — pakai yt-dlp (tidak ada cara curl langsung yang stabil):")
             phpLines.append("// shell_exec('yt-dlp ' . escapeshellarg('" + mediaURL + "'));")
-            phpLines.append("echo \"Pakai yt-dlp: yt-dlp '" + mediaURL + "'\\n\";)
+            phpLines.append("echo \"Pakai yt-dlp: yt-dlp '" + mediaURL + "'\\n\";")
         } else if lower.contains(".m3u8") {
             let out = "video.mp4"
             shLines.append("ffmpeg -i '" + mediaURL + "' -c copy '" + out + "'")
@@ -768,7 +768,7 @@ enum DownloadScriptBuilder {
             phpLines.append("$out = '" + out + "';")
             phpLines.append("// HLS butuh ffmpeg — panggil dari PHP:")
             phpLines.append("shell_exec('ffmpeg -i ' . escapeshellarg($url) . ' -c copy ' . escapeshellarg($out));")
-            phpLines.append("echo \"Selesai: $out\\n\";)
+            phpLines.append("echo \"Selesai: $out\\n\";")
         } else {
             let fileName = URL(string: mediaURL)?.lastPathComponent ?? "file"
             var curl = "curl -L " + "'" + mediaURL + "'"
@@ -790,7 +790,7 @@ enum DownloadScriptBuilder {
             phpLines.append("$data = curl_exec($ch);")
             phpLines.append("curl_close($ch);")
             phpLines.append("file_put_contents('" + fileName + "', $data);")
-            phpLines.append("echo \"Tersimpan: " + fileName + "\\n\";)
+            phpLines.append("echo \"Tersimpan: " + fileName + "\\n\";")
         }
         return (shLines.joined(separator: "\n") + "\n", phpLines.joined(separator: "\n") + "\n")
     }
