@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.87 — theme-adaptive music, native video close (unsigned)
+name: MDM iOS IPA v1.0.88 — Terabox HLS streaming + computed download sign (unsigned)
 
 on:
   workflow_dispatch:
