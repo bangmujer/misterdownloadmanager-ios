@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.82 — auto merge queue pairs (unsigned)
+name: MDM iOS IPA v1.0.84 — real file extensions for mux (unsigned)
 
 on:
   workflow_dispatch:
