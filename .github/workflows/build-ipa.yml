@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.0.98 — advanced forensics (unsigned)"
+name: "MDM iOS IPA v1.0.99 — Everything build"
 
 on:
   workflow_dispatch:
