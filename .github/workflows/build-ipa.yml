@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.93 — auto stream detection on any site (unsigned)
+name: MDM iOS IPA v1.0.94 — download website source (unsigned)
 
 on:
   workflow_dispatch:
