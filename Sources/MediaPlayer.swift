@@ -3,14 +3,11 @@ import AVKit
 import SwiftUI
 import UIKit
 
-/// Spotify look: the music screens are always dark, Spotify-style
-/// (near-black background, white text, Spotify green accent) —
-/// regardless of the system's light/dark setting.
+/// Spotify accent: the music screens keep Spotify's green accent
+/// and layout, but their backgrounds and text follow the app's
+/// theme (light / dark) instead of being forced dark.
 enum Spotify {
-    static let background = Color(red: 0.07, green: 0.07, blue: 0.07) // #121212
-    static let card = Color(red: 0.16, green: 0.16, blue: 0.16)       // #282828
-    static let green = Color(red: 0.11, green: 0.72, blue: 0.33)      // #1DB954
-    static let secondary = Color(red: 0.70, green: 0.70, blue: 0.70)  // #B3B3B3
+    static let green = Color(red: 0.11, green: 0.72, blue: 0.33) // #1DB954
 }
 
 /// One playable file found by the library auto-scan.
@@ -293,11 +290,11 @@ final class MediaPlayer: ObservableObject {
     }
 }
 
-/// The Spotify-style mini player bar: dark, with the track's
-/// artwork, title/artist, play/pause + next, and a thin progress
-/// line along the bottom edge. Tap the track to open the full
-/// player. Shown above the tab bar whenever something is playing
-/// (or paused mid-track).
+/// The Spotify-style mini player bar: artwork, title/artist,
+/// play/pause + next, and a thin progress line along the bottom
+/// edge. Tap the track to open the full player. Shown above the
+/// tab bar whenever something is playing (or paused mid-track).
+/// It follows the app theme (ultra-thin material, system text).
 struct MiniPlayerView: View {
     @EnvironmentObject var player: MediaPlayer
 
@@ -309,28 +306,28 @@ struct MiniPlayerView: View {
                         HStack(spacing: 12) {
                             TrackArtworkView(track: track, size: 44)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(track.title).lineLimit(1).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                Text(track.artist ?? "MDM").lineLimit(1).font(.caption).foregroundStyle(Spotify.secondary)
+                                Text(track.title).lineLimit(1).font(.subheadline.weight(.semibold))
+                                Text(track.artist ?? "MDM").lineLimit(1).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
                     .buttonStyle(.plain)
                     Spacer()
                     Button { player.togglePlay() } label: {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3).foregroundStyle(.white)
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3)
                     }
                     .buttonStyle(.plain)
                     Button { player.next() } label: {
-                        Image(systemName: "forward.fill").font(.title3).foregroundStyle(.white)
+                        Image(systemName: "forward.fill").font(.title3)
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Spotify.card)
+                .background(.ultraThinMaterial)
                 GeometryReader { geo in
                     Rectangle()
-                        .fill(Color.white)
+                        .fill(Color.primary)
                         .frame(width: geo.size.width * progressFraction, height: 2)
                 }
                 .frame(height: 2)
@@ -344,103 +341,100 @@ struct MiniPlayerView: View {
     }
 }
 
-/// The full now-playing sheet, Spotify-style: always dark, big
-/// square artwork, title/artist left-aligned, white seek bar,
-/// and a big white play button (black icon) with shuffle /
-/// previous / next / repeat around it — active shuffle/repeat
-/// glow Spotify green. The queue ("Berikutnya") sits below.
+/// The full now-playing sheet, Spotify-style layout: big square
+/// artwork, title/artist left-aligned, seek bar, and a big play
+/// button with shuffle / previous / next / repeat around it —
+/// active shuffle/repeat glow Spotify green. The queue
+/// ("Berikutnya") sits below. It follows the app theme: the play
+/// button is a Color.primary circle (white on dark, black on
+/// light) so it reads in both.
 struct FullPlayerView: View {
     @EnvironmentObject var player: MediaPlayer
     @Environment(\.dismiss) var dismiss
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                Spotify.background.ignoresSafeArea()
-                VStack(spacing: 20) {
-                    if let art = player.currentArtwork {
-                        Image(uiImage: art)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 300, height: 300)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .padding(.top, 8)
-                    } else {
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(LinearGradient(colors: [Spotify.green, Color(red: 0.05, green: 0.3, blue: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 300, height: 300)
-                            .overlay(Image(systemName: "music.note").font(.system(size: 80)).foregroundStyle(.white.opacity(0.9)))
-                            .padding(.top, 8)
+            VStack(spacing: 20) {
+                if let art = player.currentArtwork {
+                    Image(uiImage: art)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 300, height: 300)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .padding(.top, 8)
+                } else {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(LinearGradient(colors: [Spotify.green, Color(red: 0.05, green: 0.3, blue: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 300, height: 300)
+                        .overlay(Image(systemName: "music.note").font(.system(size: 80)).foregroundStyle(.white.opacity(0.9)))
+                        .padding(.top, 8)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(player.current?.title ?? "Tidak ada lagu")
+                        .font(.title2.weight(.bold)).lineLimit(1)
+                    Text(player.current?.artist ?? "MDM")
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(spacing: 6) {
+                    Slider(value: Binding(get: { player.currentTime }, set: { player.seek(to: $0) }), in: 0...(player.duration > 0 ? player.duration : 1))
+                        .tint(Spotify.green)
+                    HStack {
+                        Text(Self.timeString(player.currentTime))
+                        Spacer()
+                        Text(Self.timeString(player.duration))
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(player.current?.title ?? "Tidak ada lagu")
-                            .font(.title2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
-                        Text(player.current?.artist ?? "MDM")
-                            .font(.subheadline).foregroundStyle(Spotify.secondary).lineLimit(1)
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 32) {
+                    Button { player.toggleShuffle() } label: {
+                        Image(systemName: "shuffle").font(.title2)
+                            .foregroundStyle(player.shuffle ? Spotify.green : Color.primary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(spacing: 6) {
-                        Slider(value: Binding(get: { player.currentTime }, set: { player.seek(to: $0) }), in: 0...(player.duration > 0 ? player.duration : 1))
-                            .tint(.white)
-                        HStack {
-                            Text(Self.timeString(player.currentTime))
-                            Spacer()
-                            Text(Self.timeString(player.duration))
-                        }
-                        .font(.caption.monospacedDigit()).foregroundStyle(Spotify.secondary)
+                    Button { player.previous() } label: {
+                        Image(systemName: "backward.fill").font(.title)
                     }
-                    HStack(spacing: 32) {
-                        Button { player.toggleShuffle() } label: {
-                            Image(systemName: "shuffle").font(.title2)
-                                .foregroundStyle(player.shuffle ? Spotify.green : .white)
-                        }
-                        Button { player.previous() } label: {
-                            Image(systemName: "backward.fill").font(.title).foregroundStyle(.white)
-                        }
-                        Button { player.togglePlay() } label: {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 28, weight: .bold))
-                                .foregroundStyle(.black)
-                                .frame(width: 72, height: 72)
-                                .background(Color.white)
-                                .clipShape(Circle())
-                        }
-                        Button { player.next() } label: {
-                            Image(systemName: "forward.fill").font(.title).foregroundStyle(.white)
-                        }
-                        Button { player.cycleRepeat() } label: {
-                            Image(systemName: repeatIcon).font(.title2)
-                                .foregroundStyle(player.repeatMode == .off ? .white : Spotify.green)
-                        }
+                    Button { player.togglePlay() } label: {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(Color(.systemBackground))
+                            .frame(width: 72, height: 72)
+                            .background(Color.primary)
+                            .clipShape(Circle())
                     }
-                    .buttonStyle(.plain)
-                    if !player.queue.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Berikutnya").font(.headline).foregroundStyle(.white)
-                            List(player.queue) { track in
-                                Button { player.play(track: track, in: player.queue) } label: {
-                                    HStack {
-                                        Text(track.title).lineLimit(1).foregroundStyle(track.id == player.current?.id ? Spotify.green : .white)
-                                        Spacer()
-                                        if track.id == player.current?.id {
-                                            Image(systemName: "waveform").foregroundStyle(Spotify.green)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .listRowBackground(Color.clear)
-                            }
-                            .listStyle(.plain)
-                            .scrollContentBackground(.hidden)
-                        }
+                    Button { player.next() } label: {
+                        Image(systemName: "forward.fill").font(.title)
+                    }
+                    Button { player.cycleRepeat() } label: {
+                        Image(systemName: repeatIcon).font(.title2)
+                            .foregroundStyle(player.repeatMode == .off ? Color.primary : Spotify.green)
                     }
                 }
-                .padding(.horizontal, 20)
+                .buttonStyle(.plain)
+                if !player.queue.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Berikutnya").font(.headline)
+                        List(player.queue) { track in
+                            Button { player.play(track: track, in: player.queue) } label: {
+                                HStack {
+                                    Text(track.title).lineLimit(1).foregroundStyle(track.id == player.current?.id ? Spotify.green : Color.primary)
+                                    Spacer()
+                                    if track.id == player.current?.id {
+                                        Image(systemName: "waveform").foregroundStyle(Spotify.green)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                    }
+                }
             }
+            .padding(.horizontal, 20)
             .navigationTitle("Sedang diputar")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(Spotify.background, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Tutup") { dismiss() }
@@ -487,35 +481,6 @@ struct TrackArtworkView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .task(id: track.id) {
             image = await MediaPlayer.artworkImage(for: track)
-        }
-    }
-}
-
-/// Full-screen video with an always-visible close button. The
-/// native player's own Done control is not reachable in the
-/// fullscreen landscape chrome (reported on-device: once a video
-/// is playing there is no way out), so this overlay X is the way
-/// out — it pauses and dismisses. It sits below the player's own
-/// top chrome so the two never overlap.
-struct VideoPlayerScreen: View {
-    @EnvironmentObject var player: MediaPlayer
-    var track: MediaTrack
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            NativeVideoPlayerView(url: track.url)
-                .ignoresSafeArea()
-            Button { player.videoTrack = nil } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.black.opacity(0.6))
-                    .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 56)
-            .padding(.leading, 16)
         }
     }
 }

@@ -86,7 +86,7 @@ struct ContentView: View {
         }
         .onAppear { KeyboardDismissTap.installOnce() }
         .environmentObject(player)
-        .fullScreenCover(item: $player.videoTrack) { track in VideoPlayerScreen(track: track) }
+        .fullScreenCover(item: $player.videoTrack) { track in NativeVideoPlayerView(url: track.url) }
         .sheet(isPresented: $player.showFullPlayer) { FullPlayerView() }
     }
 
