@@ -3635,546 +3635,627 @@ private struct ForensicDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !event.screenshot.isEmpty {
-                DetailSection(title: "Screenshot saat event ini") {
-                    ScreenshotImage(name: event.screenshot)
+            screenshotSection
+            stackSection
+            tokensSection
+            hmacSection
+            keySection
+            drmSection
+            streamingSessionSection
+            wsSection
+            domSection
+            trackSection
+            sseSection
+            evalSection
+            wasmSection
+            interceptSection
+            webrtcSection
+            swSection
+            idbSection
+            perfSection
+            m3u8Section
+            requestSection
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private var screenshotSection: some View {
+        if !event.screenshot.isEmpty {
+            DetailSection(title: "Screenshot saat event ini") {
+                ScreenshotImage(name: event.screenshot)
+            }
+        }
+    }
+
+    @ViewBuilder private var stackSection: some View {
+        if !event.stack.isEmpty {
+            DetailSection(title: "Siapa yang memanggil") {
+                Text(event.stack).font(.caption2).textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var tokensSection: some View {
+        if !event.tokens.isEmpty {
+            DetailSection(title: "Token yang ditemukan") {
+                ForEach(event.tokens) { t in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t.kind + " · " + t.location + " · " + t.name).font(.caption).bold()
+                        Text(t.value).font(.caption2).textSelection(.enabled)
+                        if !t.detail.isEmpty { Text(t.detail).font(.caption2).foregroundStyle(.secondary) }
+                        TokenRecipeView(token: t, hostEvents: hostEvents)
+                    }
+                    .padding(.bottom, 4)
                 }
             }
-            if !event.stack.isEmpty {
-                DetailSection(title: "Siapa yang memanggil") {
-                    Text(event.stack).font(.caption2).textSelection(.enabled)
-                }
+        }
+    }
+
+    @ViewBuilder private var hmacSection: some View {
+        if event.kind == .hmac {
+            DetailSection(title: "HMAC — cara dibuat") {
+                if !event.keyInfo.isEmpty { Text("Kunci: " + event.keyInfo).font(.caption2) }
+                if !event.message.isEmpty { Text("Pesan yang ditandatangani:").font(.caption2).bold(); Text(event.message).font(.caption2).textSelection(.enabled) }
+                if !event.hex.isEmpty { Text("Hasil (hex): " + event.hex).font(.caption2).textSelection(.enabled) }
+                if !event.b64.isEmpty { Text("Hasil (base64): " + event.b64).font(.caption2).textSelection(.enabled) }
             }
-            if !event.tokens.isEmpty {
-                DetailSection(title: "Token yang ditemukan") {
-                    ForEach(event.tokens) { t in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t.kind + " · " + t.location + " · " + t.name).font(.caption).bold()
-                            Text(t.value).font(.caption2).textSelection(.enabled)
-                            if !t.detail.isEmpty { Text(t.detail).font(.caption2).foregroundStyle(.secondary) }
-                            TokenRecipeView(token: t, hostEvents: hostEvents)
+        }
+    }
+
+    @ViewBuilder private var keySection: some View {
+        if event.kind == .key {
+            DetailSection(title: "Kunci — dari mana") {
+                Text(event.keyInfo).font(.caption2).textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var drmSection: some View {
+        if event.kind == .drm {
+            DetailSection(title: "DRM — apa yang dipakai halaman ini") {
+                if !event.keyInfo.isEmpty { Text("Sistem: " + event.keyInfo).font(.caption2).bold() }
+                if !event.algo.isEmpty { Text("Jenis: " + event.algo).font(.caption2) }
+                if !event.message.isEmpty { Text(event.message).font(.caption2).textSelection(.enabled) }
+                if !event.hex.isEmpty { Text("initData (hex): " + event.hex).font(.caption2).textSelection(.enabled) }
+                if !event.drmKids.isEmpty { Text("KID: " + event.drmKids.joined(separator: ", ")).font(.caption2).textSelection(.enabled) }
+                Text("Kunci konten tidak bisa dilihat — kunci itu hidup di dalam CDM (modul DRM browser). Yang bisa dicatat: sistem DRM, initData/pssh (berisi KID), URL server lisensi (cari request fetch/XHR setelah event lisensi), dan status kunci.").font(.caption2).foregroundStyle(.secondary)
+                if event.drmSystem == "FairPlay" || event.keyInfo.contains("FairPlay") {
+                    Text("FairPlay: challenge/initData ini + SPC (body request lisensi di bawah) yang dikirim ke server kunci.").font(.caption2).foregroundStyle(.secondary)
+                }
+                if !event.frame.isEmpty {
+                    Text("Frame (iframe): " + event.frame).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if !event.videoState.isEmpty {
+                    Text("Video saat event ini: " + event.videoState).font(.caption2).foregroundStyle(.secondary)
+                }
+                if !event.drmSession.isEmpty {
+                    let cycle = hostEvents.filter { $0.kind == .drm && $0.drmSession == event.drmSession }.sorted(by: { $0.time < $1.time })
+                    if cycle.count > 1 {
+                        Text("Siklus sesi " + event.drmSession + " (" + String(cycle.count) + " event):").font(.caption2).bold()
+                        ForEach(cycle) { e in
+                            Text(String(e.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary)
                         }
-                        .padding(.bottom, 4)
                     }
                 }
-            }
-            if event.kind == .hmac {
-                DetailSection(title: "HMAC — cara dibuat") {
-                    if !event.keyInfo.isEmpty { Text("Kunci: " + event.keyInfo).font(.caption2) }
-                    if !event.message.isEmpty { Text("Pesan yang ditandatangani:").font(.caption2).bold(); Text(event.message).font(.caption2).textSelection(.enabled) }
-                    if !event.hex.isEmpty { Text("Hasil (hex): " + event.hex).font(.caption2).textSelection(.enabled) }
-                    if !event.b64.isEmpty { Text("Hasil (base64): " + event.b64).font(.caption2).textSelection(.enabled) }
+                if !event.hex.isEmpty {
+                    Button("Simpan challenge/pssh (.json)") {
+                        let f = DateFormatter()
+                        f.dateFormat = "yyyyMMdd-HHmm"
+                        let obj: [String: Any] = ["sistem": event.drmSystem.isEmpty ? event.keyInfo : event.drmSystem, "jenis": event.algo, "kids": event.drmKids, "hex": event.hex, "url": event.url, "waktu": ISO8601DateFormatter().string(from: event.time)]
+                        let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
+                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-challenge-" + f.string(from: Date()) + ".json")
+                        if let data = data { try? data.write(to: url); drmExportURL = url }
+                    }
+                    .font(.caption2)
+                    if let u = drmExportURL { ShareLink("Bagikan challenge (.json)", item: u).font(.caption2) }
                 }
-            }
-            if event.kind == .key {
-                DetailSection(title: "Kunci — dari mana") {
-                    Text(event.keyInfo).font(.caption2).textSelection(.enabled)
-                }
-            }
-            if event.kind == .drm {
-                DetailSection(title: "DRM — apa yang dipakai halaman ini") {
-                    if !event.keyInfo.isEmpty { Text("Sistem: " + event.keyInfo).font(.caption2).bold() }
-                    if !event.algo.isEmpty { Text("Jenis: " + event.algo).font(.caption2) }
-                    if !event.message.isEmpty { Text(event.message).font(.caption2).textSelection(.enabled) }
-                    if !event.hex.isEmpty { Text("initData (hex): " + event.hex).font(.caption2).textSelection(.enabled) }
-                    if !event.drmKids.isEmpty { Text("KID: " + event.drmKids.joined(separator: ", ")).font(.caption2).textSelection(.enabled) }
-                    Text("Kunci konten tidak bisa dilihat — kunci itu hidup di dalam CDM (modul DRM browser). Yang bisa dicatat: sistem DRM, initData/pssh (berisi KID), URL server lisensi (cari request fetch/XHR setelah event lisensi), dan status kunci.").font(.caption2).foregroundStyle(.secondary)
-                    if event.drmSystem == "FairPlay" || event.keyInfo.contains("FairPlay") {
-                        Text("FairPlay: challenge/initData ini + SPC (body request lisensi di bawah) yang dikirim ke server kunci.").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    if !event.frame.isEmpty {
-                        Text("Frame (iframe): " + event.frame).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    if !event.videoState.isEmpty {
-                        Text("Video saat event ini: " + event.videoState).font(.caption2).foregroundStyle(.secondary)
-                    }
-                    if !event.drmSession.isEmpty {
-                        let cycle = hostEvents.filter { $0.kind == .drm && $0.drmSession == event.drmSession }.sorted(by: { $0.time < $1.time })
-                        if cycle.count > 1 {
-                            Text("Siklus sesi " + event.drmSession + " (" + String(cycle.count) + " event):").font(.caption2).bold()
-                            ForEach(cycle) { e in
-                                Text(String(e.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if !event.hex.isEmpty {
-                        Button("Simpan challenge/pssh (.json)") {
-                            let f = DateFormatter()
-                            f.dateFormat = "yyyyMMdd-HHmm"
-                            let obj: [String: Any] = ["sistem": event.drmSystem.isEmpty ? event.keyInfo : event.drmSystem, "jenis": event.algo, "kids": event.drmKids, "hex": event.hex, "url": event.url, "waktu": ISO8601DateFormatter().string(from: event.time)]
-                            let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
-                            let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-challenge-" + f.string(from: Date()) + ".json")
-                            if let data = data { try? data.write(to: url); drmExportURL = url }
-                        }
-                        .font(.caption2)
-                        if let u = drmExportURL { ShareLink("Bagikan challenge (.json)", item: u).font(.caption2) }
-                    }
-                    if event.algo == "license" {
-                        if let license = hostEvents.first(where: { $0.kind == .request && $0.drmLicense && $0.time >= event.time && $0.time.timeIntervalSince(event.time) <= 10 }) {
-                            Text("Server lisensi: " + license.method + " " + license.url).font(.caption2).foregroundStyle(.secondary)
-                            let authHeaders = license.reqHeaders.filter { k, _ in let lk = k.lowercased(); return lk.contains("auth") || lk == "cookie" || lk.hasPrefix("x-api") || lk.contains("token") }
-                            if !authHeaders.isEmpty {
-                                Text("Header otorisasi yang dipakai ke server lisensi:").font(.caption2).bold()
-                                ForEach(authHeaders.sorted(by: { $0.key < $1.key }), id: \.0) { kv in
-                                    Text(kv.key + ": " + String(kv.value.prefix(60)) + (kv.value.count > 60 ? "…" : "")).font(.caption2).textSelection(.enabled)
-                                }
-                            } else {
-                                Text("Tanpa header otorisasi — server lisensi terbuka, atau otentikasi lewat cookie sesi.").font(.caption2).foregroundStyle(.secondary)
-                            }
-                            Text("Body replay: " + (license.reqBody.isEmpty || license.reqBody == "[binary]" ? "initData (challenge asli biner tidak terekam — server bisa menolak)" : "body request yang terekam")).font(.caption2).foregroundStyle(.secondary)
-                            Button(licenseComparing ? "Membandingkan…" : "Bandingkan lisensi (asli / tanpa auth / tanpa cookie)") {
-                                licenseComparing = true
-                                Task {
-                                    let results = await compareLicense(license: license, drm: event)
-                                    await MainActor.run { licenseCompareResults = results; licenseComparing = false }
-                                }
-                            }
-                            .font(.caption2)
-                            .disabled(licenseComparing)
-                            ForEach(Array(licenseCompareResults.enumerated()), id: \.offset) { _, r in
-                                Text(r.name + ": HTTP \(r.status) · \(r.bytes) byte" + (r.preview.isEmpty ? "" : " — " + r.preview)).font(.caption2).textSelection(.enabled)
-                            }
-                            Button("Simpan script lisensi (.sh + .php + .py)") {
-                                let f = DateFormatter()
-                                f.dateFormat = "yyyyMMdd-HHmm"
-                                let stamp = f.string(from: Date())
-                                let dir = DownloadStore.downloadsDirectory()
-                                let sh = dir.appendingPathComponent("drm-license-" + stamp + ".sh")
-                                let php = dir.appendingPathComponent("drm-license-" + stamp + ".php")
-                                let py = dir.appendingPathComponent("drm-license-" + stamp + ".py")
-                                try? DrmScriptBuilder.shScript(license: license, drm: event).write(to: sh, atomically: true, encoding: .utf8)
-                                try? DrmScriptBuilder.phpScript(license: license, drm: event).write(to: php, atomically: true, encoding: .utf8)
-                                try? DrmScriptBuilder.pythonScript(license: license, drm: event).write(to: py, atomically: true, encoding: .utf8)
-                                drmScriptURLs.append(contentsOf: [sh, php, py])
-                            }
-                            .font(.caption2)
-                            ForEach(drmScriptURLs, id: \.self) { u in
-                                ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
+                if event.algo == "license" {
+                    if let license = hostEvents.first(where: { $0.kind == .request && $0.drmLicense && $0.time >= event.time && $0.time.timeIntervalSince(event.time) <= 10 }) {
+                        Text("Server lisensi: " + license.method + " " + license.url).font(.caption2).foregroundStyle(.secondary)
+                        let authHeaders = license.reqHeaders.filter { k, _ in let lk = k.lowercased(); return lk.contains("auth") || lk == "cookie" || lk.hasPrefix("x-api") || lk.contains("token") }
+                        if !authHeaders.isEmpty {
+                            Text("Header otorisasi yang dipakai ke server lisensi:").font(.caption2).bold()
+                            ForEach(authHeaders.sorted(by: { $0.key < $1.key }), id: \.0) { kv in
+                                Text(kv.key + ": " + String(kv.value.prefix(60)) + (kv.value.count > 60 ? "…" : "")).font(.caption2).textSelection(.enabled)
                             }
                         } else {
-                            Text("Request server lisensi tidak tertangkap di rekaman ini (mungkin dikirim sebelum rekaman dimulai, atau bukan lewat fetch/XHR).").font(.caption2).foregroundStyle(.secondary)
+                            Text("Tanpa header otorisasi — server lisensi terbuka, atau otentikasi lewat cookie sesi.").font(.caption2).foregroundStyle(.secondary)
                         }
-                    }
-                    if event.algo == "clearkey-key" {
-                        let keyHex = WebForensics.hexFromBase64URL(event.hex)
-                        let kid = event.drmKids.first ?? ""
-                        Text("Dekripsi offline — kunci ini memang dikirim sebagai JSON, jadi bisa dipakai di luar CDM:").font(.caption2).bold()
-                        if !keyHex.isEmpty {
-                            Text("ffmpeg -decryption_key " + keyHex + " -i input.mp4 -c copy output.mp4").font(.caption2).textSelection(.enabled)
-                            Button("Salin perintah ffmpeg") { UIPasteboard.general.string = "ffmpeg -decryption_key " + keyHex + " -i input.mp4 -c copy output.mp4" }
-                                .font(.caption2)
-                            if !kid.isEmpty {
-                                Text("shaka-packager --enable_raw_key_decryption --keys label=" + kid + ":key=" + keyHex + " in=input.mp4,stream=video,output=output.mp4").font(.caption2).textSelection(.enabled)
-                            }
-                            Button(decryptingVideo ? "Mengunduh + mendekripsi…" : "Unduh + dekripsi video ini") {
-                                decryptingVideo = true
-                                Task {
-                                    let keyData = Data(hexString: keyHex)
-                                    let manifest = hostEvents.first(where: { $0.kind == .request && $0.m3u8 != nil })
-                                    var result: URL?
-                                    if let keyData = keyData, let m = manifest, let url = URL(string: m.url) {
-                                        result = try? await MediaEngine.saveHLS(playlistURL: url, headers: m.reqHeaders, decryptKey: keyData)
-                                    }
-                                    await MainActor.run {
-                                        decryptedVideoURL = result
-                                        decryptingVideo = false
-                                    }
-                                }
-                            }
-                            .font(.caption2)
-                            .disabled(decryptingVideo)
-                            if let u = decryptedVideoURL { ShareLink("Bagikan video terdekripsi", item: u).font(.caption2) }
-                            Button("Simpan key file ClearKey (.json)") {
-                                let f = DateFormatter()
-                                f.dateFormat = "yyyyMMdd-HHmm"
-                                let obj: [String: Any] = ["keys": [["kty": "oct", "k": event.hex, "kid": kid]]]
-                                if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
-                                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("clearkey-" + f.string(from: Date()) + ".json")
-                                    try? data.write(to: url)
-                                    drmExportURL = url
-                                }
-                            }
-                            .font(.caption2)
-                        }
-                        Text("Ganti input.mp4 dengan file video terenkripsinya (unduh dulu dari tab Media).").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    if event.algo == "aes128-key" {
-                        let rawIV = hostEvents.first { $0.m3u8?.drmKeyURI == event.url }?.m3u8?.drmKeyIV ?? ""
-                        let ivHex = rawIV.hasPrefix("0x") ? String(rawIV.dropFirst(2)) : rawIV
-                        let iv = ivHex.isEmpty ? "00000000000000000000000000000000" : ivHex
-                        Text("Dekripsi segmen dengan openssl:").font(.caption2).bold()
-                        Text("openssl enc -d -aes-128-cbc -K " + event.hex + " -iv " + iv + " -in segmen.ts -out segmen-plain.ts").font(.caption2).textSelection(.enabled)
-                        if rawIV.isEmpty { Text("IV tidak tertulis di playlist — IV default = nomor urut segmen (0 untuk segmen pertama, sebagai hex 16 byte).").font(.caption2).foregroundStyle(.secondary) }
-                        Button("Salin perintah openssl") { UIPasteboard.general.string = "openssl enc -d -aes-128-cbc -K " + event.hex + " -iv " + iv + " -in segmen.ts -out segmen-plain.ts" }
-                            .font(.caption2)
-                    }
-                }
-            }
-            // Sesi streaming DRM: semua request yang jadi satu aliran
-            // dengan stream terproteksi ini — manifest, API pemutar yang
-            // mengeluarkannya, request lisensi, dan segmen-segmennya.
-            if event.algo == "m3u8" || event.algo == "mpd" || event.algo == "api" {
-                DetailSection(title: "Sesi streaming DRM — semua request") {
-                    let base = streamBase(url: event.url)
-                    let streamReqs = hostEvents.filter { $0.kind == .request && (base.isEmpty ? false : $0.url.hasPrefix(base)) }
-                    let apiReqs = hostEvents.filter { $0.kind == .request && !$0.resBody.isEmpty && $0.resBody.contains(event.url) }
-                    let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense && $0.time >= event.time }
-                    let segs = streamReqs.filter { $0.url != event.url }
-                    var bytes = 0
-                    var bytesKnown = false
-                    for r in streamReqs {
-                        for (k, v) in r.resHeaders where k.lowercased() == "content-length" {
-                            if let n = Int(v) { bytes += n; bytesKnown = true }
-                        }
-                    }
-                    Text("Manifest: " + event.url).font(.caption2).textSelection(.enabled)
-                    if !apiReqs.isEmpty {
-                        Text("API pemutar yang mengeluarkan manifest ini:").font(.caption2).bold()
-                        ForEach(apiReqs) { a in
-                            Text(a.method + " " + a.url).font(.caption2).textSelection(.enabled)
-                        }
-                    }
-                    Text("Request lisensi: \(licReqs.count)" + (licReqs.first.map { " — " + $0.method + " " + $0.url } ?? "")).font(.caption2).textSelection(.enabled)
-                    Text("Segmen/media dari manifest ini: \(segs.count) request" + (bytesKnown ? " · ~\(bytes) byte (dari header content-length)" : "")).font(.caption2)
-                    ForEach(Array(segs.prefix(8))) { s in
-                        Text(s.method + " " + (URL(string: s.url)?.lastPathComponent ?? s.url) + (s.status > 0 ? " · HTTP \(s.status)" : "")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    if segs.count > 8 { Text("…dan \(segs.count - 8) segmen lagi (lihat Timeline, filter Request).").font(.caption2).foregroundStyle(.secondary) }
-                    Button("Ekspor sesi streaming ini (.json)") {
-                        let f = DateFormatter()
-                        f.dateFormat = "yyyyMMdd-HHmm"
-                        let obj: [String: Any] = [
-                            "manifest": event.url,
-                            "api": apiReqs.map { $0.method + " " + $0.url },
-                            "licenseRequests": licReqs.map { $0.method + " " + $0.url },
-                            "segments": segs.map { $0.method + " " + $0.url + " HTTP \($0.status)" },
-                            "exportedAt": ISO8601DateFormatter().string(from: Date())
-                        ]
-                        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
-                            let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-sesi-" + f.string(from: Date()) + ".json")
-                            try? data.write(to: url)
-                            drmExportURL = url
-                        }
-                    }
-                    .font(.caption2)
-                    if let u = drmExportURL { ShareLink("Bagikan sesi (.json)", item: u).font(.caption2) }
-                    Button("Ekspor bundle sesi DRM (.zip)") {
-                        let f = DateFormatter()
-                        f.dateFormat = "yyyyMMdd-HHmm"
-                        let stamp = f.string(from: Date())
-                        var files: [(name: String, data: Data)] = []
-                        if let m = hostEvents.first(where: { $0.kind == .request && $0.m3u8 != nil && !$0.resBody.isEmpty }) {
-                            files.append(("manifest.m3u8", Data(m.resBody.utf8)))
-                        } else if let m = hostEvents.first(where: { $0.kind == .request && $0.url.lowercased().hasSuffix(".mpd") && !$0.resBody.isEmpty }) {
-                            files.append(("manifest.mpd", Data(m.resBody.utf8)))
-                        }
-                        if let ch = hostEvents.first(where: { $0.kind == .drm && !$0.hex.isEmpty && $0.algo != "aes128-key" }), let d = Data(hexString: ch.hex) {
-                            files.append(("challenge.bin", d))
-                        }
-                        if let license = hostEvents.first(where: { $0.kind == .request && $0.drmLicense }) {
-                            files.append(("license-request.txt", Data((license.method + " " + license.url + "\n" + license.reqBody).utf8)))
-                            if !license.resBody.isEmpty { files.append(("license-response.txt", Data(license.resBody.utf8))) }
-                            files.append(("license-script.sh", Data(DrmScriptBuilder.shScript(license: license, drm: event).utf8)))
-                            files.append(("license-script.php", Data(DrmScriptBuilder.phpScript(license: license, drm: event).utf8)))
-                            files.append(("license-script.py", Data(DrmScriptBuilder.pythonScript(license: license, drm: event).utf8)))
-                        }
-                        let obj: [String: Any] = ["manifest": event.url, "kids": event.drmKids, "system": event.drmSystem, "exportedAt": ISO8601DateFormatter().string(from: Date())]
-                        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
-                            files.append(("sesi.json", data))
-                        }
-                        let zip = ZipBuilder.zip(files: files)
-                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-bundle-" + stamp + ".zip")
-                        try? zip.write(to: url)
-                        drmBundleURL = url
-                    }
-                    .font(.caption2)
-                    if let u = drmBundleURL { ShareLink("Bagikan bundle (.zip)", item: u).font(.caption2) }
-                    Button("Ekspor config player (Shaka + dash.js)") {
-                        let f = DateFormatter()
-                        f.dateFormat = "yyyyMMdd-HHmm"
-                        let stamp = f.string(from: Date())
-                        let dir = DownloadStore.downloadsDirectory()
-                        let json = dir.appendingPathComponent("player-config-" + stamp + ".json")
-                        let js = dir.appendingPathComponent("player-config-" + stamp + ".js")
-                        try? PlayerConfigBuilder.shakaConfig(hostEvents: hostEvents).write(to: json, atomically: true, encoding: .utf8)
-                        try? PlayerConfigBuilder.dashjsConfig(hostEvents: hostEvents).write(to: js, atomically: true, encoding: .utf8)
-                        playerConfigURLs = [json, js]
-                    }
-                    .font(.caption2)
-                    ForEach(playerConfigURLs, id: \.self) { u in
-                        ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
-                    }
-                    Button("Ekspor HAR khusus DRM (.har)") {
-                        drmHarURL = HARBuilder.exportDrm(events: hostEvents, host: URL(string: event.url)?.host ?? "web")
-                    }
-                    .font(.caption2)
-                    if let u = drmHarURL { ShareLink("Bagikan HAR DRM (.har)", item: u).font(.caption2) }
-                    Button("Ekspor laporan DRM (.pdf)") {
-                        let f = DateFormatter()
-                        f.dateFormat = "yyyyMMdd-HHmm"
-                        let host = URL(string: event.url)?.host ?? "web"
-                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-laporan-" + host + "-" + f.string(from: Date()) + ".pdf")
-                        let data = DrmReportBuilder.pdf(hostEvents: hostEvents, host: host)
-                        try? data.write(to: url)
-                        drmPdfURL = url
-                    }
-                    .font(.caption2)
-                    if let u = drmPdfURL { ShareLink("Bagikan laporan DRM (.pdf)", item: u).font(.caption2) }
-                }
-            }
-            if event.kind == .ws {
-                DetailSection(title: "Pesan WebSocket (\(event.direction == "out" ? "dikirim" : "diterima"))") {
-                    Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                    if !event.message.isEmpty { Text(event.message).font(.caption2).textSelection(.enabled) }
-                    Button("Salin pesan") { UIPasteboard.general.string = event.message }
-                }
-            }
-            if event.kind == .dom {
-                DetailSection(title: "Struktur halaman") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                }
-            }
-            if event.kind == .track {
-                DetailSection(title: "API pelacakan") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                    Text("Halaman ini memanggil API yang biasa dipakai untuk fingerprinting. Lihat \"Siapa yang memanggil\" di atas untuk skrip pemanggilnya.").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            if event.kind == .sse {
-                DetailSection(title: "Pesan Server-Sent Event (diterima)") {
-                    Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                    if !event.message.isEmpty { Text(event.message).font(.caption2).textSelection(.enabled) }
-                    Button("Salin pesan") { UIPasteboard.general.string = event.message }
-                }
-            }
-            if event.kind == .eval {
-                DetailSection(title: "Kode yang dieksekusi (eval)") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                    Text("eval() / new Function() / setTimeout(string) menjalankan kode sebagai string — tempat umum kode disembunyikan. Lihat \"Siapa yang memanggil\" di atas untuk skrip pemanggilnya.").font(.caption2).foregroundStyle(.secondary)
-                    if !event.message.isEmpty { DecodeSection(text: event.message) }
-                }
-            }
-            if event.kind == .wasm {
-                DetailSection(title: "WebAssembly") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                    Text("Halaman ini memuat/mengompilasi modul WebAssembly. Kunci atau logika yang dikompilasi ke WASM tidak bisa dibaca dari sini — yang tercatat hanya kapan dan oleh siapa modul itu dimuat, plus daftar ekspor/impornya bila tertangkap.").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            if event.kind == .intercept {
-                DetailSection(title: "Intercept / Breakpoint") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                    Text(event.method + " " + event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                    if !event.bpId.isEmpty { Text("Request ini sempat ditahan breakpoint — dilepas atau dibatalkan dari sheet breakpoint.").font(.caption2).foregroundStyle(.secondary) }
-                }
-            }
-            if event.kind == .webrtc {
-                DetailSection(title: "WebRTC") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                    Text("Koneksi realtime halaman ini — ICE candidate, SDP, dan data channel yang lewat.").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            if event.kind == .sw {
-                DetailSection(title: "Service Worker / Cache") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                }
-            }
-            if event.kind == .idb {
-                DetailSection(title: "IndexedDB") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                }
-            }
-            if let p = event.perf {
-                DetailSection(title: "Waterfall — waktu muat") {
-                    if let nav = p.navigation {
-                        Text("Navigasi: total \(nav.dur) ms · DOMContentLoaded \(nav.dcl) ms · load \(nav.load) ms · transfer \(nav.tx) B").font(.caption2)
-                    }
-                    Text("\(p.resources.count) resource tercatat").font(.caption2).foregroundStyle(.secondary)
-                    ForEach(p.resources.sorted(by: { $0.dur > $1.dur }).prefix(10), id: \.name) { r in
-                        Text("\(r.dur) ms · \(r.type) · \(r.name)").font(.caption2).textSelection(.enabled)
-                    }
-                }
-            }
-            if let m = event.m3u8 {
-                DetailSection(title: "Playlist m3u8") {
-                    Text(m.isMaster ? "Master playlist · \(m.variants) varian kualitas" : "Media playlist · \(m.segments) segmen").font(.caption2)
-                    ForEach(m.tokenParams, id: \.self) { p in Text("token di URL: " + p).font(.caption2).textSelection(.enabled) }
-                }
-            }
-            if event.kind == .request {
-                if event.redirected && !event.finalURL.isEmpty && event.finalURL != event.url {
-                    DetailSection(title: "Rantai redirect") {
-                        Text(event.url).font(.caption2).textSelection(.enabled)
-                        Text("↓ dialihkan ke").font(.caption2).foregroundStyle(.secondary)
-                        Text(event.finalURL).font(.caption2).textSelection(.enabled)
-                    }
-                }
-                if event.isGraphQL {
-                    DetailSection(title: "GraphQL") {
-                        if !event.gqlOperation.isEmpty { Text("Operasi: " + event.gqlOperation).font(.caption2) }
-                        if !event.reqBody.isEmpty { Text(String(event.reqBody.prefix(1000))).font(.caption2).textSelection(.enabled) }
-                        Button(gqlLoading ? "Mengirim…" : "Introspeksi skema") {
-                            gqlLoading = true
+                        Text("Body replay: " + (license.reqBody.isEmpty || license.reqBody == "[binary]" ? "initData (challenge asli biner tidak terekam — server bisa menolak)" : "body request yang terekam")).font(.caption2).foregroundStyle(.secondary)
+                        Button(licenseComparing ? "Membandingkan…" : "Bandingkan lisensi (asli / tanpa auth / tanpa cookie)") {
+                            licenseComparing = true
                             Task {
-                                guard let url = URL(string: event.url) else { gqlLoading = false; return }
-                                var req = URLRequest(url: url)
-                                req.httpMethod = "POST"
-                                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                                for (k, v) in event.reqHeaders { req.setValue(v, forHTTPHeaderField: k) }
-                                req.httpBody = Data("{\"query\":\"{ __schema { types { name kind } } }\"}".utf8)
-                                do {
-                                    let (data, _) = try await URLSession.shared.data(for: req)
-                                    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                                    let types = ((json?["data"] as? [String: Any])?["__schema"] as? [String: Any])?["types"] as? [[String: Any]] ?? []
-                                    let names = types.compactMap { $0["name"] as? String }.filter { !$0.hasPrefix("__") }
-                                    await MainActor.run { gqlTypes = names; gqlLoading = false }
-                                } catch {
-                                    await MainActor.run { gqlTypes = []; gqlLoading = false }
-                                }
+                                let results = await compareLicense(license: license, drm: event)
+                                await MainActor.run { licenseCompareResults = results; licenseComparing = false }
                             }
                         }
-                        .disabled(gqlLoading)
-                        if let types = gqlTypes {
-                            Text(types.isEmpty ? "Skema kosong / introspeksi ditolak server." : types.joined(separator: ", ")).font(.caption2).textSelection(.enabled)
+                        .font(.caption2)
+                        .disabled(licenseComparing)
+                        ForEach(Array(licenseCompareResults.enumerated()), id: \.offset) { _, r in
+                            Text(r.name + ": HTTP \(r.status) · \(r.bytes) byte" + (r.preview.isEmpty ? "" : " — " + r.preview)).font(.caption2).textSelection(.enabled)
                         }
+                        Button("Simpan script lisensi (.sh + .php + .py)") {
+                            let f = DateFormatter()
+                            f.dateFormat = "yyyyMMdd-HHmm"
+                            let stamp = f.string(from: Date())
+                            let dir = DownloadStore.downloadsDirectory()
+                            let sh = dir.appendingPathComponent("drm-license-" + stamp + ".sh")
+                            let php = dir.appendingPathComponent("drm-license-" + stamp + ".php")
+                            let py = dir.appendingPathComponent("drm-license-" + stamp + ".py")
+                            try? DrmScriptBuilder.shScript(license: license, drm: event).write(to: sh, atomically: true, encoding: .utf8)
+                            try? DrmScriptBuilder.phpScript(license: license, drm: event).write(to: php, atomically: true, encoding: .utf8)
+                            try? DrmScriptBuilder.pythonScript(license: license, drm: event).write(to: py, atomically: true, encoding: .utf8)
+                            drmScriptURLs.append(contentsOf: [sh, php, py])
+                        }
+                        .font(.caption2)
+                        ForEach(drmScriptURLs, id: \.self) { u in
+                            ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
+                        }
+                    } else {
+                        Text("Request server lisensi tidak tertangkap di rekaman ini (mungkin dikirim sebelum rekaman dimulai, atau bukan lewat fetch/XHR).").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
-                if event.isMedia {
-                    DetailSection(title: "Media") {
-                        Text("File media: " + event.url).font(.caption2).textSelection(.enabled)
-                        if !event.mimeType.isEmpty { Text("Tipe: " + event.mimeType).font(.caption2) }
-                        Button(mediaSaving ? "Mengunduh…" : "Simpan media") {
-                            mediaSaving = true
+                if event.algo == "clearkey-key" {
+                    let keyHex = WebForensics.hexFromBase64URL(event.hex)
+                    let kid = event.drmKids.first ?? ""
+                    Text("Dekripsi offline — kunci ini memang dikirim sebagai JSON, jadi bisa dipakai di luar CDM:").font(.caption2).bold()
+                    if !keyHex.isEmpty {
+                        Text("ffmpeg -decryption_key " + keyHex + " -i input.mp4 -c copy output.mp4").font(.caption2).textSelection(.enabled)
+                        Button("Salin perintah ffmpeg") { UIPasteboard.general.string = "ffmpeg -decryption_key " + keyHex + " -i input.mp4 -c copy output.mp4" }
+                            .font(.caption2)
+                        if !kid.isEmpty {
+                            Text("shaka-packager --enable_raw_key_decryption --keys label=" + kid + ":key=" + keyHex + " in=input.mp4,stream=video,output=output.mp4").font(.caption2).textSelection(.enabled)
+                        }
+                        Button(decryptingVideo ? "Mengunduh + mendekripsi…" : "Unduh + dekripsi video ini") {
+                            decryptingVideo = true
                             Task {
-                                guard let url = URL(string: event.url) else { mediaSaving = false; return }
-                                do {
-                                    let saved: URL
-                                    if event.url.lowercased().contains(".m3u8") {
-                                        saved = try await MediaEngine.saveHLS(playlistURL: url, headers: event.reqHeaders)
-                                    } else {
-                                        saved = try await MediaEngine.saveDirect(url: url, headers: event.reqHeaders)
-                                    }
-                                    await MainActor.run { mediaSaved = "Tersimpan: " + saved.lastPathComponent + " (tab Files → Downloads)"; mediaSaving = false }
-                                } catch {
-                                    await MainActor.run { mediaSaved = "Gagal: " + error.localizedDescription; mediaSaving = false }
+                                let keyData = Data(hexString: keyHex)
+                                let manifest = hostEvents.first(where: { $0.kind == .request && $0.m3u8 != nil })
+                                var result: URL?
+                                if let keyData = keyData, let m = manifest, let url = URL(string: m.url) {
+                                    result = try? await MediaEngine.saveHLS(playlistURL: url, headers: m.reqHeaders, decryptKey: keyData)
+                                }
+                                await MainActor.run {
+                                    decryptedVideoURL = result
+                                    decryptingVideo = false
                                 }
                             }
                         }
-                        .disabled(mediaSaving)
-                        if let s = mediaSaved { Text(s).font(.caption2).foregroundStyle(s.hasPrefix("Gagal") ? .red : .green) }
-                        HStack(spacing: 12) {
-                            Button("Salin script unduh (.sh)") { UIPasteboard.general.string = DownloadScriptBuilder.scripts(for: event.url, headers: event.reqHeaders).sh }
-                            Button("Salin script unduh (.php)") { UIPasteboard.general.string = DownloadScriptBuilder.scripts(for: event.url, headers: event.reqHeaders).php }
+                        .font(.caption2)
+                        .disabled(decryptingVideo)
+                        if let u = decryptedVideoURL { ShareLink("Bagikan video terdekripsi", item: u).font(.caption2) }
+                        Button("Simpan key file ClearKey (.json)") {
+                            let f = DateFormatter()
+                            f.dateFormat = "yyyyMMdd-HHmm"
+                            let obj: [String: Any] = ["keys": [["kty": "oct", "k": event.hex, "kid": kid]]]
+                            if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
+                                let url = DownloadStore.downloadsDirectory().appendingPathComponent("clearkey-" + f.string(from: Date()) + ".json")
+                                try? data.write(to: url)
+                                drmExportURL = url
+                            }
                         }
                         .font(.caption2)
                     }
+                    Text("Ganti input.mp4 dengan file video terenkripsinya (unduh dulu dari tab Media).").font(.caption2).foregroundStyle(.secondary)
                 }
-                if event.url.lowercased().hasSuffix(".js") {
-                    DetailSection(title: "Source map") {
-                        Button(mapLoading ? "Mengambil…" : "Cek source map") {
-                            mapLoading = true
-                            Task {
-                                guard let url = URL(string: event.url + ".map") else { mapLoading = false; return }
-                                var req = URLRequest(url: url)
-                                for (k, v) in event.reqHeaders { req.setValue(v, forHTTPHeaderField: k) }
-                                do {
-                                    let (data, _) = try await URLSession.shared.data(for: req)
-                                    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                                    let sources = json?["sources"] as? [String] ?? []
-                                    await MainActor.run { mapSources = sources; mapLoading = false }
-                                } catch {
-                                    await MainActor.run { mapSources = []; mapLoading = false }
-                                }
-                            }
-                        }
-                        .disabled(mapLoading)
-                        if let sources = mapSources {
-                            if sources.isEmpty {
-                                Text("Tidak ada source map untuk file ini.").font(.caption2).foregroundStyle(.secondary)
-                            } else {
-                                Text(String(sources.count) + " sumber:").font(.caption2)
-                                ForEach(sources.prefix(30), id: \.self) { s in Text(s).font(.caption2).textSelection(.enabled) }
-                            }
-                        }
+                if event.algo == "aes128-key" {
+                    let rawIV = hostEvents.first { $0.m3u8?.drmKeyURI == event.url }?.m3u8?.drmKeyIV ?? ""
+                    let ivHex = rawIV.hasPrefix("0x") ? String(rawIV.dropFirst(2)) : rawIV
+                    let iv = ivHex.isEmpty ? "00000000000000000000000000000000" : ivHex
+                    Text("Dekripsi segmen dengan openssl:").font(.caption2).bold()
+                    Text("openssl enc -d -aes-128-cbc -K " + event.hex + " -iv " + iv + " -in segmen.ts -out segmen-plain.ts").font(.caption2).textSelection(.enabled)
+                    if rawIV.isEmpty { Text("IV tidak tertulis di playlist — IV default = nomor urut segmen (0 untuk segmen pertama, sebagai hex 16 byte).").font(.caption2).foregroundStyle(.secondary) }
+                    Button("Salin perintah openssl") { UIPasteboard.general.string = "openssl enc -d -aes-128-cbc -K " + event.hex + " -iv " + iv + " -in segmen.ts -out segmen-plain.ts" }
+                        .font(.caption2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var streamingSessionSection: some View {
+        // Sesi streaming DRM: semua request yang jadi satu aliran
+        // dengan stream terproteksi ini — manifest, API pemutar yang
+        // mengeluarkannya, request lisensi, dan segmen-segmennya.
+        if event.algo == "m3u8" || event.algo == "mpd" || event.algo == "api" {
+            DetailSection(title: "Sesi streaming DRM — semua request") {
+                let base = streamBase(url: event.url)
+                let streamReqs = hostEvents.filter { $0.kind == .request && (base.isEmpty ? false : $0.url.hasPrefix(base)) }
+                let apiReqs = hostEvents.filter { $0.kind == .request && !$0.resBody.isEmpty && $0.resBody.contains(event.url) }
+                let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense && $0.time >= event.time }
+                let segs = streamReqs.filter { $0.url != event.url }
+                var bytes = 0
+                var bytesKnown = false
+                for r in streamReqs {
+                    for (k, v) in r.resHeaders where k.lowercased() == "content-length" {
+                        if let n = Int(v) { bytes += n; bytesKnown = true }
                     }
                 }
-                if !event.reqHeaders.isEmpty {
-                    DetailSection(title: "Request header") {
-                        ForEach(event.reqHeaders.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
-                            Text(k + ": " + v).font(.caption2).textSelection(.enabled)
-                        }
+                Text("Manifest: " + event.url).font(.caption2).textSelection(.enabled)
+                if !apiReqs.isEmpty {
+                    Text("API pemutar yang mengeluarkan manifest ini:").font(.caption2).bold()
+                    ForEach(apiReqs) { a in
+                        Text(a.method + " " + a.url).font(.caption2).textSelection(.enabled)
                     }
                 }
-                let setCookies = event.resHeaders.filter { $0.key.lowercased() == "set-cookie" }.map { $0.value }
-                let sentCookie = event.reqHeaders.first { $0.key.lowercased() == "cookie" }?.value ?? ""
-                if !setCookies.isEmpty || !sentCookie.isEmpty {
-                    DetailSection(title: "Jalur cookie") {
-                        ForEach(setCookies, id: \.self) { c in
-                            Text("Diberi halaman: " + c).font(.caption2).textSelection(.enabled)
-                        }
-                        if !sentCookie.isEmpty {
-                            Text("Dikirim ke server: " + sentCookie).font(.caption2).textSelection(.enabled)
-                        }
+                Text("Request lisensi: \(licReqs.count)" + (licReqs.first.map { " — " + $0.method + " " + $0.url } ?? "")).font(.caption2).textSelection(.enabled)
+                Text("Segmen/media dari manifest ini: \(segs.count) request" + (bytesKnown ? " · ~\(bytes) byte (dari header content-length)" : "")).font(.caption2)
+                ForEach(Array(segs.prefix(8))) { s in
+                    Text(s.method + " " + (URL(string: s.url)?.lastPathComponent ?? s.url) + (s.status > 0 ? " · HTTP \(s.status)" : "")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if segs.count > 8 { Text("…dan \(segs.count - 8) segmen lagi (lihat Timeline, filter Request).").font(.caption2).foregroundStyle(.secondary) }
+                Button("Ekspor sesi streaming ini (.json)") {
+                    let f = DateFormatter()
+                    f.dateFormat = "yyyyMMdd-HHmm"
+                    let obj: [String: Any] = [
+                        "manifest": event.url,
+                        "api": apiReqs.map { $0.method + " " + $0.url },
+                        "licenseRequests": licReqs.map { $0.method + " " + $0.url },
+                        "segments": segs.map { $0.method + " " + $0.url + " HTTP \($0.status)" },
+                        "exportedAt": ISO8601DateFormatter().string(from: Date())
+                    ]
+                    if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
+                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-sesi-" + f.string(from: Date()) + ".json")
+                        try? data.write(to: url)
+                        drmExportURL = url
                     }
                 }
-                Button("Replay request ini") { onReplay?() }
-                    .buttonStyle(.bordered)
-                Button(apiTesterSent ? "Terkirim ke API Tester ✓" : "Kirim ke API Tester") {
-                    _ = EndpointExtractor.sendRequestToApiTester(event)
-                    apiTesterSent = true
-                }
-                .buttonStyle(.bordered)
-                .disabled(apiTesterSent)
-                Button("Salin sebagai cURL") { UIPasteboard.general.string = CurlBuilder.command(for: event) }
-                if !event.reqBody.isEmpty {
-                if !event.challengeProto.isEmpty {
-                    DetailSection(title: "Challenge (protobuf)") {
-                        Text(event.challengeProto).font(.caption2).textSelection(.enabled)
-                        Text("Struktur protobuf dari body request (field: tipe = nilai). Field 2 biasanya berisi LicenseRequest; field 4 (kalau ada) adalah request ID Widevine.").font(.caption2).foregroundStyle(.secondary)
+                .font(.caption2)
+                if let u = drmExportURL { ShareLink("Bagikan sesi (.json)", item: u).font(.caption2) }
+                Button("Ekspor bundle sesi DRM (.zip)") {
+                    let f = DateFormatter()
+                    f.dateFormat = "yyyyMMdd-HHmm"
+                    let stamp = f.string(from: Date())
+                    var files: [(name: String, data: Data)] = []
+                    if let m = hostEvents.first(where: { $0.kind == .request && $0.m3u8 != nil && !$0.resBody.isEmpty }) {
+                        files.append(("manifest.m3u8", Data(m.resBody.utf8)))
+                    } else if let m = hostEvents.first(where: { $0.kind == .request && $0.url.lowercased().hasSuffix(".mpd") && !$0.resBody.isEmpty }) {
+                        files.append(("manifest.mpd", Data(m.resBody.utf8)))
                     }
-                }
-                    DetailSection(title: "Request body") { Text(event.reqBody).font(.caption2).textSelection(.enabled) }
-                    DecodeSection(text: event.reqBody)
-                }
-                if event.status > 0 {
-                    DetailSection(title: "Response (\(event.status), \(event.durationMs) ms)") {
-                        if !event.resBody.isEmpty { Text(String(event.resBody.prefix(2000))).font(.caption2).textSelection(.enabled) }
+                    if let ch = hostEvents.first(where: { $0.kind == .drm && !$0.hex.isEmpty && $0.algo != "aes128-key" }), let d = Data(hexString: ch.hex) {
+                        files.append(("challenge.bin", d))
                     }
-                    if !event.resBody.isEmpty { DecodeSection(text: event.resBody) }
-                    let sec = SecurityHeaders.analyze(event.resHeaders)
-                    DetailSection(title: "Header keamanan (skor \(sec.score)/\(sec.max))") {
-                        ForEach(sec.checks, id: \.name) { c in
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text((c.present ? "Ada " : "Tidak ada ") + c.name + (c.present ? " (+\(c.points))" : "")).font(.caption2).bold().foregroundStyle(c.present ? .green : .orange)
-                                Text(c.note).font(.caption2).foregroundStyle(.secondary)
-                                if !c.value.isEmpty { Text(String(c.value.prefix(120))).font(.caption2).textSelection(.enabled) }
-                            }
-                            .padding(.bottom, 2)
-                        }
-                        Text("Skor dihitung dari header respons request ini saja — header halaman utama bisa berbeda dari header resource lain.").font(.caption2).foregroundStyle(.secondary)
+                    if let license = hostEvents.first(where: { $0.kind == .request && $0.drmLicense }) {
+                        files.append(("license-request.txt", Data((license.method + " " + license.url + "\n" + license.reqBody).utf8)))
+                        if !license.resBody.isEmpty { files.append(("license-response.txt", Data(license.resBody.utf8))) }
+                        files.append(("license-script.sh", Data(DrmScriptBuilder.shScript(license: license, drm: event).utf8)))
+                        files.append(("license-script.php", Data(DrmScriptBuilder.phpScript(license: license, drm: event).utf8)))
+                        files.append(("license-script.py", Data(DrmScriptBuilder.pythonScript(license: license, drm: event).utf8)))
                     }
+                    let obj: [String: Any] = ["manifest": event.url, "kids": event.drmKids, "system": event.drmSystem, "exportedAt": ISO8601DateFormatter().string(from: Date())]
+                    if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
+                        files.append(("sesi.json", data))
+                    }
+                    let zip = ZipBuilder.zip(files: files)
+                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-bundle-" + stamp + ".zip")
+                    try? zip.write(to: url)
+                    drmBundleURL = url
                 }
-                Button("Simpan script request ini (.sh + .php + .py)") {
+                .font(.caption2)
+                if let u = drmBundleURL { ShareLink("Bagikan bundle (.zip)", item: u).font(.caption2) }
+                Button("Ekspor config player (Shaka + dash.js)") {
                     let f = DateFormatter()
                     f.dateFormat = "yyyyMMdd-HHmm"
                     let stamp = f.string(from: Date())
                     let dir = DownloadStore.downloadsDirectory()
-                    let sh = dir.appendingPathComponent("req-" + stamp + ".sh")
-                    let php = dir.appendingPathComponent("req-" + stamp + ".php")
-                    let py = dir.appendingPathComponent("req-" + stamp + ".py")
-                    try? CurlBuilder.command(for: event).write(to: sh, atomically: true, encoding: .utf8)
-                    try? PHPScriptBuilder.script(for: event).write(to: php, atomically: true, encoding: .utf8)
-                    try? RequestScriptBuilder.pythonScript(for: event).write(to: py, atomically: true, encoding: .utf8)
-                    reqScriptURLs = [sh, php, py]
+                    let json = dir.appendingPathComponent("player-config-" + stamp + ".json")
+                    let js = dir.appendingPathComponent("player-config-" + stamp + ".js")
+                    try? PlayerConfigBuilder.shakaConfig(hostEvents: hostEvents).write(to: json, atomically: true, encoding: .utf8)
+                    try? PlayerConfigBuilder.dashjsConfig(hostEvents: hostEvents).write(to: js, atomically: true, encoding: .utf8)
+                    playerConfigURLs = [json, js]
                 }
                 .font(.caption2)
-                ForEach(reqScriptURLs, id: \.self) { u in
+                ForEach(playerConfigURLs, id: \.self) { u in
                     ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
                 }
-                Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                Button("Ekspor HAR khusus DRM (.har)") {
+                    drmHarURL = HARBuilder.exportDrm(events: hostEvents, host: URL(string: event.url)?.host ?? "web")
+                }
+                .font(.caption2)
+                if let u = drmHarURL { ShareLink("Bagikan HAR DRM (.har)", item: u).font(.caption2) }
+                Button("Ekspor laporan DRM (.pdf)") {
+                    let f = DateFormatter()
+                    f.dateFormat = "yyyyMMdd-HHmm"
+                    let host = URL(string: event.url)?.host ?? "web"
+                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-laporan-" + host + "-" + f.string(from: Date()) + ".pdf")
+                    let data = DrmReportBuilder.pdf(hostEvents: hostEvents, host: host)
+                    try? data.write(to: url)
+                    drmPdfURL = url
+                }
+                .font(.caption2)
+                if let u = drmPdfURL { ShareLink("Bagikan laporan DRM (.pdf)", item: u).font(.caption2) }
             }
         }
-        .padding(.vertical, 4)
     }
+
+    @ViewBuilder private var wsSection: some View {
+        if event.kind == .ws {
+            DetailSection(title: "Pesan WebSocket (\(event.direction == "out" ? "dikirim" : "diterima"))") {
+                Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                if !event.message.isEmpty { Text(event.message).font(.caption2).textSelection(.enabled) }
+                Button("Salin pesan") { UIPasteboard.general.string = event.message }
+            }
+        }
+    }
+
+    @ViewBuilder private var domSection: some View {
+        if event.kind == .dom {
+            DetailSection(title: "Struktur halaman") {
+                Text(event.message).font(.caption2).textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var trackSection: some View {
+        if event.kind == .track {
+            DetailSection(title: "API pelacakan") {
+                Text(event.message).font(.caption2).textSelection(.enabled)
+                Text("Halaman ini memanggil API yang biasa dipakai untuk fingerprinting. Lihat \"Siapa yang memanggil\" di atas untuk skrip pemanggilnya.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var sseSection: some View {
+        if event.kind == .sse {
+            DetailSection(title: "Pesan Server-Sent Event (diterima)") {
+                Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                if !event.message.isEmpty { Text(event.message).font(.caption2).textSelection(.enabled) }
+                Button("Salin pesan") { UIPasteboard.general.string = event.message }
+            }
+        }
+    }
+
+    @ViewBuilder private var evalSection: some View {
+        if event.kind == .eval {
+            DetailSection(title: "Kode yang dieksekusi (eval)") {
+                Text(event.message).font(.caption2).textSelection(.enabled)
+                Text("eval() / new Function() / setTimeout(string) menjalankan kode sebagai string — tempat umum kode disembunyikan. Lihat \"Siapa yang memanggil\" di atas untuk skrip pemanggilnya.").font(.caption2).foregroundStyle(.secondary)
+                if !event.message.isEmpty { DecodeSection(text: event.message) }
+            }
+        }
+    }
+
+    @ViewBuilder private var wasmSection: some View {
+        if event.kind == .wasm {
+            DetailSection(title: "WebAssembly") {
+                Text(event.message).font(.caption2).textSelection(.enabled)
+                Text("Halaman ini memuat/mengompilasi modul WebAssembly. Kunci atau logika yang dikompilasi ke WASM tidak bisa dibaca dari sini — yang tercatat hanya kapan dan oleh siapa modul itu dimuat, plus daftar ekspor/impornya bila tertangkap.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var interceptSection: some View {
+        if event.kind == .intercept {
+            DetailSection(title: "Intercept / Breakpoint") {
+                Text(event.message).font(.caption2).textSelection(.enabled)
+                Text(event.method + " " + event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                if !event.bpId.isEmpty { Text("Request ini sempat ditahan breakpoint — dilepas atau dibatalkan dari sheet breakpoint.").font(.caption2).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    @ViewBuilder private var webrtcSection: some View {
+        if event.kind == .webrtc {
+            DetailSection(title: "WebRTC") {
+                Text(event.message).font(.caption2).textSelection(.enabled)
+                Text("Koneksi realtime halaman ini — ICE candidate, SDP, dan data channel yang lewat.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var swSection: some View {
+        if event.kind == .sw {
+            DetailSection(title: "Service Worker / Cache") {
+                Text(event.message).font(.caption2).textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var idbSection: some View {
+        if event.kind == .idb {
+            DetailSection(title: "IndexedDB") {
+                Text(event.message).font(.caption2).textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var perfSection: some View {
+        if let p = event.perf {
+            DetailSection(title: "Waterfall — waktu muat") {
+                if let nav = p.navigation {
+                    Text("Navigasi: total \(nav.dur) ms · DOMContentLoaded \(nav.dcl) ms · load \(nav.load) ms · transfer \(nav.tx) B").font(.caption2)
+                }
+                Text("\(p.resources.count) resource tercatat").font(.caption2).foregroundStyle(.secondary)
+                ForEach(p.resources.sorted(by: { $0.dur > $1.dur }).prefix(10), id: \.name) { r in
+                    Text("\(r.dur) ms · \(r.type) · \(r.name)").font(.caption2).textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var m3u8Section: some View {
+        if let m = event.m3u8 {
+            DetailSection(title: "Playlist m3u8") {
+                Text(m.isMaster ? "Master playlist · \(m.variants) varian kualitas" : "Media playlist · \(m.segments) segmen").font(.caption2)
+                ForEach(m.tokenParams, id: \.self) { p in Text("token di URL: " + p).font(.caption2).textSelection(.enabled) }
+            }
+        }
+    }
+
+    @ViewBuilder private var requestSection: some View {
+        if event.kind == .request {
+            if event.redirected && !event.finalURL.isEmpty && event.finalURL != event.url {
+                DetailSection(title: "Rantai redirect") {
+                    Text(event.url).font(.caption2).textSelection(.enabled)
+                    Text("↓ dialihkan ke").font(.caption2).foregroundStyle(.secondary)
+                    Text(event.finalURL).font(.caption2).textSelection(.enabled)
+                }
+            }
+            if event.isGraphQL {
+                DetailSection(title: "GraphQL") {
+                    if !event.gqlOperation.isEmpty { Text("Operasi: " + event.gqlOperation).font(.caption2) }
+                    if !event.reqBody.isEmpty { Text(String(event.reqBody.prefix(1000))).font(.caption2).textSelection(.enabled) }
+                    Button(gqlLoading ? "Mengirim…" : "Introspeksi skema") {
+                        gqlLoading = true
+                        Task {
+                            guard let url = URL(string: event.url) else { gqlLoading = false; return }
+                            var req = URLRequest(url: url)
+                            req.httpMethod = "POST"
+                            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                            for (k, v) in event.reqHeaders { req.setValue(v, forHTTPHeaderField: k) }
+                            req.httpBody = Data("{\"query\":\"{ __schema { types { name kind } } }\"}".utf8)
+                            do {
+                                let (data, _) = try await URLSession.shared.data(for: req)
+                                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                                let types = ((json?["data"] as? [String: Any])?["__schema"] as? [String: Any])?["types"] as? [[String: Any]] ?? []
+                                let names = types.compactMap { $0["name"] as? String }.filter { !$0.hasPrefix("__") }
+                                await MainActor.run { gqlTypes = names; gqlLoading = false }
+                            } catch {
+                                await MainActor.run { gqlTypes = []; gqlLoading = false }
+                            }
+                        }
+                    }
+                    .disabled(gqlLoading)
+                    if let types = gqlTypes {
+                        Text(types.isEmpty ? "Skema kosong / introspeksi ditolak server." : types.joined(separator: ", ")).font(.caption2).textSelection(.enabled)
+                    }
+                }
+            }
+            if event.isMedia {
+                DetailSection(title: "Media") {
+                    Text("File media: " + event.url).font(.caption2).textSelection(.enabled)
+                    if !event.mimeType.isEmpty { Text("Tipe: " + event.mimeType).font(.caption2) }
+                    Button(mediaSaving ? "Mengunduh…" : "Simpan media") {
+                        mediaSaving = true
+                        Task {
+                            guard let url = URL(string: event.url) else { mediaSaving = false; return }
+                            do {
+                                let saved: URL
+                                if event.url.lowercased().contains(".m3u8") {
+                                    saved = try await MediaEngine.saveHLS(playlistURL: url, headers: event.reqHeaders)
+                                } else {
+                                    saved = try await MediaEngine.saveDirect(url: url, headers: event.reqHeaders)
+                                }
+                                await MainActor.run { mediaSaved = "Tersimpan: " + saved.lastPathComponent + " (tab Files → Downloads)"; mediaSaving = false }
+                            } catch {
+                                await MainActor.run { mediaSaved = "Gagal: " + error.localizedDescription; mediaSaving = false }
+                            }
+                        }
+                    }
+                    .disabled(mediaSaving)
+                    if let s = mediaSaved { Text(s).font(.caption2).foregroundStyle(s.hasPrefix("Gagal") ? .red : .green) }
+                    HStack(spacing: 12) {
+                        Button("Salin script unduh (.sh)") { UIPasteboard.general.string = DownloadScriptBuilder.scripts(for: event.url, headers: event.reqHeaders).sh }
+                        Button("Salin script unduh (.php)") { UIPasteboard.general.string = DownloadScriptBuilder.scripts(for: event.url, headers: event.reqHeaders).php }
+                    }
+                    .font(.caption2)
+                }
+            }
+            if event.url.lowercased().hasSuffix(".js") {
+                DetailSection(title: "Source map") {
+                    Button(mapLoading ? "Mengambil…" : "Cek source map") {
+                        mapLoading = true
+                        Task {
+                            guard let url = URL(string: event.url + ".map") else { mapLoading = false; return }
+                            var req = URLRequest(url: url)
+                            for (k, v) in event.reqHeaders { req.setValue(v, forHTTPHeaderField: k) }
+                            do {
+                                let (data, _) = try await URLSession.shared.data(for: req)
+                                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                                let sources = json?["sources"] as? [String] ?? []
+                                await MainActor.run { mapSources = sources; mapLoading = false }
+                            } catch {
+                                await MainActor.run { mapSources = []; mapLoading = false }
+                            }
+                        }
+                    }
+                    .disabled(mapLoading)
+                    if let sources = mapSources {
+                        if sources.isEmpty {
+                            Text("Tidak ada source map untuk file ini.").font(.caption2).foregroundStyle(.secondary)
+                        } else {
+                            Text(String(sources.count) + " sumber:").font(.caption2)
+                            ForEach(sources.prefix(30), id: \.self) { s in Text(s).font(.caption2).textSelection(.enabled) }
+                        }
+                    }
+                }
+            }
+            if !event.reqHeaders.isEmpty {
+                DetailSection(title: "Request header") {
+                    ForEach(event.reqHeaders.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
+                        Text(k + ": " + v).font(.caption2).textSelection(.enabled)
+                    }
+                }
+            }
+            let setCookies = event.resHeaders.filter { $0.key.lowercased() == "set-cookie" }.map { $0.value }
+            let sentCookie = event.reqHeaders.first { $0.key.lowercased() == "cookie" }?.value ?? ""
+            if !setCookies.isEmpty || !sentCookie.isEmpty {
+                DetailSection(title: "Jalur cookie") {
+                    ForEach(setCookies, id: \.self) { c in
+                        Text("Diberi halaman: " + c).font(.caption2).textSelection(.enabled)
+                    }
+                    if !sentCookie.isEmpty {
+                        Text("Dikirim ke server: " + sentCookie).font(.caption2).textSelection(.enabled)
+                    }
+                }
+            }
+            Button("Replay request ini") { onReplay?() }
+                .buttonStyle(.bordered)
+            Button(apiTesterSent ? "Terkirim ke API Tester ✓" : "Kirim ke API Tester") {
+                _ = EndpointExtractor.sendRequestToApiTester(event)
+                apiTesterSent = true
+            }
+            .buttonStyle(.bordered)
+            .disabled(apiTesterSent)
+            Button("Salin sebagai cURL") { UIPasteboard.general.string = CurlBuilder.command(for: event) }
+            if !event.reqBody.isEmpty {
+            if !event.challengeProto.isEmpty {
+                DetailSection(title: "Challenge (protobuf)") {
+                    Text(event.challengeProto).font(.caption2).textSelection(.enabled)
+                    Text("Struktur protobuf dari body request (field: tipe = nilai). Field 2 biasanya berisi LicenseRequest; field 4 (kalau ada) adalah request ID Widevine.").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+                DetailSection(title: "Request body") { Text(event.reqBody).font(.caption2).textSelection(.enabled) }
+                DecodeSection(text: event.reqBody)
+            }
+            if event.status > 0 {
+                DetailSection(title: "Response (\(event.status), \(event.durationMs) ms)") {
+                    if !event.resBody.isEmpty { Text(String(event.resBody.prefix(2000))).font(.caption2).textSelection(.enabled) }
+                }
+                if !event.resBody.isEmpty { DecodeSection(text: event.resBody) }
+                let sec = SecurityHeaders.analyze(event.resHeaders)
+                DetailSection(title: "Header keamanan (skor \(sec.score)/\(sec.max))") {
+                    ForEach(sec.checks, id: \.name) { c in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text((c.present ? "Ada " : "Tidak ada ") + c.name + (c.present ? " (+\(c.points))" : "")).font(.caption2).bold().foregroundStyle(c.present ? .green : .orange)
+                            Text(c.note).font(.caption2).foregroundStyle(.secondary)
+                            if !c.value.isEmpty { Text(String(c.value.prefix(120))).font(.caption2).textSelection(.enabled) }
+                        }
+                        .padding(.bottom, 2)
+                    }
+                    Text("Skor dihitung dari header respons request ini saja — header halaman utama bisa berbeda dari header resource lain.").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Button("Simpan script request ini (.sh + .php + .py)") {
+                let f = DateFormatter()
+                f.dateFormat = "yyyyMMdd-HHmm"
+                let stamp = f.string(from: Date())
+                let dir = DownloadStore.downloadsDirectory()
+                let sh = dir.appendingPathComponent("req-" + stamp + ".sh")
+                let php = dir.appendingPathComponent("req-" + stamp + ".php")
+                let py = dir.appendingPathComponent("req-" + stamp + ".py")
+                try? CurlBuilder.command(for: event).write(to: sh, atomically: true, encoding: .utf8)
+                try? PHPScriptBuilder.script(for: event).write(to: php, atomically: true, encoding: .utf8)
+                try? RequestScriptBuilder.pythonScript(for: event).write(to: py, atomically: true, encoding: .utf8)
+                reqScriptURLs = [sh, php, py]
+            }
+            .font(.caption2)
+            ForEach(reqScriptURLs, id: \.self) { u in
+                ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
+            }
+            Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+    }
+
 }
 
 /// "Cara token dibuat": the step-by-step recipe, viewable in the app,
@@ -5085,107 +5166,136 @@ private struct DrmTimelineView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Diagnosis DRM — " + activeHost) {
-                    let diag = WebForensics.diagnoseDRM(hostEvents: allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost })
-                    ForEach(Array(diag.enumerated()), id: \.offset) { _, d in
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(d.level == "error" ? "ERROR" : d.level == "warning" ? "PERINGATAN" : "OK").font(.caption2).bold().foregroundStyle(d.level == "error" ? .red : d.level == "warning" ? .orange : .green)
-                            Text(d.text).font(.caption)
-                        }
-                    }
-                }
-                Section("Grafik timeline DRM") {
-                    DrmGraphView(events: allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost })
-                }
-                Section("Status lisensi — " + activeHost) {
-                    let hostEvents = allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost }
-                    let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense }
-                    let keyEvents = hostEvents.filter { $0.kind == .drm && $0.algo == "keystatus" }
-                    if licReqs.isEmpty {
-                        Text("Belum ada request server lisensi yang tertangkap di situs ini.").foregroundStyle(.secondary)
-                    } else {
-                        let first = licReqs.min(by: { $0.time < $1.time })!
-                        let age = Int(Date().timeIntervalSince(first.time) / 60)
-                        Text("Lisensi pertama diambil " + String(age) + " menit lalu · " + String(licReqs.count) + " request lisensi").font(.caption)
-                        if let last = keyEvents.last {
-                            Text("Status kunci terakhir: " + String(last.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary)
-                        }
-                        if keyEvents.contains(where: { $0.message.lowercased().contains("expired") }) {
-                            Text("Ada kunci yang KEDALUWARSA — video bisa berhenti saat kunci itu dipakai. Durasi pasti lisensi tersimpan di dalam respons lisensi (biner) dan tidak bisa dibaca langsung.").font(.caption2).foregroundStyle(.orange)
-                        }
-                    }
-                }
-                Section("Refresh lisensi — " + activeHost) {
-                    let licReqs = allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost && $0.kind == .request && $0.drmLicense }.sorted(by: { $0.time < $1.time })
-                    if licReqs.isEmpty {
-                        Text("Belum ada request server lisensi yang tertangkap di situs ini.").foregroundStyle(.secondary)
-                    } else {
-                        let tf: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
-                        ForEach(Array(licReqs.enumerated()), id: \.offset) { i, r in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(tf.string(from: r.time) + " · " + r.method + " " + (URL(string: r.url)?.host ?? r.url)).font(.caption).bold()
-                                if i > 0 {
-                                    let gap = r.time.timeIntervalSince(licReqs[i - 1].time)
-                                    Text("jeda " + Self.gapText(gap) + " dari lisensi sebelumnya").font(.caption2).foregroundStyle(.secondary)
-                                } else {
-                                    Text("lisensi pertama di rekaman ini").font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
-                Section("DRM per situs (sesi ini)") {
-                    let byHost = Dictionary(grouping: allEvents.filter { $0.kind == .drm }, by: { URL(string: $0.url)?.host ?? "web" })
-                    ForEach(byHost.keys.sorted(), id: \.self) { h in
-                        let evs = byHost[h] ?? []
-                        let systems = Array(Set(evs.map { $0.keyInfo }.filter { !$0.isEmpty })).sorted()
-                        let kids = Array(Set(evs.flatMap { $0.drmKids })).sorted()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(h).font(.caption).bold()
-                            Text("Sistem: " + (systems.isEmpty ? "—" : systems.joined(separator: ", ")) + " · \(evs.count) event" + (kids.isEmpty ? "" : " · KID: " + kids.joined(separator: ", "))).font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Section("PSSH mentah tersimpan (basis data)") {
-                    let db = WebForensics.loadDrmPssh()
-                    if db.isEmpty {
-                        Text("Belum ada pssh tersimpan — pssh dari generateRequest tercatat otomatis per KID.").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(db.keys.sorted(), id: \.self) { h in
-                            let perHost = db[h] ?? [:]
-                            ForEach(perHost.keys.sorted(), id: \.self) { kid in
-                                let entry = perHost[kid]
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(h + " · " + kid).font(.caption).bold()
-                                    Text((entry?.system ?? "") + " · pssh " + String((entry?.hex ?? "").prefix(64)) + ((entry?.hex ?? "").count > 64 ? "…" : "")).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                                    Button("Ekspor .pssh") {
-                                        guard let hex = entry?.hex, let data = Data(hexString: hex) else { return }
-                                        let safeKid = kid.replacingOccurrences(of: "/", with: "-")
-                                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("pssh-" + safeKid + ".pssh")
-                                        try? data.write(to: url)
-                                        psshExports[kid] = url
-                                    }
-                                    .font(.caption2)
-                                    if let u = psshExports[kid] { ShareLink("Bagikan .pssh", item: u).font(.caption2) }
-                                }
-                            }
-                        }
-                    }
-                }
-                Section("Semua event DRM (\(allEvents.filter { $0.kind == .drm }.count))") {
-                    let drm = allEvents.filter { $0.kind == .drm }.sorted(by: { $0.time > $1.time })
-                    ForEach(drm) { e in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text((URL(string: e.url)?.host ?? "") + " · " + e.algo).font(.caption).bold()
-                            Text(String(e.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                    }
-                }
+                diagnosisSection
+                graphSection
+                licenseStatusSection
+                licenseRefreshSection
+                perSiteSection
+                psshSection
+                allEventsSection
             }
             .navigationTitle("Timeline DRM")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
+
+    @ViewBuilder private var diagnosisSection: some View {
+        Section("Diagnosis DRM — " + activeHost) {
+            let diag = WebForensics.diagnoseDRM(hostEvents: allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost })
+            ForEach(Array(diag.enumerated()), id: \.offset) { _, d in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(d.level == "error" ? "ERROR" : d.level == "warning" ? "PERINGATAN" : "OK").font(.caption2).bold().foregroundStyle(d.level == "error" ? .red : d.level == "warning" ? .orange : .green)
+                    Text(d.text).font(.caption)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var graphSection: some View {
+        Section("Grafik timeline DRM") {
+            DrmGraphView(events: allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost })
+        }
+    }
+
+    @ViewBuilder private var licenseStatusSection: some View {
+        Section("Status lisensi — " + activeHost) {
+            let hostEvents = allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost }
+            let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense }
+            let keyEvents = hostEvents.filter { $0.kind == .drm && $0.algo == "keystatus" }
+            if licReqs.isEmpty {
+                Text("Belum ada request server lisensi yang tertangkap di situs ini.").foregroundStyle(.secondary)
+            } else {
+                let first = licReqs.min(by: { $0.time < $1.time })!
+                let age = Int(Date().timeIntervalSince(first.time) / 60)
+                Text("Lisensi pertama diambil " + String(age) + " menit lalu · " + String(licReqs.count) + " request lisensi").font(.caption)
+                if let last = keyEvents.last {
+                    Text("Status kunci terakhir: " + String(last.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary)
+                }
+                if keyEvents.contains(where: { $0.message.lowercased().contains("expired") }) {
+                    Text("Ada kunci yang KEDALUWARSA — video bisa berhenti saat kunci itu dipakai. Durasi pasti lisensi tersimpan di dalam respons lisensi (biner) dan tidak bisa dibaca langsung.").font(.caption2).foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var licenseRefreshSection: some View {
+        Section("Refresh lisensi — " + activeHost) {
+            let licReqs = allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost && $0.kind == .request && $0.drmLicense }.sorted(by: { $0.time < $1.time })
+            if licReqs.isEmpty {
+                Text("Belum ada request server lisensi yang tertangkap di situs ini.").foregroundStyle(.secondary)
+            } else {
+                let tf: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
+                ForEach(Array(licReqs.enumerated()), id: \.offset) { i, r in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tf.string(from: r.time) + " · " + r.method + " " + (URL(string: r.url)?.host ?? r.url)).font(.caption).bold()
+                        if i > 0 {
+                            let gap = r.time.timeIntervalSince(licReqs[i - 1].time)
+                            Text("jeda " + Self.gapText(gap) + " dari lisensi sebelumnya").font(.caption2).foregroundStyle(.secondary)
+                        } else {
+                            Text("lisensi pertama di rekaman ini").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var perSiteSection: some View {
+        Section("DRM per situs (sesi ini)") {
+            let byHost = Dictionary(grouping: allEvents.filter { $0.kind == .drm }, by: { URL(string: $0.url)?.host ?? "web" })
+            ForEach(byHost.keys.sorted(), id: \.self) { h in
+                let evs = byHost[h] ?? []
+                let systems = Array(Set(evs.map { $0.keyInfo }.filter { !$0.isEmpty })).sorted()
+                let kids = Array(Set(evs.flatMap { $0.drmKids })).sorted()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(h).font(.caption).bold()
+                    Text("Sistem: " + (systems.isEmpty ? "—" : systems.joined(separator: ", ")) + " · \(evs.count) event" + (kids.isEmpty ? "" : " · KID: " + kids.joined(separator: ", "))).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var psshSection: some View {
+        Section("PSSH mentah tersimpan (basis data)") {
+            let db = WebForensics.loadDrmPssh()
+            if db.isEmpty {
+                Text("Belum ada pssh tersimpan — pssh dari generateRequest tercatat otomatis per KID.").foregroundStyle(.secondary)
+            } else {
+                ForEach(db.keys.sorted(), id: \.self) { h in
+                    let perHost = db[h] ?? [:]
+                    ForEach(perHost.keys.sorted(), id: \.self) { kid in
+                        let entry = perHost[kid]
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(h + " · " + kid).font(.caption).bold()
+                            Text((entry?.system ?? "") + " · pssh " + String((entry?.hex ?? "").prefix(64)) + ((entry?.hex ?? "").count > 64 ? "…" : "")).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                            Button("Ekspor .pssh") {
+                                guard let hex = entry?.hex, let data = Data(hexString: hex) else { return }
+                                let safeKid = kid.replacingOccurrences(of: "/", with: "-")
+                                let url = DownloadStore.downloadsDirectory().appendingPathComponent("pssh-" + safeKid + ".pssh")
+                                try? data.write(to: url)
+                                psshExports[kid] = url
+                            }
+                            .font(.caption2)
+                            if let u = psshExports[kid] { ShareLink("Bagikan .pssh", item: u).font(.caption2) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var allEventsSection: some View {
+        Section("Semua event DRM (\(allEvents.filter { $0.kind == .drm }.count))") {
+            let drm = allEvents.filter { $0.kind == .drm }.sorted(by: { $0.time > $1.time })
+            ForEach(drm) { e in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text((URL(string: e.url)?.host ?? "") + " · " + e.algo).font(.caption).bold()
+                    Text(String(e.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+        }
+    }
+
 }// MARK: - v1.0.100: Grafik timeline DRM (item 26)
 
 private struct DrmGraphView: View {
@@ -5200,28 +5310,39 @@ private struct DrmGraphView: View {
             let span = max(end.timeIntervalSince(start), 1)
             let lanes = ["keysystem", "generateRequest", "license", "keystatus", "lain"]
             VStack(alignment: .leading, spacing: 4) {
-                GeometryReader { geo in
-                    Canvas { ctx, size in
-                        for (li, lane) in lanes.enumerated() {
-                            let y = 12 + Double(li) * 22
-                            ctx.stroke(Path { p in p.move(to: CGPoint(x: 8, y: y)); p.addLine(to: CGPoint(x: size.width - 8, y: y)) }, with: .color(.gray.opacity(0.25)), lineWidth: 1)
-                            ctx.draw(Text(lane).font(.caption2).foregroundStyle(.secondary), at: CGPoint(x: 8, y: y - 9), anchor: .leading)
-                        }
-                        for e in drm {
-                            let lane = e.algo == "keysystem" ? 0 : (e.algo == "cenc" || e.algo == "generateRequest") ? 1 : (e.algo == "license" || e.algo == "license-response") ? 2 : e.algo == "keystatus" ? 3 : 4
-                            let x = 8 + (e.time.timeIntervalSince(start) / span) * (size.width - 16)
-                            let y = 12 + Double(lane) * 22
-                            let color: Color = lane == 0 ? .blue : lane == 1 ? .purple : lane == 2 ? .orange : lane == 3 ? .green : .gray
-                            ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: y - 4, width: 8, height: 8)), with: .color(color))
-                        }
-                    }
-                }
-                .frame(height: 130)
+                DrmGraphCanvas(drm: drm, start: start, span: span, lanes: lanes)
                 Text("Rentang: " + String(format: "%.1f", span) + " detik · " + String(drm.count) + " event").font(.caption2).foregroundStyle(.secondary)
             }
         }
     }
 }// MARK: - v1.0.98: Secret scanner UI
+
+private struct DrmGraphCanvas: View {
+    var drm: [ForensicEvent]
+    var start: Date
+    var span: TimeInterval
+    var lanes: [String]
+
+    var body: some View {
+        GeometryReader { geo in
+            Canvas { ctx, size in
+                for (li, lane) in lanes.enumerated() {
+                    let y = 12 + Double(li) * 22
+                    ctx.stroke(Path { p in p.move(to: CGPoint(x: 8, y: y)); p.addLine(to: CGPoint(x: size.width - 8, y: y)) }, with: .color(.gray.opacity(0.25)), lineWidth: 1)
+                    ctx.draw(Text(lane).font(.caption2).foregroundStyle(.secondary), at: CGPoint(x: 8, y: y - 9), anchor: .leading)
+                }
+                for e in drm {
+                    let lane = e.algo == "keysystem" ? 0 : (e.algo == "cenc" || e.algo == "generateRequest") ? 1 : (e.algo == "license" || e.algo == "license-response") ? 2 : e.algo == "keystatus" ? 3 : 4
+                    let x = 8 + (e.time.timeIntervalSince(start) / span) * (size.width - 16)
+                    let y = 12 + Double(lane) * 22
+                    let color: Color = lane == 0 ? .blue : lane == 1 ? .purple : lane == 2 ? .orange : lane == 3 ? .green : .gray
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: y - 4, width: 8, height: 8)), with: .color(color))
+                }
+            }
+        }
+        .frame(height: 130)
+    }
+}
 
 private struct SecretScanView: View {
     var findings: [SecretFinding]
