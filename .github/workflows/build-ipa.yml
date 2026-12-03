@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.91 — Terabox web cleanup, no ads or promos (unsigned)
+name: MDM iOS IPA v1.0.92 — web cleanup on every site (unsigned)
 
 on:
   workflow_dispatch:
