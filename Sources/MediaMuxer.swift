@@ -19,8 +19,24 @@ enum MediaMuxer {
     /// segments with resume, so a large track survives slow links
     /// that a single 180-second request cannot.
     static func downloadFile(url: URL, referer: String?, userAgent: String, poToken: String? = nil, videoID: String? = nil) async throws -> URL {
-        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tmp")
-        try await downloadTrack(url: url, videoID: videoID, referer: referer, userAgent: userAgent, poToken: poToken, destination: destination, onBytes: nil)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tmp")
+        let mime = try await downloadTrack(url: url, videoID: videoID, referer: referer, userAgent: userAgent, poToken: poToken, destination: tmp, onBytes: nil)
+        // AVFoundation identifies a file's container from its
+        // extension: a ".tmp" track throws "Tidak Dapat Membuka"
+        // (cannotOpen) on load even when the bytes are a perfectly
+        // valid MP4 — that is why every download-time mux failed
+        // while the manual merge (real .mp4/.m4a files) worked.
+        // Rename the finished track to the extension matching the
+        // response MIME type before returning it.
+        let ext: String
+        switch mime {
+        case "video/mp4": ext = "mp4"
+        case "audio/mp4": ext = "m4a"
+        case "video/webm", "audio/webm": ext = "webm"
+        default: ext = "mp4"
+        }
+        let destination = tmp.deletingPathExtension().appendingPathExtension(ext)
+        try FileManager.default.moveItem(at: tmp, to: destination)
         return destination
     }
 
@@ -36,6 +52,9 @@ enum MediaMuxer {
     /// per segment, one signed-URL refresh + re-mint on 403/410.
     /// The `itag` is read from the URL itself, so it stays correct
     /// across a refresh.
+    /// Downloads one track; returns the MIME type of the last
+    /// non-error response (e.g. "video/mp4"), so the caller can
+    /// give the finished file its real extension.
     static func downloadTrack(
         url: URL,
         videoID: String?,
@@ -44,7 +63,7 @@ enum MediaMuxer {
         poToken: String?,
         destination: URL,
         onBytes: (@Sendable (Int64) -> Void)?
-    ) async throws {
+    ) async throws -> String? {
         let chunk: Int64 = 1_048_576
         let maxRetries = 3
         var currentURL = url
@@ -53,6 +72,7 @@ enum MediaMuxer {
         var offset: Int64 = 0
         var total: Int64 = -1
         var attempt = 0
+        var mimeType: String?
 
         try? FileManager.default.removeItem(at: destination)
         _ = FileManager.default.createFile(atPath: destination.path, contents: nil)
@@ -76,6 +96,7 @@ enum MediaMuxer {
             do {
                 let (data, response) = try await Self.segmentSession.data(for: request)
                 let http = response as? HTTPURLResponse
+                if let m = http?.mimeType { mimeType = m }
                 let status = http?.statusCode ?? -1
 
                 if status == 403 || status == 410 {
@@ -124,6 +145,7 @@ enum MediaMuxer {
             }
         }
         MDMLog("[DL] track selesai bytes=\(offset) host=\(currentURL.host ?? "-") pot=\(token == nil ? 0 : 1)")
+        return mimeType
     }
 
     /// Builds the video+audio composition shared by `mux` and

@@ -1692,9 +1692,15 @@ struct DetectedMediaView: View {
                     do {
                         if let vData = await session.fetchBlobMedia(media),
                            let aData = await session.fetchBlobMedia(GrabbedMedia(url: audioString, kind: .youtube, label: media.label)) {
+                            // Real extensions, not ".tmp": AVFoundation
+                            // identifies the container from the extension
+                            // and throws "Tidak Dapat Membuka" on a .tmp
+                            // file even when the bytes are valid MP4.
+                            // YouTube rows are H.264 video + AAC audio
+                            // (v1.0.83 hides VP9/AV1 rows), so .mp4/.m4a.
                             let tmp = FileManager.default.temporaryDirectory
-                            let vFile = tmp.appendingPathComponent(UUID().uuidString + ".tmp")
-                            let aFile = tmp.appendingPathComponent(UUID().uuidString + ".tmp")
+                            let vFile = tmp.appendingPathComponent(UUID().uuidString + ".mp4")
+                            let aFile = tmp.appendingPathComponent(UUID().uuidString + ".m4a")
                             try vData.write(to: vFile)
                             try aData.write(to: aFile)
                             let name = store.uniqueDownloadFileName(fileName(for: media))
