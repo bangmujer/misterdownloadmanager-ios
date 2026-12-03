@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.86 — video close button + music videos as songs (unsigned)
+name: MDM iOS IPA v1.0.86 — video close button + Spotify-style music (unsigned)
 
 on:
   workflow_dispatch:
