@@ -244,7 +244,7 @@ final class TeraboxSession {
         let timestamp = String(Int(Date().timeIntervalSince1970))
         let message = "0" + "dubox" + browserid + timestamp
         let key = SymmetricKey(data: Data(Self.streamingHMACKey.utf8))
-        let mac = HMAC<SHA1>.authenticationCode(for: Data(message.utf8), using: key)
+        let mac = HMAC<Insecure.SHA1>.authenticationCode(for: Data(message.utf8), using: key)
         let sign = mac.map { String(format: "%02x", $0) }.joined()
         for quality in [1080, 720, 480, 360] {
             var components = URLComponents(string: "\(apiBase)/share/streaming")!
