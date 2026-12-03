@@ -321,11 +321,23 @@ final class PoTokenWebViewRunner {
             "<html><body></body></html>",
             baseURL: URL(string: "https://www.youtube.com")
         )
-        try await Task.sleep(nanoseconds: 300_000_000)
-        // Best-effort readiness probe; the interpreter step below is
-        // the real gate and surfaces a typed error if the page is
-        // not ready yet.
-        _ = try? await evaluate("document.readyState")
+        // Wait until the page is really ready instead of a fixed
+        // 300 ms: a WKWebView that never entered a view hierarchy
+        // can take longer to spin its web process up, and every
+        // later evaluate silently fails until it does.
+        var ready = false
+        for _ in 0..<25 {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            if let state = try? await evaluate("document.readyState"),
+               (state as? String) == "complete" {
+                ready = true
+                break
+            }
+        }
+        MDMLog("[PO] runtime siap=\(ready)")
+        guard ready else {
+            throw PoTokenError.notAttested(step: "Langkah 2 (runtime)")
+        }
     }
 
     /// The global name the interpreter actually registered under.
@@ -379,14 +391,55 @@ final class PoTokenWebViewRunner {
           return 'ok';
         })()
         """
-        let tagResult = (try? await self.evaluate(viaTag)) as? String ?? "eval-nil"
+        let tagResult: String
+        do {
+            tagResult = (try await self.evaluate(viaTag)) as? String ?? "eval-nil"
+        } catch {
+            let nsError = error as NSError
+            MDMLog("[PO] interpreter via script-tag error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
+            tagResult = "eval-threw"
+        }
         MDMLog("[PO] interpreter via script-tag: \(tagResult)")
         if tagResult == "ok" { return global }
         // 2) Direct evaluation, the previous method.
         let viaEval = challenge.interpreterJavascript
             + "\n; (typeof window[\(globalLit)] !== 'undefined' && typeof window[\(globalLit)].a === 'function')"
-        if (try? await self.evaluate(viaEval)) as? Bool == true { return global }
+        do {
+            if (try await self.evaluate(viaEval)) as? Bool == true { return global }
+        } catch {
+            let nsError = error as NSError
+            MDMLog("[PO] interpreter via eval error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
+        }
         MDMLog("[PO] interpreter via eval: gagal")
+        // 2b) Same script-tag injection through the classic
+        // evaluateJavaScript (synchronous script, no promise):
+        // callAsyncJavaScript returned nil for the big script on
+        // device, and the classic API may carry it differently.
+        let viaTagSync = """
+        (() => {
+          try {
+            const s = document.createElement('script');
+            s.textContent = \(jsStringLiteral(challenge.interpreterJavascript));
+            document.head.appendChild(s);
+            s.remove();
+          } catch (e) { return 'inject-threw'; }
+          const vm = window[\(globalLit)];
+          if (!vm) return 'no-global';
+          if (typeof vm.a !== 'function') return 'no-a';
+          return 'ok';
+        })()
+        """
+        do {
+            if let syncResult = try await self.evaluateSync(viaTagSync) as? String {
+                MDMLog("[PO] interpreter via script-tag (sync): \(syncResult)")
+                if syncResult == "ok" { return global }
+            } else {
+                MDMLog("[PO] interpreter via script-tag (sync): eval-nil")
+            }
+        } catch {
+            let nsError = error as NSError
+            MDMLog("[PO] interpreter via script-tag (sync) error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
+        }
         // 3) Shape probe: any window property shaped like the VM
         // ({m: number, a: function}) — covers a stale globalName.
         let shapeProbe = """
@@ -530,6 +583,20 @@ final class PoTokenWebViewRunner {
     }
 
     // MARK: - Private
+
+    /// Classic `evaluateJavaScript` (synchronous script, no promise
+    /// awaiting): the fallback when `callAsyncJavaScript` will not
+    /// carry a script — e.g. it returned nil for the 64 KB
+    /// interpreter on device.
+    private func evaluateSync(_ script: String) async throws -> Any {
+        guard let webView else {
+            throw PoTokenError.notAttested(step: "Langkah 2 (runtime)")
+        }
+        guard let value = try await webView.evaluateJavaScript(script) else {
+            throw PoTokenError.notAttested(step: "Langkah 2 (runtime)")
+        }
+        return value
+    }
 
     private func evaluate(_ script: String) async throws -> Any {
         guard let webView else {

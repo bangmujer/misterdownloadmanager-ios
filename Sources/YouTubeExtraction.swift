@@ -195,7 +195,7 @@ enum YouTubeExtraction {
         let title = (rawTitle?.isEmpty == false) ? rawTitle : nil
 
         var bestAudio: (rank: Int, url: String)?
-        var adaptive: [(height: Int, mp4: Bool, media: GrabbedMedia)] = []
+        var adaptive: [(height: Int, muxable: Bool, media: GrabbedMedia)] = []
         var progressive: [GrabbedMedia] = []
         func consider(_ format: any AdaptiveDownloadFormat, progressive isProgressive: Bool) {
             guard let url = format.url else { return }
@@ -215,19 +215,23 @@ enum YouTubeExtraction {
             if isProgressive {
                 progressive.append(media)
             } else {
-                adaptive.append((height: format.height ?? 0, mp4: mime.contains("mp4"), media: media))
+                adaptive.append((height: format.height ?? 0, muxable: mime.contains("avc1"), media: media))
             }
         }
         for format in result.downloadFormats { consider(format, progressive: false) }
         for format in result.defaultFormats { consider(format, progressive: true) }
 
-        // Best adaptive videos first (tallest, mp4 preferred at equal
-        // height), top 6, each paired with the best audio so the
-        // sheet downloads and muxes them like the other sources.
+        // Best adaptive videos first (tallest, muxable preferred at
+        // equal height), top 6, each paired with the best audio so
+        // the sheet downloads and muxes them like the other sources.
+        // Muxable means H.264 (avc1): AVFoundation's MP4 passthrough
+        // cannot carry VP9/AV1 video, so a 720p AV1 row would
+        // download fine but never merge — at equal height the H.264
+        // row leads, and the VP9/AV1 rows still appear below.
         let audioURL = bestAudio?.url
         let sorted = adaptive.sorted {
             if $0.height != $1.height { return $0.height > $1.height }
-            return $0.mp4 && !$1.mp4
+            return $0.muxable && !$1.muxable
         }
         var rows: [GrabbedMedia] = []
         var seenLabels = Set<String>()

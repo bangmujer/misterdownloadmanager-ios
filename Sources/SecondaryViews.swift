@@ -1706,6 +1706,7 @@ struct DetectedMediaView: View {
                             muxed = true
                         }
                     } catch {
+                        MDMLog("[YT] mux gagal (in-page): \(error.localizedDescription)")
                         muxed = false
                     }
                     // 2) Direct download + mux, as before. The PO
@@ -1737,6 +1738,7 @@ struct DetectedMediaView: View {
                             await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
                             muxed = true
                         } catch {
+                            MDMLog("[YT] mux gagal (direct): \(error.localizedDescription)")
                             muxed = false
                         }
                     }
@@ -1811,6 +1813,7 @@ struct DetectedMediaView: View {
                         await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
                         muxed = true
                     } catch {
+                        MDMLog("[DASH] mux gagal: \(error.localizedDescription)")
                         muxed = false
                     }
                 }
