@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import WebKit
 import NaturalLanguage
 import Translation
+import ZIPFoundation
 
 // MARK: - Browser, ad-block, tab groups & "Ask AI"
 //
@@ -2096,6 +2097,73 @@ final class BrowserSession: ObservableObject {
     /// Scans the selected tab for its source files (live DOM + scripts,
     /// stylesheets, images, fonts) and downloads them as an offline copy
     /// with a ZIP in Downloads. Video/audio are skipped by design.
+    /// Download every image on the page (with page cookies) into one ZIP
+    /// in Downloads (v1.0.99, power item 5).
+    func downloadAllImages(completion: @escaping (String) -> Void) {
+        let collect = "(function(){ var urls=[]; document.querySelectorAll('img').forEach(function(i){ if(i.currentSrc) urls.push(i.currentSrc); }); return JSON.stringify(urls); })();"
+        evaluateJS(collect) { [weak self] result, _ in
+            guard let self, let json = result as? String, let data = json.data(using: .utf8),
+                  let raw = try? JSONSerialization.jsonObject(with: data) as? [String] else {
+                DispatchQueue.main.async { completion("Tidak ada gambar ditemukan.") }
+                return
+            }
+            let urls = raw.compactMap { URL(string: $0) }.filter { $0.scheme?.hasPrefix("http") == true }
+            guard !urls.isEmpty else {
+                DispatchQueue.main.async { completion("Tidak ada gambar ditemukan.") }
+                return
+            }
+            let webView = self.webViews[self.selectedID]
+            webView?.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                Task.detached {
+                    let fm = FileManager.default
+                    let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try? fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+                    let urlSession = URLSession(configuration: .default)
+                    var saved = 0
+                    for (i, url) in urls.prefix(200).enumerated() {
+                        var req = URLRequest(url: url, timeoutInterval: 30)
+                        let matching = cookies.filter { c in
+                            guard let host = url.host else { return false }
+                            return host == c.domain || host.hasSuffix(c.domain) || c.domain.hasSuffix(host)
+                        }
+                        if !matching.isEmpty {
+                            req.setValue(matching.map { $0.name + "=" + $0.value }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+                        }
+                        guard let (data, resp) = try? await urlSession.data(for: req),
+                              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode), !data.isEmpty else { continue }
+                        let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+                        let name = "gambar-" + String(format: "%03d", i + 1) + "." + ext
+                        try? data.write(to: tmp.appendingPathComponent(name))
+                        saved += 1
+                    }
+                    guard saved > 0 else {
+                        DispatchQueue.main.async { completion("Gagal mengunduh gambar.") }
+                        return
+                    }
+                    let f = DateFormatter()
+                    f.dateFormat = "yyyyMMdd-HHmm"
+                    let dir = DownloadStore.downloadsDirectory()
+                    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let zipURL = dir.appendingPathComponent("Gambar-" + f.string(from: Date()) + ".zip")
+                    do {
+                        try? fm.removeItem(at: zipURL)
+                        let archive = try Archive(url: zipURL, accessMode: .create)
+                        let files = try fm.subpathsOfDirectory(atPath: tmp.path)
+                        for rel in files.sorted() {
+                            let fileURL = tmp.appendingPathComponent(rel)
+                            try archive.addEntry(with: rel, fileURL: fileURL, compressionMethod: .deflate)
+                        }
+                        try? fm.removeItem(at: tmp)
+                        let msg = "Tersimpan: " + zipURL.lastPathComponent + " (" + String(saved) + " gambar)"
+                        DispatchQueue.main.async { completion(msg) }
+                    } catch {
+                        DispatchQueue.main.async { completion("Gagal membuat ZIP: " + error.localizedDescription) }
+                    }
+                }
+            }
+        }
+    }
+
     func startSourceDownload() {
         let tabID = selectedID
         guard let pageURL = selectedTab.flatMap({ URL(string: $0.urlString) }),
@@ -5468,6 +5536,12 @@ struct BrowserView: View {
     @State private var showingMedia = false
     @State private var showingSourceDownload = false
     @State private var showingForensics = false
+    @State private var showingCaptureAll = false
+    @State private var showingViewSource = false
+    @State private var sessionExportURL: URL?
+    @State private var showingSessionExport = false
+    @State private var pageCaptureURL: URL?
+    @State private var showingPageCapture = false
     @State private var showingTerabox = false
     @State private var teraboxPrefillURL = ""
     @State private var showingOverview = false
@@ -5623,6 +5697,11 @@ struct BrowserView: View {
         tools.append(MenuGridItem(label: "Cari video & media", systemImage: "play.rectangle.on.rectangle") { session.findMedia() })
         tools.append(MenuGridItem(label: "Unduh Source Web", systemImage: "curlybraces", isEnabled: !isStart) { session.startSourceDownload() })
         tools.append(MenuGridItem(label: "Rekam Forensik", systemImage: "magnifyingglass.circle", isEnabled: !isStart) { showingForensics = true })
+        tools.append(MenuGridItem(label: "Tangkap Semua", systemImage: "square.and.arrow.down.on.square", isEnabled: !isStart) { showingCaptureAll = true })
+        tools.append(MenuGridItem(label: "Unduh Semua Gambar", systemImage: "photo.on.rectangle", isEnabled: !isStart) { downloadAllImages() })
+        tools.append(MenuGridItem(label: "Screenshot Halaman", systemImage: "camera.viewfinder", isEnabled: !isStart) { capturePage() })
+        tools.append(MenuGridItem(label: "Ekspor Sesi", systemImage: "person.crop.circle.badge.checkmark", isEnabled: !isStart) { exportSession() })
+        tools.append(MenuGridItem(label: "Lihat Source", systemImage: "doc.text", isEnabled: !isStart) { showingViewSource = true })
         tools.append(MenuGridItem(label: "Terabox", systemImage: "icloud.and.arrow.down") {
             teraboxPrefillURL = session.selectedTab?.urlString ?? ""
             showingTerabox = true
@@ -5668,6 +5747,60 @@ struct BrowserView: View {
 
     private var isNightMode: Bool {
         ["dark", "metro", "breeze", "highContrast", "premiumDark"].contains(store.settings.themeName)
+    }
+
+    /// Power item 5: all images -> one ZIP.
+    private func downloadAllImages() {
+        session.downloadAllImages { [weak self] msg in
+            self?.capturedNotice = msg
+        }
+    }
+
+    /// Power item 4: full-page PDF (createPDF) + visible-area PNG.
+    private func capturePage() {
+        guard let webView = session.webViews[session.selectedID] else { return }
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmm"
+        let stamp = f.string(from: Date())
+        let dir = DownloadStore.downloadsDirectory()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        webView.createPDF { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let data):
+                let pdfURL = dir.appendingPathComponent("Halaman-" + stamp + ".pdf")
+                try? data.write(to: pdfURL)
+                webView.takeSnapshot(with: nil) { [weak self] image, _ in
+                    guard let self else { return }
+                    var note = "Tersimpan: " + pdfURL.lastPathComponent
+                    if let image, let png = image.pngData() {
+                        let pngURL = dir.appendingPathComponent("Halaman-" + stamp + ".png")
+                        try? png.write(to: pngURL)
+                        note += " + " + pngURL.lastPathComponent + " (PNG = tampilan saat ini)"
+                    }
+                    note += " (tab Files → Downloads)"
+                    self.capturedNotice = note
+                    self.pageCaptureURL = pdfURL
+                    self.showingPageCapture = true
+                }
+            case .failure:
+                self.capturedNotice = "Gagal membuat PDF halaman."
+            }
+        }
+    }
+
+    /// Power item 2: export this tab's own login session (cookies +
+    /// local/session storage) as an importable JSON file.
+    private func exportSession() {
+        session.exportStorage { [weak self] url in
+            guard let self else { return }
+            if let url {
+                self.sessionExportURL = url
+                self.showingSessionExport = true
+            } else {
+                self.capturedNotice = "Gagal mengekspor sesi."
+            }
+        }
     }
 
     private func toggleNightMode() {
@@ -6058,6 +6191,18 @@ struct BrowserView: View {
         }
         .sheet(isPresented: $showingForensics) {
             ForensicsView(session: session)
+        }
+        .sheet(isPresented: $showingCaptureAll) {
+            CaptureAllView(session: session, pageURL: session.selectedTab?.urlString ?? "")
+        }
+        .sheet(isPresented: $showingViewSource) {
+            ViewSourceView(session: session)
+        }
+        .sheet(isPresented: $showingSessionExport) {
+            if let url = sessionExportURL { ShareLink(item: url) { Label("Bagikan sesi", systemImage: "square.and.arrow.up") }.presentationDetents([.medium]) }
+        }
+        .sheet(isPresented: $showingPageCapture) {
+            if let url = pageCaptureURL { ShareLink(item: url) { Label("Bagikan hasil tangkapan", systemImage: "square.and.arrow.up") }.presentationDetents([.medium]) }
         }
         .sheet(isPresented: $showingTerabox) {
             TeraboxView(initialLink: teraboxPrefillURL)
@@ -10292,6 +10437,206 @@ struct EditExtensionView: View {
                         dismiss()
                     }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Power browser (v1.0.99)
+
+/// "Tangkap Semua": every downloadable item on the page + download-all.
+private struct CaptureAllView: View {
+    @ObservedObject var session: BrowserSession
+    var pageURL: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var media: [GrabbedMedia] = []
+    @State private var images: [String] = []
+    @State private var loading = true
+    @State private var savedNote: String?
+    @State private var downloadingIDs: Set<UUID> = []
+    @State private var cookieHeader = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if loading { Text("Memindai halaman…").foregroundStyle(.secondary) }
+                Section("Media (\(media.count))") {
+                    ForEach(media) { m in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.label.isEmpty ? m.url : m.label).font(.caption).lineLimit(2)
+                                Text(kindLabel(m.kind) + " · " + m.url).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Button(downloadingIDs.contains(m.id) ? "…" : "Unduh") { download(m) }
+                                .disabled(downloadingIDs.contains(m.id))
+                                .font(.caption)
+                        }
+                    }
+                    if !media.isEmpty {
+                        Button("Unduh semua media") { downloadAllMedia() }.font(.caption)
+                    }
+                }
+                Section("Gambar (\(images.count))") {
+                    ForEach(images.prefix(100), id: \.self) { src in
+                        Text(src).font(.caption2).lineLimit(1).textSelection(.enabled)
+                    }
+                    if !images.isEmpty {
+                        Button("Unduh semua gambar (ZIP)") {
+                            session.downloadAllImages { msg in savedNote = msg }
+                        }
+                        .font(.caption)
+                    }
+                }
+                if let note = savedNote { Text(note).font(.caption).foregroundStyle(.green) }
+            }
+            .navigationTitle("Tangkap Semua")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+            .onAppear { scan() }
+        }
+    }
+
+    private func kindLabel(_ kind: GrabbedMedia.Kind) -> String {
+        switch kind {
+        case .video: return "Video"
+        case .playlist: return "HLS playlist"
+        case .image: return "Gambar"
+        case .audio: return "Audio"
+        case .dash: return "DASH"
+        case .youtube: return "YouTube"
+        }
+    }
+
+    private func scan() {
+        session.evaluateJS(MediaDetector.scanScript) { [weak self] result, _ in
+            guard let self else { return }
+            let found = MediaDetector.parse(result, baseURL: URL(string: pageURL))
+            DispatchQueue.main.async { self.media = found; self.loading = false }
+        }
+        session.evaluateJS("(function(){ var urls=[]; document.querySelectorAll('img').forEach(function(i){ if(i.currentSrc) urls.push(i.currentSrc); }); return JSON.stringify(urls); })();") { [weak self] result, _ in
+            guard let self, let json = result as? String, let data = json.data(using: .utf8),
+                  let raw = try? JSONSerialization.jsonObject(with: data) as? [String] else { return }
+            DispatchQueue.main.async { self.images = Array(Set(raw)).sorted() }
+        }
+        if let webView = session.webViews[session.selectedID] {
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                DispatchQueue.main.async {
+                    self.cookieHeader = cookies.map { $0.name + "=" + $0.value }.joined(separator: "; ")
+                }
+            }
+        }
+    }
+
+    private func headers() -> [String: String] {
+        cookieHeader.isEmpty ? [:] : ["Cookie": cookieHeader]
+    }
+
+    private func download(_ m: GrabbedMedia) {
+        guard let url = URL(string: m.url) else { return }
+        if m.kind == .youtube {
+            UIPasteboard.general.string = DownloadScriptBuilder.scripts(for: m.url, headers: headers()).sh
+            savedNote = "Script yt-dlp disalin — jalankan di terminal (YouTube tidak bisa curl langsung)."
+            return
+        }
+        downloadingIDs.insert(m.id)
+        Task {
+            do {
+                let saved: URL
+                if m.url.lowercased().contains(".m3u8") || m.kind == .playlist {
+                    saved = try await MediaEngine.saveHLS(playlistURL: url, headers: headers())
+                } else {
+                    saved = try await MediaEngine.saveDirect(url: url, headers: headers())
+                }
+                await MainActor.run { savedNote = "Tersimpan: " + saved.lastPathComponent; downloadingIDs.remove(m.id) }
+            } catch {
+                await MainActor.run { savedNote = "Gagal (" + m.url + "): " + error.localizedDescription; downloadingIDs.remove(m.id) }
+            }
+        }
+    }
+
+    private func downloadAllMedia() {
+        Task {
+            var done = 0
+            for m in media where m.kind != .youtube {
+                guard let url = URL(string: m.url) else { continue }
+                do {
+                    if m.url.lowercased().contains(".m3u8") || m.kind == .playlist {
+                        _ = try await MediaEngine.saveHLS(playlistURL: url, headers: headers())
+                    } else {
+                        _ = try await MediaEngine.saveDirect(url: url, headers: headers())
+                    }
+                    done += 1
+                } catch { continue }
+            }
+            await MainActor.run { savedNote = "Selesai: " + String(done) + " dari " + String(media.count) + " media tersimpan." }
+        }
+    }
+}
+
+/// "Lihat Source": raw page source + pretty JSON (v1.0.99, power item 6).
+private struct ViewSourceView: View {
+    @ObservedObject var session: BrowserSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var source = ""
+    @State private var loading = true
+    @State private var shareURL: URL?
+    @State private var showingShare = false
+
+    private var isJSON: Bool {
+        let t = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("{") || t.hasPrefix("[")
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if loading {
+                    ProgressView("Mengambil source…").padding()
+                } else {
+                    TextEditor(text: $source)
+                        .font(.system(.caption, design: .monospaced))
+                        .autocapitalization(.none)
+                    HStack(spacing: 12) {
+                        Button("Salin") { UIPasteboard.general.string = source }
+                        Button("Simpan (.html)") {
+                            let f = DateFormatter()
+                            f.dateFormat = "yyyyMMdd-HHmm"
+                            let url = DownloadStore.downloadsDirectory().appendingPathComponent("source-" + f.string(from: Date()) + ".html")
+                            try? source.write(to: url, atomically: true, encoding: .utf8)
+                            shareURL = url
+                            showingShare = true
+                        }
+                        if isJSON {
+                            Button("Rapikan JSON") {
+                                if let data = source.data(using: .utf8),
+                                   let obj = try? JSONSerialization.jsonObject(with: data),
+                                   let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+                                   let text = String(data: pretty, encoding: .utf8) {
+                                    source = text
+                                }
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    .padding()
+                }
+            }
+            .navigationTitle("Lihat Source")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+            .sheet(isPresented: $showingShare) {
+                if let u = shareURL { ShareLink(item: u) { Label("Bagikan source", systemImage: "square.and.arrow.up") } }
+            }
+            .onAppear { load() }
+        }
+    }
+
+    private func load() {
+        session.evaluateJS("(function(){ if (document.contentType.indexOf('json') !== -1) return document.body.innerText; return document.documentElement.outerHTML; })();") { [weak self] result, _ in
+            DispatchQueue.main.async {
+                self?.source = result as? String ?? "(tidak bisa membaca source)"
+                self?.loading = false
             }
         }
     }

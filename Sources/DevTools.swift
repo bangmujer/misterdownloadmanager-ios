@@ -985,6 +985,18 @@ struct NetworkDetailView: View {
                         }
                         .disabled(entry.responseBody.isEmpty)
                     }
+                    if entry.responseBody.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") || entry.responseBody.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[") {
+                        Button("Rapikan JSON") {
+                            if let data = entry.responseBody.data(using: .utf8),
+                               let obj = try? JSONSerialization.jsonObject(with: data),
+                               let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+                               let text = String(data: pretty, encoding: .utf8) {
+                                beautifiedBody = text
+                                beautified = true
+                            }
+                        }
+                        .disabled(entry.responseBody.isEmpty)
+                    }
                     Button("Salin badan respons") {
                         UIPasteboard.general.string = entry.responseBody
                     }

@@ -36,7 +36,7 @@ import Foundation
 // MARK: - Models
 
 enum ForensicEventKind: String, Codable {
-    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept
+    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept, webrtc, sw, idb, perf
 }
 
 struct TokenFinding: Identifiable, Codable {
@@ -54,6 +54,47 @@ struct M3U8Info: Codable {
     var segments: Int
     var tokenParams: [String]
     var isMaster: Bool
+}
+
+/// One performance / waterfall snapshot (v1.0.99): navigation timing +
+/// up to 200 resource entries, captured by the hook's perfSnapshot().
+struct PerfSnapshot: Codable {
+    struct Navigation: Codable {
+        var url: String = ""
+        var start: Int = 0
+        var dur: Int = 0
+        var dcl: Int = 0
+        var load: Int = 0
+        var tx: Int = 0
+    }
+    struct Resource: Codable {
+        var name: String = ""
+        var type: String = ""
+        var start: Int = 0
+        var dur: Int = 0
+        var tx: Int = 0
+        var body: Int = 0
+    }
+    var navigation: Navigation?
+    var resources: [Resource] = []
+}
+
+/// Step-by-step recipe for how one token was made (v1.0.99): assembled
+/// from the token finding + its linked HMAC event + the key-import event
+/// in the same website's recording. Viewable in the app and exportable.
+struct TokenRecipe {
+    var title: String
+    var steps: [String]
+    var canRegenerate: Bool
+    var key: String = ""
+    var algo: String = ""
+    var messageTemplate: String = ""
+    var markdown: String {
+        var md = "# " + title + "\n\n"
+        for (i, s) in steps.enumerated() { md += "\(i + 1). " + s + "\n" }
+        md += "\n_Dibuat dari rekaman Mister Download Manager — resep ini hanya berlaku untuk sesi sendiri._\n"
+        return md
+    }
 }
 
 /// One intercept / breakpoint rule (v1.0.98). `match` is a URL substring.
@@ -168,13 +209,19 @@ struct ForensicEvent: Identifiable, Codable {
     var bpId: String = ""
     var tokens: [TokenFinding] = []
     var m3u8: M3U8Info?
+    var finalURL: String = ""
+    var redirected: Bool = false
+    var isGraphQL: Bool = false
+    var gqlOperation: String = ""
+    var isMedia: Bool = false
+    var perf: PerfSnapshot?
 }
 
 // MARK: - Hook script
 
 enum WebForensics {
-    static let recordFlagOn = "window.__mdmForensicsOn = true; if (window.__mdmForensicsWatchCryptoJS) window.__mdmForensicsWatchCryptoJS(); if (window.__mdmForensicsDomSnapshot) window.__mdmForensicsDomSnapshot(); if (window.__mdmForensicsHookEval) window.__mdmForensicsHookEval();"
-    static let recordFlagOff = "window.__mdmForensicsOn = false; if (window.__mdmForensicsUnhookEval) window.__mdmForensicsUnhookEval();"
+    static let recordFlagOn = "window.__mdmForensicsOn = true; if (window.__mdmForensicsWatchCryptoJS) window.__mdmForensicsWatchCryptoJS(); if (window.__mdmForensicsDomSnapshot) window.__mdmForensicsDomSnapshot(); if (window.__mdmForensicsHookEval) window.__mdmForensicsHookEval(); if (window.__mdmForensicsHookRTC) window.__mdmForensicsHookRTC(); if (window.__mdmForensicsHookIDB) window.__mdmForensicsHookIDB(); if (window.__mdmForensicsSwSnapshot) window.__mdmForensicsSwSnapshot(); if (window.__mdmForensicsPerfSnapshot) window.__mdmForensicsPerfSnapshot();"
+    static let recordFlagOff = "window.__mdmForensicsOn = false; if (window.__mdmForensicsUnhookEval) window.__mdmForensicsUnhookEval(); if (window.__mdmForensicsUnhookRTC) window.__mdmForensicsUnhookRTC(); if (window.__mdmForensicsUnhookIDB) window.__mdmForensicsUnhookIDB();"
 
     static let hookScript = """
     (function() {
@@ -329,7 +376,7 @@ enum WebForensics {
           function send(status, b) {
             if (done) return; done = true;
             if (!on()) return;
-            post({kind: 'forensic', type: 'request', method: method, url: String(url), status: status, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, resHeaders: h, resBody: b || '', mime: mime, stack: stk});
+            post({kind: 'forensic', type: 'request', method: method, url: String(url), status: status, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, resHeaders: h, resBody: b || '', mime: mime, stack: stk, finalURL: (res.url || String(url)), redirected: !!res.redirected});
           }
           if (replaceResp !== undefined && replaceResp !== null) {
             send(res.status, String(replaceResp).slice(0, 20000));
@@ -344,7 +391,7 @@ enum WebForensics {
           setTimeout(function() { send(res.status, ''); }, 2000);
           return res;
         }).catch(function(err) {
-          if (on()) post({kind: 'forensic', type: 'request', method: method, url: String(url), status: 0, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, resHeaders: {}, resBody: '', mime: '', stack: stk});
+          if (on()) post({kind: 'forensic', type: 'request', method: method, url: String(url), status: 0, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, resHeaders: {}, resBody: '', mime: '', stack: stk, finalURL: String(url), redirected: false});
           throw err;
         });
       }
@@ -415,7 +462,7 @@ enum WebForensics {
           var mime = '';
           try { mime = xhr.getResponseHeader('Content-Type') || ''; } catch (e4) {}
           if (!on()) return;
-          post({kind: 'forensic', type: 'request', method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mdmFReqHeaders || {}, reqBody: reqBody, resHeaders: resHeaders, resBody: resBody, mime: mime, stack: stk});
+          post({kind: 'forensic', type: 'request', method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mdmFReqHeaders || {}, reqBody: reqBody, resHeaders: resHeaders, resBody: resBody, mime: mime, stack: stk, finalURL: (xhr.responseURL || String(xhr.__mdmFURL || '')), redirected: !!(xhr.responseURL && xhr.responseURL !== String(xhr.__mdmFURL || ''))});
         }
         xhr.addEventListener('load', done);
         xhr.addEventListener('error', done);
@@ -740,6 +787,22 @@ enum WebForensics {
           return '';
         } catch (e) { return ''; }
       }
+      function wasmListExports(p, label) {
+        try {
+          if (p && p.then) p.then(function(r) {
+            if (!on()) return;
+            try {
+              var mod = (r && r.module) ? r.module : r;
+              var ex = [], im = [];
+              if (window.WebAssembly && WebAssembly.Module) {
+                if (WebAssembly.Module.exports) { var e2 = WebAssembly.Module.exports(mod) || []; for (var i = 0; i < e2.length; i++) { ex.push((e2[i].kind || '') + ' ' + (e2[i].name || '')); } }
+                if (WebAssembly.Module.imports) { var i2 = WebAssembly.Module.imports(mod) || []; for (var j = 0; j < i2.length; j++) { im.push((i2[j].module || '') + '.' + (i2[j].name || '') + ' (' + (i2[j].kind || '') + ')'); } }
+              }
+              post({kind: 'forensic', type: 'wasm', url: location.href, message: label + ' exports: ' + ex.slice(0, 20).join(', ') + ' | imports: ' + im.slice(0, 20).join(', '), stack: ''});
+            } catch (e) {}
+          });
+        } catch (e3) {}
+      }
       function hookEvalWasm() {
         try {
           if (window.__mdmFEvalHooked) return;
@@ -764,28 +827,36 @@ enum WebForensics {
               origWasmInstantiate = WebAssembly.instantiate;
               WebAssembly.instantiate = function(bytes, imports) {
                 if (on()) post({kind: 'forensic', type: 'wasm', url: location.href, message: 'WebAssembly.instantiate ' + wasmSize(bytes), stack: stackOf()});
-                return origWasmInstantiate.apply(WebAssembly, arguments);
+                var p = origWasmInstantiate.apply(WebAssembly, arguments);
+                wasmListExports(p, 'WebAssembly.instantiate');
+                return p;
               };
             }
             if (WebAssembly.instantiateStreaming) {
               origWasmInstantiateStreaming = WebAssembly.instantiateStreaming;
               WebAssembly.instantiateStreaming = function(source, imports) {
                 if (on()) post({kind: 'forensic', type: 'wasm', url: location.href, message: 'WebAssembly.instantiateStreaming', stack: stackOf()});
-                return origWasmInstantiateStreaming.apply(WebAssembly, arguments);
+                var p = origWasmInstantiateStreaming.apply(WebAssembly, arguments);
+                wasmListExports(p, 'WebAssembly.instantiateStreaming');
+                return p;
               };
             }
             if (WebAssembly.compile) {
               origWasmCompile = WebAssembly.compile;
               WebAssembly.compile = function(bytes) {
                 if (on()) post({kind: 'forensic', type: 'wasm', url: location.href, message: 'WebAssembly.compile ' + wasmSize(bytes), stack: stackOf()});
-                return origWasmCompile.apply(WebAssembly, arguments);
+                var p = origWasmCompile.apply(WebAssembly, arguments);
+                wasmListExports(p, 'WebAssembly.compile');
+                return p;
               };
             }
             if (WebAssembly.compileStreaming) {
               origWasmCompileStreaming = WebAssembly.compileStreaming;
               WebAssembly.compileStreaming = function(source) {
                 if (on()) post({kind: 'forensic', type: 'wasm', url: location.href, message: 'WebAssembly.compileStreaming', stack: stackOf()});
-                return origWasmCompileStreaming.apply(WebAssembly, arguments);
+                var p = origWasmCompileStreaming.apply(WebAssembly, arguments);
+                wasmListExports(p, 'WebAssembly.compileStreaming');
+                return p;
               };
             }
           }
@@ -817,8 +888,155 @@ enum WebForensics {
           if (origSetInterval) window.setInterval = origSetInterval;
         } catch (e) {}
       }
+      // ---- WebRTC inspection (v1.0.99): lazy like eval ----
+      var origRTCPeerConnection = null;
+      function hookWebRTC() {
+        try {
+          if (window.__mdmFRtcHooked) return;
+          window.__mdmFRtcHooked = true;
+          var OrigPC = window.RTCPeerConnection;
+          if (!OrigPC) return;
+          origRTCPeerConnection = OrigPC;
+          window.RTCPeerConnection = function() {
+            var pc = Reflect.construct(OrigPC, arguments);
+            try {
+              var cfg = arguments[0] || {};
+              var servers = [];
+              if (cfg.iceServers) { for (var s = 0; s < cfg.iceServers.length; s++) { var urls = cfg.iceServers[s].urls; servers.push(typeof urls === 'string' ? urls : (urls || []).join(',')); } }
+              if (on()) post({kind: 'forensic', type: 'webrtc', url: location.href, message: 'RTCPeerConnection dibuat | ICE servers: ' + servers.join('; '), stack: stackOf()});
+            } catch (e) {}
+            try {
+              pc.addEventListener('icecandidate', function(ev) {
+                if (!on() || !ev.candidate) return;
+                post({kind: 'forensic', type: 'webrtc', url: location.href, message: 'ICE candidate: ' + String(ev.candidate.candidate || '').slice(0, 500), stack: ''});
+              });
+              pc.addEventListener('datachannel', function(ev) {
+                if (!on()) return;
+                post({kind: 'forensic', type: 'webrtc', url: location.href, message: 'DataChannel: ' + (ev.channel && ev.channel.label ? ev.channel.label : '?'), stack: ''});
+              });
+            } catch (e2) {}
+            try {
+              var origOffer = pc.createOffer;
+              if (origOffer) pc.createOffer = function() { var p = origOffer.apply(pc, arguments); try { if (p && p.then) p.then(function(o) { if (on()) post({kind: 'forensic', type: 'webrtc', url: location.href, message: 'createOffer SDP: ' + String(o && o.sdp ? o.sdp : '').slice(0, 2000), stack: ''}); }); } catch (e) {} return p; };
+              var origAnswer = pc.createAnswer;
+              if (origAnswer) pc.createAnswer = function() { var p = origAnswer.apply(pc, arguments); try { if (p && p.then) p.then(function(a) { if (on()) post({kind: 'forensic', type: 'webrtc', url: location.href, message: 'createAnswer SDP: ' + String(a && a.sdp ? a.sdp : '').slice(0, 2000), stack: ''}); }); } catch (e) {} return p; };
+              var origSetRemote = pc.setRemoteDescription;
+              if (origSetRemote) pc.setRemoteDescription = function(desc) { if (on()) post({kind: 'forensic', type: 'webrtc', url: location.href, message: 'setRemoteDescription SDP: ' + String(desc && desc.sdp ? desc.sdp : '').slice(0, 2000), stack: ''}); return origSetRemote.apply(pc, arguments); };
+            } catch (e3) {}
+            return pc;
+          };
+          window.RTCPeerConnection.prototype = OrigPC.prototype;
+        } catch (e) {}
+      }
+      function unhookWebRTC() {
+        try {
+          if (!window.__mdmFRtcHooked) return;
+          window.__mdmFRtcHooked = false;
+          if (origRTCPeerConnection) window.RTCPeerConnection = origRTCPeerConnection;
+        } catch (e) {}
+      }
+      // ---- IndexedDB inspection (v1.0.99): lazy like eval ----
+      var origIDBOpen = null;
+      var origIDBAdd = null, origIDBPut = null;
+      function hookIndexedDB() {
+        try {
+          if (window.__mdmFIdbHooked) return;
+          window.__mdmFIdbHooked = true;
+          var idb = window.indexedDB;
+          if (!idb || !idb.open) return;
+          origIDBOpen = idb.open.bind(idb);
+          idb.open = function(name, version) {
+            if (on()) post({kind: 'forensic', type: 'idb', url: location.href, message: 'indexedDB.open ' + String(name) + ' v' + (version || ''), stack: stackOf()});
+            var req = origIDBOpen(name, version);
+            try {
+              req.addEventListener('success', function() {
+                try {
+                  var db = req.result;
+                  if (db && on()) post({kind: 'forensic', type: 'idb', url: location.href, message: 'indexedDB ' + String(name) + ' dibuka | stores: ' + Array.prototype.slice.call(db.objectStoreNames || []).join(', '), stack: ''});
+                } catch (e) {}
+              });
+            } catch (e2) {}
+            return req;
+          };
+          try {
+            var proto = window.IDBObjectStore && window.IDBObjectStore.prototype;
+            if (proto) {
+              if (proto.add && !proto.add.__mdmFHooked) { origIDBAdd = proto.add; proto.add = function(v, k) { if (on()) { try { post({kind: 'forensic', type: 'idb', url: location.href, message: 'IDB add ke ' + (this.name || '?') + ' key=' + String(k === undefined ? '' : k) + ' val=' + String(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 200), stack: ''}); } catch (e) {} } return origIDBAdd.apply(this, arguments); }; proto.add.__mdmFHooked = true; }
+              if (proto.put && !proto.put.__mdmFHooked) { origIDBPut = proto.put; proto.put = function(v, k) { if (on()) { try { post({kind: 'forensic', type: 'idb', url: location.href, message: 'IDB put ke ' + (this.name || '?') + ' key=' + String(k === undefined ? '' : k) + ' val=' + String(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 200), stack: ''}); } catch (e) {} } return origIDBPut.apply(this, arguments); }; proto.put.__mdmFHooked = true; }
+            }
+          } catch (e3) {}
+        } catch (e) {}
+      }
+      function unhookIndexedDB() {
+        try {
+          if (!window.__mdmFIdbHooked) return;
+          window.__mdmFIdbHooked = false;
+          if (window.indexedDB && origIDBOpen) window.indexedDB.open = origIDBOpen;
+          var proto = window.IDBObjectStore && window.IDBObjectStore.prototype;
+          if (proto) { if (origIDBAdd) proto.add = origIDBAdd; if (origIDBPut) proto.put = origIDBPut; }
+        } catch (e) {}
+      }
+      // ---- Service Worker & Cache snapshot (v1.0.99): on demand ----
+      function swCacheSnapshot() {
+        try {
+          if (!on()) return;
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            navigator.serviceWorker.getRegistrations().then(function(regs) {
+              if (!on()) return;
+              if (!regs.length) { post({kind: 'forensic', type: 'sw', url: location.href, message: 'ServiceWorker: tidak ada yang terdaftar', stack: ''}); return; }
+              for (var i = 0; i < regs.length; i++) {
+                var r = regs[i];
+                var scriptUrl = '';
+                try { scriptUrl = (r.active && r.active.scriptURL) || (r.installing && r.installing.scriptURL) || (r.waiting && r.waiting.scriptURL) || ''; } catch (e) {}
+                post({kind: 'forensic', type: 'sw', url: location.href, message: 'ServiceWorker scope=' + (r.scope || '') + ' script=' + scriptUrl, stack: ''});
+              }
+            }).catch(function() {});
+          }
+          if (window.caches && caches.keys) {
+            caches.keys().then(function(names) {
+              if (!on()) return;
+              if (!names.length) { post({kind: 'forensic', type: 'sw', url: location.href, message: 'Cache Storage: kosong', stack: ''}); return; }
+              for (var n = 0; n < Math.min(names.length, 5); n++) {
+                (function(cacheName) {
+                  caches.open(cacheName).then(function(c) { return c.keys(); }).then(function(keys) {
+                    if (!on()) return;
+                    var urls = [];
+                    for (var k = 0; k < Math.min(keys.length, 20); k++) { urls.push(keys[k].url || ''); }
+                    post({kind: 'forensic', type: 'sw', url: location.href, message: 'Cache ' + cacheName + ' (' + keys.length + ' entri): ' + urls.join(', ').slice(0, 2000), stack: ''});
+                  }).catch(function() {});
+                })(names[n]);
+              }
+            }).catch(function() {});
+          }
+        } catch (e) {}
+      }
+      window.__mdmForensicsSwSnapshot = swCacheSnapshot;
+      // ---- Performance / waterfall snapshot (v1.0.99): on demand ----
+      function perfSnapshot() {
+        try {
+          if (!on()) return;
+          var out = { navigation: null, resources: [] };
+          try {
+            var navs = performance.getEntriesByType('navigation');
+            if (navs && navs.length) { var nv = navs[0]; out.navigation = { url: location.href, start: Math.round(nv.startTime || 0), dur: Math.round(nv.duration || 0), dcl: Math.round(nv.domContentLoadedEventEnd || 0), load: Math.round(nv.loadEventEnd || 0), tx: nv.transferSize || 0 }; }
+          } catch (e) {}
+          try {
+            var res = performance.getEntriesByType('resource') || [];
+            for (var i = 0; i < Math.min(res.length, 200); i++) {
+              var r = res[i];
+              out.resources.push({ name: r.name || '', type: r.initiatorType || '', start: Math.round(r.startTime || 0), dur: Math.round(r.duration || 0), tx: r.transferSize || 0, body: r.decodedBodySize || 0 });
+            }
+          } catch (e2) {}
+          post({kind: 'forensic', type: 'perf', url: location.href, message: JSON.stringify(out).slice(0, 60000), stack: ''});
+        } catch (e3) {}
+      }
+      window.__mdmForensicsPerfSnapshot = perfSnapshot;
       window.__mdmForensicsHookEval = hookEvalWasm;
       window.__mdmForensicsUnhookEval = unhookEvalWasm;
+      window.__mdmForensicsHookRTC = hookWebRTC;
+      window.__mdmForensicsUnhookRTC = unhookWebRTC;
+      window.__mdmForensicsHookIDB = hookIndexedDB;
+      window.__mdmForensicsUnhookIDB = unhookIndexedDB;
       hookDom();
       hookTracking();
       hookBeaconSSE();
@@ -954,6 +1172,114 @@ enum WebForensics {
             }
         return M3U8Info(variants: variants, segments: segments, tokenParams: tokenParams, isMaster: variants > 0)
     }
+
+    /// Replace variable parts of a signed message with placeholders so
+    /// the recipe shows the template, not one frozen sample.
+    static func templateMessage(_ message: String) -> (String, [String]) {
+        var out = message
+        var varies: [String] = []
+        if let re = try? NSRegularExpression(pattern: "\\b1[0-9]{9}\\b") {
+            let range = NSRange(out.startIndex..., in: out)
+            if re.firstMatch(in: out, range: range) != nil { varies.append("timestamp unix (10 digit)") }
+            out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "<timestamp>")
+        }
+        if let re = try? NSRegularExpression(pattern: "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b") {
+            let range = NSRange(out.startIndex..., in: out)
+            if re.firstMatch(in: out, range: range) != nil { varies.append("UUID") }
+            out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "<uuid>")
+        }
+        if let re = try? NSRegularExpression(pattern: "\\b[0-9a-fA-F]{32,}\\b") {
+            let range = NSRange(out.startIndex..., in: out)
+            if re.firstMatch(in: out, range: range) != nil { varies.append("nilai hex panjang (acak)") }
+            out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "<acak-hex>")
+        }
+        return (out, varies)
+    }
+
+    /// Operation name of a GraphQL request body, if any.
+    static func gqlOperationName(_ body: String) -> String {
+        if let r = body.range(of: "\"operationName\"") {
+            let rest = body[r.upperBound...]
+            if let q1 = rest.firstIndex(of: "\""), let q2 = rest[rest.index(after: q1)...].firstIndex(of: "\"") {
+                let name = String(rest[rest.index(after: q1)..<q2])
+                if !name.isEmpty { return name }
+            }
+        }
+        for kw in ["query ", "mutation "] {
+            if let r = body.range(of: kw) {
+                let rest = body[r.upperBound...]
+                let name = rest.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
+                let clean = name.trimmingCharacters(in: CharacterSet(charactersIn: "({"))
+                if !clean.isEmpty { return clean }
+            }
+        }
+        return ""
+    }
+
+    /// Assemble the step-by-step recipe for one token finding.
+    static func buildRecipe(token: TokenFinding, hostEvents: [ForensicEvent]) -> TokenRecipe {
+        let title = "Resep token: " + token.name + " (" + token.kind + ")"
+        var steps: [String] = []
+        steps.append("Token muncul di " + token.location + " sebagai " + token.name + " = " + token.value + ".")
+        var canRegenerate = false
+        var key = ""
+        var algo = ""
+        var messageTemplate = ""
+        if token.kind == "HMAC", let link = token.linkedHMAC, let hmac = hostEvents.first(where: { $0.id.uuidString == link }) {
+            let algoLabel = hmac.algo + (hmac.hash.isEmpty ? "" : "-" + hmac.hash)
+            steps.append("Token ini dibuat oleh " + algoLabel + " — nilainya sama persis dengan hasil HMAC yang terekam.")
+            let (template, varies) = templateMessage(hmac.message)
+            steps.append("Pesan yang ditandatangani: " + template + (varies.isEmpty ? "" : " — bagian yang berubah tiap request: " + varies.joined(separator: ", ") + "."))
+            let keys = hostEvents.filter { $0.kind == .key && $0.time <= hmac.time }
+            if let k = keys.last, !k.keyInfo.isEmpty {
+                let mat = k.keyInfo
+                steps.append("Kunci: " + String(mat.prefix(60)) + (mat.count > 60 ? "…" : "") + " (tertangkap saat importKey — lihat event Kunci).")
+                canRegenerate = true
+                key = mat
+                algo = hmac.hash.isEmpty ? "SHA-1" : hmac.hash
+                messageTemplate = template
+            } else {
+                steps.append("Kunci: tidak tertangkap lewat importKey — kemungkinan hardcoded di bundle JS halaman (cek Pemindai Secret di JS).")
+            }
+            let caller = hmac.stack.split(separator: "\n").first.map(String.init) ?? ""
+            if !caller.isEmpty { steps.append("Dibuat oleh: " + caller + ".") }
+            if !hmac.hex.isEmpty { steps.append("Hasil HMAC (hex): " + String(hmac.hex.prefix(80)) + ".") }
+            steps.append(canRegenerate ? "Bisa dibuat ulang: YA — jalankan resep yang sama dengan nilai baru untuk bagian yang berubah (tombol Generate token)." : "Bisa dibuat ulang: TIDAK dari app — kunci tidak tertangkap; token hanya bisa dipakai ulang sampai kedaluwarsa.")
+        } else if token.kind == "JWT" {
+            steps.append("JWT — header + payload bisa dibaca di detail (alg, exp, iss, sub).")
+            let algs = ["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "ES256"]
+            algo = algs.first(where: { token.detail.contains($0) }) ?? "HS256"
+            let keys = hostEvents.filter { $0.kind == .key }
+            if let k = keys.last, !k.keyInfo.isEmpty {
+                key = k.keyInfo
+                canRegenerate = true
+                steps.append("Kunci penanda tangan tertangkap di event Kunci — JWT baru bisa dibuat ulang dengan script (tombol di bawah).")
+            } else {
+                steps.append("JWT ini ditandatangani di luar jangkauan recorder (server-side, atau kuncinya tidak tertangkap) — tidak bisa dibuat ulang dari app; minta yang baru lewat login atau replay request penerbit.")
+            }
+        } else {
+            steps.append("Pembuat token ini tidak tertangkap di rekaman — kemungkinan dibuat server-side (saat login) atau sebelum rekam dimulai.")
+            steps.append("Cara dapat yang baru: replay request login/penerbit token yang terekam, atau login ulang di halaman.")
+        }
+        return TokenRecipe(title: title, steps: steps, canRegenerate: canRegenerate, key: key, algo: algo, messageTemplate: messageTemplate)
+    }
+
+    /// The request that issued a server-side token: the newest request
+    /// whose response carried the token's name (JSON key or Set-Cookie),
+    /// or whose URL looks like a login/token endpoint.
+    static func issuingRequest(for token: TokenFinding, hostEvents: [ForensicEvent]) -> ForensicEvent? {
+        let name = token.name.lowercased()
+        if token.location.hasPrefix("Cookie") {
+            if let m = hostEvents.last(where: { e in
+                e.kind == .request && e.resHeaders.contains { $0.key.lowercased() == "set-cookie" && $0.value.lowercased().contains(name) }
+            }) { return m }
+        } else {
+            let key = "\"" + token.name + "\""
+            if let m = hostEvents.last(where: { $0.kind == .request && $0.resBody.contains(key) }) { return m }
+        }
+        let hints = ["login", "token", "auth", "oauth", "session", "signin", "sign-in"]
+        return hostEvents.last(where: { $0.kind == .request && hints.contains { $0.url.lowercased().contains($0) } })
+    }
 }
 
 // MARK: - Session state + recording control
@@ -967,7 +1293,7 @@ extension BrowserSession {
         // standalone tools); their events still land in the timeline.
         guard forensicRecording || type == "intercept" || type == "breakpoint" else { return }
         var event = ForensicEvent(
-            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "intercept" || type == "breakpoint" ? .intercept : .request,
+            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "webrtc" ? .webrtc : type == "sw" ? .sw : type == "idb" ? .idb : type == "perf" ? .perf : type == "intercept" || type == "breakpoint" ? .intercept : .request,
             method: body["method"] as? String ?? "",
             url: body["url"] as? String ?? "",
             status: (body["status"] as? NSNumber)?.intValue ?? 0,
@@ -985,7 +1311,13 @@ extension BrowserSession {
             hex: body["hex"] as? String ?? "",
             b64: body["b64"] as? String ?? "",
             direction: body["direction"] as? String ?? "",
-            bpId: body["bpId"] as? String ?? "")
+            bpId: body["bpId"] as? String ?? "",
+            finalURL: body["finalURL"] as? String ?? "",
+            redirected: body["redirected"] as? Bool ?? false)
+        if event.kind == .perf, let data = event.message.data(using: .utf8),
+           let snap = try? JSONDecoder().decode(PerfSnapshot.self, from: data) {
+            event.perf = snap
+        }
         if event.kind == .request {
             let host = URL(string: event.url)?.host ?? "web"
             let hmacs = (forensicEvents[host] ?? []).filter { $0.kind == .hmac }
@@ -993,6 +1325,15 @@ extension BrowserSession {
             if event.url.contains(".m3u8"), let url = URL(string: event.url) {
                 event.m3u8 = WebForensics.parseM3U8(body: event.resBody, url: url)
             }
+            let lowerURL = event.url.lowercased()
+            if lowerURL.contains("graphql") || event.reqBody.contains("operationName") || event.reqBody.contains("\"query\"") {
+                event.isGraphQL = true
+                event.gqlOperation = WebForensics.gqlOperationName(event.reqBody)
+            }
+            let ext = URL(string: event.url)?.pathExtension.lowercased() ?? ""
+            event.isMedia = ["mp4", "mov", "m4v", "webm", "mkv", "ts", "m4a", "mp3"].contains(ext)
+                || event.mimeType.lowercased().hasPrefix("video/")
+                || event.mimeType.lowercased().hasPrefix("audio/")
         }
         let host = URL(string: event.url)?.host ?? "web"
         var bucket = forensicEvents[host] ?? []
@@ -1131,6 +1472,47 @@ extension BrowserSession {
         }
     }
 
+    func scanPageSinks(completion: @escaping ([SinkFinding]) -> Void) {
+        let collect = "(function(){ var urls=[]; document.querySelectorAll('script[src]').forEach(function(s){ urls.push(s.src); }); var inline=[]; document.querySelectorAll('script:not([src])').forEach(function(s){ inline.push(s.textContent || ''); }); return JSON.stringify({urls: urls, inline: inline}); })();"
+        evaluateJS(collect) { [weak self] result, _ in
+            guard let self = self, let json = result as? String,
+                  let data = json.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+            let urls = (obj["urls"] as? [String] ?? []).compactMap { URL(string: $0) }
+            let inline = obj["inline"] as? [String] ?? []
+            let webView = self.webViews[self.selectedID]
+            webView?.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                Task.detached {
+                    var findings: [SinkFinding] = []
+                    for (i, code) in inline.enumerated() {
+                        findings += SinkScanner.scan(text: code, file: "inline #" + String(i + 1))
+                    }
+                    let session = URLSession(configuration: .default)
+                    for url in urls {
+                        var req = URLRequest(url: url, timeoutInterval: 30)
+                        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+                        let matching = cookies.filter { c in
+                            guard let host = url.host else { return false }
+                            return host == c.domain || host.hasSuffix(c.domain) || c.domain.hasSuffix(host)
+                        }
+                        if !matching.isEmpty {
+                            req.setValue(matching.map { $0.name + "=" + $0.value }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+                        }
+                        if let (data, _) = try? await session.data(for: req),
+                           let text = String(data: data, encoding: .utf8) {
+                            findings += SinkScanner.scan(text: text, file: url.lastPathComponent)
+                        }
+                    }
+                    let done = findings
+                    DispatchQueue.main.async { completion(done) }
+                }
+            }
+        }
+    }
+
     func exportStorage(completion: @escaping (URL?) -> Void) {
         let host = URL(string: selectedTab?.urlString ?? "")?.host ?? "web"
         fetchStorageDump { cookies, local, session in
@@ -1192,6 +1574,10 @@ extension BrowserSession {
             case .eval: color = "#7c3aed"
             case .wasm: color = "#4b5563"
             case .intercept: color = "#ea580c"
+            case .webrtc: color = "#0ea5e9"
+            case .sw: color = "#a16207"
+            case .idb: color = "#db2777"
+            case .perf: color = "#ca8a04"
             }
             return "<span style=\"display:inline-block;background:" + color + ";color:#fff;border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600\">" + esc(label) + "</span>"
         }
@@ -1222,6 +1608,10 @@ extension BrowserSession {
             html += "<div class=\"finding tok\"><b>" + esc(t.kind) + "</b> · " + esc(t.location) + " · <code>" + esc(t.name) + "</code><br>Nilai: <code>" + esc(String(t.value.prefix(120))) + "</code>"
             if !t.detail.isEmpty { html += "<br>" + esc(t.detail) }
             if let linked = t.linkedHMAC, !linked.isEmpty { html += "<br>Dibuat oleh HMAC: <code>" + esc(linked) + "</code>" }
+            let recipe = WebForensics.buildRecipe(token: t, hostEvents: events)
+            html += "<br><b>Cara dibuat:</b><ol>"
+            for s in recipe.steps { html += "<li>" + esc(s) + "</li>" }
+            html += "</ol>"
             html += "</div>"
         }
         for h in hmacEvents {
@@ -1272,12 +1662,18 @@ extension BrowserSession {
             case .eval: kindName = "Eval"
             case .wasm: kindName = "WASM"
             case .intercept: kindName = "Intercept"
+            case .webrtc: kindName = "WebRTC"
+            case .sw: kindName = "SW"
+            case .idb: kindName = "IDB"
+            case .perf: kindName = "Waterfall"
             }
             var oneLine = esc(e.url)
             if e.kind == .hmac { oneLine = esc(e.algo + " " + e.hash + " — " + String(e.message.prefix(120))) }
             if e.kind == .track || e.kind == .dom { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .ws || e.kind == .sse { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .eval || e.kind == .wasm || e.kind == .intercept { oneLine = esc(String(e.message.prefix(160))) }
+            if e.kind == .webrtc || e.kind == .sw || e.kind == .idb { oneLine = esc(String(e.message.prefix(160))) }
+            if e.kind == .perf { oneLine = esc("Waterfall · " + String(e.perf?.resources.count ?? 0) + " resource") }
             if e.kind == .key { oneLine = esc(String(e.keyInfo.prefix(160))) }
             if e.kind == .hash { oneLine = esc(String(e.hex.prefix(80))) }
             var more = ""
@@ -1366,6 +1762,13 @@ struct ForensicsView: View {
     @State private var showingSecrets = false
     @State private var scanningSecrets = false
     @State private var secretFindings: [SecretFinding] = []
+    @State private var showingTrackerMap = false
+    @State private var showingFingerprint = false
+    @State private var showingDomDiff = false
+    @State private var showingSinkScan = false
+    @State private var scanningSinks = false
+    @State private var sinkFindings: [SinkFinding] = []
+    @State private var waterfallEvent: ForensicEvent?
 
     /// Websites that have recordings, most events first.
     private var hosts: [String] {
@@ -1386,7 +1789,7 @@ struct ForensicsView: View {
         session.forensicEvents[activeHost] ?? []
     }
 
-    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept"] }
+    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept", "WebRTC", "SW/Cache", "IndexedDB", "Waterfall"] }
 
     private var endpoints: [ApiEndpoint] {
         EndpointExtractor.extract(from: hostEvents, pageHost: activeHost)
@@ -1398,7 +1801,7 @@ struct ForensicsView: View {
         case "Request": list = hostEvents.filter { $0.kind == .request }
         case "Token": list = hostEvents.filter { !$0.tokens.isEmpty }
         case "HMAC": list = hostEvents.filter { $0.kind == .hmac }
-        case "Media": list = hostEvents.filter { $0.m3u8 != nil || $0.url.contains(".m3u8") }
+        case "Media": list = hostEvents.filter { $0.isMedia || $0.m3u8 != nil }
         case "WebSocket": list = hostEvents.filter { $0.kind == .ws }
         case "EventSource": list = hostEvents.filter { $0.kind == .sse }
         case "DOM": list = hostEvents.filter { $0.kind == .dom }
@@ -1410,6 +1813,10 @@ struct ForensicsView: View {
         case "Eval": list = hostEvents.filter { $0.kind == .eval }
         case "WASM": list = hostEvents.filter { $0.kind == .wasm }
         case "Intercept": list = hostEvents.filter { $0.kind == .intercept }
+        case "WebRTC": list = hostEvents.filter { $0.kind == .webrtc }
+        case "SW/Cache": list = hostEvents.filter { $0.kind == .sw }
+        case "IndexedDB": list = hostEvents.filter { $0.kind == .idb }
+        case "Waterfall": list = hostEvents.filter { $0.kind == .perf }
         default: list = hostEvents
         }
         let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1554,8 +1961,72 @@ struct ForensicsView: View {
                                         .buttonStyle(.bordered)
                                         .disabled(sentEndpoints.contains(ep.id))
                                         .font(.caption)
+                                        Button("Script unduh") {
+                                            let (sh, php) = DownloadScriptBuilder.scripts(for: ep.baseURL, headers: [:])
+                                            let f = DateFormatter()
+                                            f.dateFormat = "yyyyMMdd-HHmm"
+                                            let stamp = f.string(from: Date())
+                                            let dir = DownloadStore.downloadsDirectory()
+                                            let shURL = dir.appendingPathComponent("download-" + stamp + ".sh")
+                                            let phpURL = dir.appendingPathComponent("download-" + stamp + ".php")
+                                            try? sh.write(to: shURL, atomically: true, encoding: .utf8)
+                                            try? php.write(to: phpURL, atomically: true, encoding: .utf8)
+                                            exportURL = shURL
+                                            showShare = true
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .font(.caption)
                                     }
                                 }
+                            }
+                        }
+                        Section {
+                            HStack(spacing: 12) {
+                                Button("Ekspor Postman") {
+                                    let text = PostmanCollectionBuilder.collection(from: endpoints, host: activeHost)
+                                    let f = DateFormatter()
+                                    f.dateFormat = "yyyyMMdd-HHmm"
+                                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("Postman-" + activeHost + "-" + f.string(from: Date()) + ".json")
+                                    try? text.write(to: url, atomically: true, encoding: .utf8)
+                                    exportURL = url
+                                    showShare = true
+                                }
+                                Button("Ekspor OpenAPI") {
+                                    let text = OpenAPIBuilder.spec(from: endpoints, host: activeHost)
+                                    let f = DateFormatter()
+                                    f.dateFormat = "yyyyMMdd-HHmm"
+                                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("OpenAPI-" + activeHost + "-" + f.string(from: Date()) + ".json")
+                                    try? text.write(to: url, atomically: true, encoding: .utf8)
+                                    exportURL = url
+                                    showShare = true
+                                }
+                                Button("Generate userscript") {
+                                    let text = UserscriptGenerator.script(host: activeHost, events: hostEvents)
+                                    let f = DateFormatter()
+                                    f.dateFormat = "yyyyMMdd-HHmm"
+                                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("replay-" + activeHost + "-" + f.string(from: Date()) + ".user.js")
+                                    try? text.write(to: url, atomically: true, encoding: .utf8)
+                                    exportURL = url
+                                    showShare = true
+                                }
+                            }
+                            .font(.caption)
+                        }
+                        Section("Analisis") {
+                            Button("Peta tracker pihak ketiga") { showingTrackerMap = true }
+                            Button("Profil sidik jari") { showingFingerprint = true }
+                            Button("DOM diff (perubahan halaman)") { showingDomDiff = true }
+                            Button(scanningSinks ? "Memindai…" : "Pemindai sink (celah keamanan)") {
+                                scanningSinks = true
+                                session.scanPageSinks { findings in
+                                    sinkFindings = findings
+                                    scanningSinks = false
+                                    showingSinkScan = true
+                                }
+                            }
+                            .disabled(scanningSinks)
+                            if let perf = hostEvents.last(where: { $0.kind == .perf }) {
+                                Button("Waterfall — waktu muat") { waterfallEvent = perf }
                             }
                         }
                         Section("Timeline") {
@@ -1564,7 +2035,7 @@ struct ForensicsView: View {
                                     get: { expanded.contains(event.id) },
                                     set: { isOn in if isOn { expanded.insert(event.id) } else { expanded.remove(event.id) } }
                                 )) {
-                                    ForensicDetailView(event: event, onReplay: { replayEvent = event })
+                                    ForensicDetailView(event: event, hostEvents: hostEvents, onReplay: { replayEvent = event })
                                 } label: {
                                     ForensicRowView(event: event)
                                 }
@@ -1636,6 +2107,21 @@ struct ForensicsView: View {
             .sheet(isPresented: $showingSecrets) {
                 SecretScanView(findings: secretFindings)
             }
+            .sheet(isPresented: $showingTrackerMap) {
+                TrackerMapView(hostEvents: hostEvents, pageHost: activeHost)
+            }
+            .sheet(isPresented: $showingFingerprint) {
+                FingerprintView(hostEvents: hostEvents)
+            }
+            .sheet(isPresented: $showingDomDiff) {
+                DomDiffView(hostEvents: hostEvents)
+            }
+            .sheet(isPresented: $showingSinkScan) {
+                SinkScanView(findings: sinkFindings)
+            }
+            .sheet(item: $waterfallEvent) { event in
+                if let p = event.perf { WaterfallView(snapshot: p) }
+            }
             .sheet(item: $session.pendingBreakpoint) { event in
                 BreakpointSheet(event: event, session: session)
             }
@@ -1674,6 +2160,10 @@ private struct ForensicRowView: View {
         case .eval: return "function"
         case .wasm: return "cpu"
         case .intercept: return "arrow.triangle.2.circlepath"
+        case .webrtc: return "phone.arrow.up.right"
+        case .sw: return "gearshape.2"
+        case .idb: return "internaldrive"
+        case .perf: return "chart.bar"
         }
     }
 
@@ -1690,6 +2180,10 @@ private struct ForensicRowView: View {
         case .eval: return .purple
         case .wasm: return .gray
         case .intercept: return .orange
+        case .webrtc: return .mint
+        case .sw: return .brown
+        case .idb: return .pink
+        case .perf: return .yellow
         }
     }
 
@@ -1720,6 +2214,14 @@ private struct ForensicRowView: View {
             return "WebAssembly: " + String(event.message.prefix(60))
         case .intercept:
             return event.bpId.isEmpty ? "Intercept: " + event.message : "Breakpoint: " + event.message
+        case .webrtc:
+            return "WebRTC: " + String(event.message.split(separator: "\n").first ?? "peer connection")
+        case .sw:
+            return "SW/Cache: " + String(event.message.split(separator: "\n").first ?? "service worker")
+        case .idb:
+            return "IndexedDB: " + String(event.message.split(separator: "\n").first ?? "database")
+        case .perf:
+            return "Waterfall · " + String(event.perf?.resources.count ?? 0) + " request"
         }
     }
 
@@ -1728,26 +2230,6 @@ private struct ForensicRowView: View {
         case .request:
             var bits: [String] = []
             if event.status > 0 { bits.append("HTTP \(event.status)") }
-            if event.kind == .eval {
-                DetailSection(title: "Kode yang dieksekusi (eval)") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                    Text("eval() / new Function() / setTimeout(string) menjalankan kode sebagai string — tempat umum kode disembunyikan. Lihat \"Siapa yang memanggil\" di atas untuk skrip pemanggilnya.").font(.caption2).foregroundStyle(.secondary)
-                    if !event.message.isEmpty { DecodeSection(text: event.message) }
-                }
-            }
-            if event.kind == .wasm {
-                DetailSection(title: "WebAssembly") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                    Text("Halaman ini memuat/mengompilasi modul WebAssembly. Kunci atau logika yang dikompilasi ke WASM tidak bisa dibaca dari sini — yang tercatat hanya kapan dan oleh siapa modul itu dimuat.").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            if event.kind == .intercept {
-                DetailSection(title: "Intercept / Breakpoint") {
-                    Text(event.message).font(.caption2).textSelection(.enabled)
-                    Text(event.method + " " + event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                    if !event.bpId.isEmpty { Text("Request ini sempat ditahan breakpoint — dilepas atau dibatalkan dari sheet breakpoint.").font(.caption2).foregroundStyle(.secondary) }
-                }
-            }
             if let m = event.m3u8 { bits.append(m.isMaster ? "m3u8 master · \(m.variants) varian" : "m3u8 · \(m.segments) segmen") }
             if !event.tokens.isEmpty { bits.append(event.tokens.map { $0.kind }.joined(separator: ", ")) }
             return bits.isEmpty ? event.url : bits.joined(separator: " · ")
@@ -1772,6 +2254,15 @@ private struct ForensicRowView: View {
             return event.stack.isEmpty ? "modul dimuat halaman" : String(event.stack.split(separator: "\n").first ?? "")
         case .intercept:
             return (event.method.isEmpty ? "" : event.method + " ") + event.url
+        case .webrtc:
+            return String(event.message.prefix(90))
+        case .sw:
+            return String(event.message.prefix(90))
+        case .idb:
+            return String(event.message.prefix(90))
+        case .perf:
+            if let p = event.perf { return "navigasi " + String(p.navigation?.dur ?? 0) + " ms · " + String(p.resources.count) + " resource" }
+            return String(event.message.prefix(90))
         }
     }
 
@@ -1784,7 +2275,14 @@ private struct ForensicRowView: View {
 
 private struct ForensicDetailView: View {
     var event: ForensicEvent
+    var hostEvents: [ForensicEvent] = []
     var onReplay: (() -> Void)? = nil
+    @State private var mediaSaving = false
+    @State private var mediaSaved: String?
+    @State private var gqlLoading = false
+    @State private var gqlTypes: [String]?
+    @State private var mapLoading = false
+    @State private var mapSources: [String]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1800,6 +2298,7 @@ private struct ForensicDetailView: View {
                             Text(t.kind + " · " + t.location + " · " + t.name).font(.caption).bold()
                             Text(t.value).font(.caption2).textSelection(.enabled)
                             if !t.detail.isEmpty { Text(t.detail).font(.caption2).foregroundStyle(.secondary) }
+                            TokenRecipeView(token: t, hostEvents: hostEvents)
                         }
                         .padding(.bottom, 4)
                     }
@@ -1843,6 +2342,53 @@ private struct ForensicDetailView: View {
                     Button("Salin pesan") { UIPasteboard.general.string = event.message }
                 }
             }
+            if event.kind == .eval {
+                DetailSection(title: "Kode yang dieksekusi (eval)") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                    Text("eval() / new Function() / setTimeout(string) menjalankan kode sebagai string — tempat umum kode disembunyikan. Lihat \"Siapa yang memanggil\" di atas untuk skrip pemanggilnya.").font(.caption2).foregroundStyle(.secondary)
+                    if !event.message.isEmpty { DecodeSection(text: event.message) }
+                }
+            }
+            if event.kind == .wasm {
+                DetailSection(title: "WebAssembly") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                    Text("Halaman ini memuat/mengompilasi modul WebAssembly. Kunci atau logika yang dikompilasi ke WASM tidak bisa dibaca dari sini — yang tercatat hanya kapan dan oleh siapa modul itu dimuat, plus daftar ekspor/impornya bila tertangkap.").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            if event.kind == .intercept {
+                DetailSection(title: "Intercept / Breakpoint") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                    Text(event.method + " " + event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    if !event.bpId.isEmpty { Text("Request ini sempat ditahan breakpoint — dilepas atau dibatalkan dari sheet breakpoint.").font(.caption2).foregroundStyle(.secondary) }
+                }
+            }
+            if event.kind == .webrtc {
+                DetailSection(title: "WebRTC") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                    Text("Koneksi realtime halaman ini — ICE candidate, SDP, dan data channel yang lewat.").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            if event.kind == .sw {
+                DetailSection(title: "Service Worker / Cache") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                }
+            }
+            if event.kind == .idb {
+                DetailSection(title: "IndexedDB") {
+                    Text(event.message).font(.caption2).textSelection(.enabled)
+                }
+            }
+            if let p = event.perf {
+                DetailSection(title: "Waterfall — waktu muat") {
+                    if let nav = p.navigation {
+                        Text("Navigasi: total \(nav.dur) ms · DOMContentLoaded \(nav.dcl) ms · load \(nav.load) ms · transfer \(nav.tx) B").font(.caption2)
+                    }
+                    Text("\(p.resources.count) resource tercatat").font(.caption2).foregroundStyle(.secondary)
+                    ForEach(p.resources.sorted(by: { $0.dur > $1.dur }).prefix(10), id: \.name) { r in
+                        Text("\(r.dur) ms · \(r.type) · \(r.name)").font(.caption2).textSelection(.enabled)
+                    }
+                }
+            }
             if let m = event.m3u8 {
                 DetailSection(title: "Playlist m3u8") {
                     Text(m.isMaster ? "Master playlist · \(m.variants) varian kualitas" : "Media playlist · \(m.segments) segmen").font(.caption2)
@@ -1850,6 +2396,102 @@ private struct ForensicDetailView: View {
                 }
             }
             if event.kind == .request {
+                if event.redirected && !event.finalURL.isEmpty && event.finalURL != event.url {
+                    DetailSection(title: "Rantai redirect") {
+                        Text(event.url).font(.caption2).textSelection(.enabled)
+                        Text("↓ dialihkan ke").font(.caption2).foregroundStyle(.secondary)
+                        Text(event.finalURL).font(.caption2).textSelection(.enabled)
+                    }
+                }
+                if event.isGraphQL {
+                    DetailSection(title: "GraphQL") {
+                        if !event.gqlOperation.isEmpty { Text("Operasi: " + event.gqlOperation).font(.caption2) }
+                        if !event.reqBody.isEmpty { Text(String(event.reqBody.prefix(1000))).font(.caption2).textSelection(.enabled) }
+                        Button(gqlLoading ? "Mengirim…" : "Introspeksi skema") {
+                            gqlLoading = true
+                            Task {
+                                guard let url = URL(string: event.url) else { gqlLoading = false; return }
+                                var req = URLRequest(url: url)
+                                req.httpMethod = "POST"
+                                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                                for (k, v) in event.reqHeaders { req.setValue(v, forHTTPHeaderField: k) }
+                                req.httpBody = Data("{\"query\":\"{ __schema { types { name kind } } }\"}".utf8)
+                                do {
+                                    let (data, _) = try await URLSession.shared.data(for: req)
+                                    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                                    let types = ((json?["data"] as? [String: Any])?["__schema"] as? [String: Any])?["types"] as? [[String: Any]] ?? []
+                                    let names = types.compactMap { $0["name"] as? String }.filter { !$0.hasPrefix("__") }
+                                    await MainActor.run { gqlTypes = names; gqlLoading = false }
+                                } catch {
+                                    await MainActor.run { gqlTypes = []; gqlLoading = false }
+                                }
+                            }
+                        }
+                        .disabled(gqlLoading)
+                        if let types = gqlTypes {
+                            Text(types.isEmpty ? "Skema kosong / introspeksi ditolak server." : types.joined(separator: ", ")).font(.caption2).textSelection(.enabled)
+                        }
+                    }
+                }
+                if event.isMedia {
+                    DetailSection(title: "Media") {
+                        Text("File media: " + event.url).font(.caption2).textSelection(.enabled)
+                        if !event.mimeType.isEmpty { Text("Tipe: " + event.mimeType).font(.caption2) }
+                        Button(mediaSaving ? "Mengunduh…" : "Simpan media") {
+                            mediaSaving = true
+                            Task {
+                                guard let url = URL(string: event.url) else { mediaSaving = false; return }
+                                do {
+                                    let saved: URL
+                                    if event.url.lowercased().contains(".m3u8") {
+                                        saved = try await MediaEngine.saveHLS(playlistURL: url, headers: event.reqHeaders)
+                                    } else {
+                                        saved = try await MediaEngine.saveDirect(url: url, headers: event.reqHeaders)
+                                    }
+                                    await MainActor.run { mediaSaved = "Tersimpan: " + saved.lastPathComponent + " (tab Files → Downloads)"; mediaSaving = false }
+                                } catch {
+                                    await MainActor.run { mediaSaved = "Gagal: " + error.localizedDescription; mediaSaving = false }
+                                }
+                            }
+                        }
+                        .disabled(mediaSaving)
+                        if let s = mediaSaved { Text(s).font(.caption2).foregroundStyle(s.hasPrefix("Gagal") ? .red : .green) }
+                        HStack(spacing: 12) {
+                            Button("Salin script unduh (.sh)") { UIPasteboard.general.string = DownloadScriptBuilder.scripts(for: event.url, headers: event.reqHeaders).sh }
+                            Button("Salin script unduh (.php)") { UIPasteboard.general.string = DownloadScriptBuilder.scripts(for: event.url, headers: event.reqHeaders).php }
+                        }
+                        .font(.caption2)
+                    }
+                }
+                if event.url.lowercased().hasSuffix(".js") {
+                    DetailSection(title: "Source map") {
+                        Button(mapLoading ? "Mengambil…" : "Cek source map") {
+                            mapLoading = true
+                            Task {
+                                guard let url = URL(string: event.url + ".map") else { mapLoading = false; return }
+                                var req = URLRequest(url: url)
+                                for (k, v) in event.reqHeaders { req.setValue(v, forHTTPHeaderField: k) }
+                                do {
+                                    let (data, _) = try await URLSession.shared.data(for: req)
+                                    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                                    let sources = json?["sources"] as? [String] ?? []
+                                    await MainActor.run { mapSources = sources; mapLoading = false }
+                                } catch {
+                                    await MainActor.run { mapSources = []; mapLoading = false }
+                                }
+                            }
+                        }
+                        .disabled(mapLoading)
+                        if let sources = mapSources {
+                            if sources.isEmpty {
+                                Text("Tidak ada source map untuk file ini.").font(.caption2).foregroundStyle(.secondary)
+                            } else {
+                                Text(String(sources.count) + " sumber:").font(.caption2)
+                                ForEach(sources.prefix(30), id: \.self) { s in Text(s).font(.caption2).textSelection(.enabled) }
+                            }
+                        }
+                    }
+                }
                 if !event.reqHeaders.isEmpty {
                     DetailSection(title: "Request header") {
                         ForEach(event.reqHeaders.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
@@ -1886,6 +2528,120 @@ private struct ForensicDetailView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// "Cara token dibuat": the step-by-step recipe, viewable in the app,
+/// copyable, exportable as .md — plus, for server-issued tokens, the
+/// curl/PHP scripts that fetch a fresh token (v1.0.99).
+private struct TokenRecipeView: View {
+    var token: TokenFinding
+    var hostEvents: [ForensicEvent]
+    @State private var showRecipe = false
+    @State private var exportURL: URL?
+    @State private var scriptURLs: [URL] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(showRecipe ? "Sembunyikan cara dibuat" : "Lihat cara token dibuat") { showRecipe.toggle() }
+                .font(.caption2)
+            if showRecipe {
+                let recipe = WebForensics.buildRecipe(token: token, hostEvents: hostEvents)
+                ForEach(Array(recipe.steps.enumerated()), id: \.offset) { i, s in
+                    Text("\(i + 1). " + s).font(.caption2).textSelection(.enabled)
+                }
+                HStack(spacing: 12) {
+                    Button("Salin resep") { UIPasteboard.general.string = recipe.markdown }
+                    Button("Ekspor resep (.md)") {
+                        let f = DateFormatter()
+                        f.dateFormat = "yyyyMMdd-HHmm"
+                        let safe = token.name.replacingOccurrences(of: "/", with: "-")
+                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("Resep-Token-" + safe + "-" + f.string(from: Date()) + ".md")
+                        try? recipe.markdown.write(to: url, atomically: true, encoding: .utf8)
+                        exportURL = url
+                    }
+                }
+                .font(.caption2)
+                if let u = exportURL { ShareLink("Bagikan resep (.md)", item: u).font(.caption2) }
+                if recipe.canRegenerate && !recipe.messageTemplate.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Script generate token (HMAC " + recipe.algo + ") — jalankan di luar app, token baru tiap jalan.").font(.caption2).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            Button("Simpan script PHP") {
+                                let f = DateFormatter()
+                                f.dateFormat = "yyyyMMdd-HHmm"
+                                let safe = token.name.replacingOccurrences(of: "/", with: "-")
+                                let url = DownloadStore.downloadsDirectory().appendingPathComponent("token-hmac-" + safe + "-" + f.string(from: Date()) + ".php")
+                                try? TokenScriptBuilder.phpHMAC(key: recipe.key, algo: recipe.algo, template: recipe.messageTemplate, tokenName: token.name).write(to: url, atomically: true, encoding: .utf8)
+                                scriptURLs.append(url)
+                            }
+                            Button("Simpan script Python") {
+                                let f = DateFormatter()
+                                f.dateFormat = "yyyyMMdd-HHmm"
+                                let safe = token.name.replacingOccurrences(of: "/", with: "-")
+                                let url = DownloadStore.downloadsDirectory().appendingPathComponent("token-hmac-" + safe + "-" + f.string(from: Date()) + ".py")
+                                try? TokenScriptBuilder.pythonHMAC(key: recipe.key, algo: recipe.algo, template: recipe.messageTemplate, tokenName: token.name).write(to: url, atomically: true, encoding: .utf8)
+                                scriptURLs.append(url)
+                            }
+                        }
+                        .font(.caption2)
+                    }
+                }
+                if token.kind == "JWT" && recipe.canRegenerate {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Script generate JWT (" + recipe.algo + ") — payload contoh iat sekarang + exp 1 jam, sesuaikan isinya.").font(.caption2).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            Button("Simpan script PHP") {
+                                let f = DateFormatter()
+                                f.dateFormat = "yyyyMMdd-HHmm"
+                                let safe = token.name.replacingOccurrences(of: "/", with: "-")
+                                let url = DownloadStore.downloadsDirectory().appendingPathComponent("token-jwt-" + safe + "-" + f.string(from: Date()) + ".php")
+                                try? TokenScriptBuilder.phpJWT(key: recipe.key, alg: recipe.algo, tokenName: token.name).write(to: url, atomically: true, encoding: .utf8)
+                                scriptURLs.append(url)
+                            }
+                            Button("Simpan script Python") {
+                                let f = DateFormatter()
+                                f.dateFormat = "yyyyMMdd-HHmm"
+                                let safe = token.name.replacingOccurrences(of: "/", with: "-")
+                                let url = DownloadStore.downloadsDirectory().appendingPathComponent("token-jwt-" + safe + "-" + f.string(from: Date()) + ".py")
+                                try? TokenScriptBuilder.pythonJWT(key: recipe.key, alg: recipe.algo, tokenName: token.name).write(to: url, atomically: true, encoding: .utf8)
+                                scriptURLs.append(url)
+                            }
+                        }
+                        .font(.caption2)
+                    }
+                }
+                ForEach(scriptURLs, id: \.self) { u in
+                    ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
+                }
+                if token.kind != "HMAC" {
+                    if let issuing = WebForensics.issuingRequest(for: token, hostEvents: hostEvents) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Token ini diterbitkan server oleh: " + issuing.method + " " + issuing.url).font(.caption2).foregroundStyle(.secondary)
+                            HStack(spacing: 12) {
+                                Button("Salin cURL token") { UIPasteboard.general.string = CurlBuilder.command(for: issuing) }
+                                Button("Simpan script (.sh + .php + .py)") {
+                                    let f = DateFormatter()
+                                    f.dateFormat = "yyyyMMdd-HHmm"
+                                    let stamp = f.string(from: Date())
+                                    let dir = DownloadStore.downloadsDirectory()
+                                    let sh = dir.appendingPathComponent("token-" + stamp + ".sh")
+                                    let php = dir.appendingPathComponent("token-" + stamp + ".php")
+                                    let py = dir.appendingPathComponent("token-" + stamp + ".py")
+                                    try? ("#!/bin/sh\n" + CurlBuilder.command(for: issuing) + "\n").write(to: sh, atomically: true, encoding: .utf8)
+                                    try? TokenScriptBuilder.phpReplay(event: issuing, tokenName: token.name).write(to: php, atomically: true, encoding: .utf8)
+                                    try? TokenScriptBuilder.pythonReplay(event: issuing, tokenName: token.name).write(to: py, atomically: true, encoding: .utf8)
+                                    scriptURLs.append(contentsOf: [sh, php, py])
+                                }
+                            }
+                            .font(.caption2)
+                        }
+                    } else {
+                        Text("Request penerbit token tidak ditemukan di rekaman ini — rekam ulang sambil login untuk menangkapnya.").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1946,6 +2702,8 @@ private struct ReplayView: View {
     @State private var bodyText: String
     @State private var response = ""
     @State private var sending = false
+    @State private var authOverride = ""
+    @State private var stripAuth = false
 
     init(event: ForensicEvent) {
         self.event = event
@@ -1965,6 +2723,10 @@ private struct ReplayView: View {
                     TextEditor(text: $headersText).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
                     Text("Body").font(.caption).foregroundStyle(.secondary)
                     TextEditor(text: $bodyText).font(.system(.caption, design: .monospaced)).frame(minHeight: 90)
+                }
+                Section("Auth (opsional)") {
+                    TextField("Authorization baru (kosong = pakai header di atas)", text: $authOverride).autocapitalization(.none).autocorrectionDisabled()
+                    Toggle("Kirim TANPA auth (hapus Authorization + Cookie)", isOn: $stripAuth)
                 }
                 Section {
                     Button(sending ? "Mengirim…" : "Kirim") { send() }
@@ -1993,6 +2755,12 @@ private struct ReplayView: View {
             let parts = line.split(separator: ":", maxSplits: 1)
             guard parts.count == 2 else { continue }
             request.setValue(String(parts[1]).trimmingCharacters(in: .whitespaces), forHTTPHeaderField: String(parts[0]).trimmingCharacters(in: .whitespaces))
+        }
+        if stripAuth {
+            request.setValue(nil, forHTTPHeaderField: "Authorization")
+            request.setValue(nil, forHTTPHeaderField: "Cookie")
+        } else if !authOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            request.setValue(authOverride.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "Authorization")
         }
         if !bodyText.isEmpty { request.httpBody = Data(bodyText.utf8) }
         sending = true
@@ -2442,6 +3210,212 @@ private struct CallGraphView: View {
             .navigationTitle("Peta Panggilan")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+}
+
+/// Waterfall timing (v1.0.99): resource bars from a PerfSnapshot.
+private struct WaterfallView: View {
+    var snapshot: PerfSnapshot
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let nav = snapshot.navigation {
+                    Section("Navigasi") {
+                        Text("Total \(nav.dur) ms · DOMContentLoaded \(nav.dcl) ms · load \(nav.load) ms · transfer \(nav.tx) B").font(.caption2)
+                    }
+                }
+                Section("Resource (\(snapshot.resources.count))") {
+                    let maxDur = max(snapshot.resources.map { $0.dur }.max() ?? 1, 1)
+                    ForEach(snapshot.resources.sorted(by: { $0.start < $1.start }), id: \.name) { r in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(URL(string: r.name)?.lastPathComponent ?? r.name).font(.caption2).lineLimit(1).textSelection(.enabled)
+                            HStack(spacing: 4) {
+                                Text(r.type).font(.caption2).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                                Rectangle().fill(Color.accentColor).frame(width: max(2, CGFloat(r.dur) / CGFloat(maxDur) * 160), height: 8).cornerRadius(4)
+                                Text("\(r.dur) ms").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Waterfall")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+}
+
+/// Third-party tracker map (v1.0.99): which outside hosts got requests.
+private struct TrackerMapView: View {
+    var hostEvents: [ForensicEvent]
+    var pageHost: String
+    @Environment(\.dismiss) private var dismiss
+
+    private var thirdParty: [(host: String, count: Int, samples: [String])] {
+        var map: [String: (count: Int, samples: [String])] = [:]
+        for e in hostEvents where e.kind == .request {
+            guard let host = URL(string: e.url)?.host, host != pageHost else { continue }
+            var entry = map[host] ?? (0, [])
+            entry.count += 1
+            let path = URL(string: e.url)?.path ?? e.url
+            if entry.samples.count < 3 && !entry.samples.contains(path) { entry.samples.append(path) }
+            map[host] = entry
+        }
+        return map.map { (host: $0.key, count: $0.value.count, samples: $0.value.samples) }.sorted { $0.count > $1.count }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if thirdParty.isEmpty {
+                    Text("Tidak ada request ke host pihak ketiga di rekaman ini.").foregroundStyle(.secondary)
+                } else {
+                    ForEach(thirdParty, id: \.host) { t in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.host).font(.caption).bold()
+                            Text("\(t.count) request").font(.caption2).foregroundStyle(.secondary)
+                            ForEach(t.samples, id: \.self) { s in Text(s).font(.caption2).textSelection(.enabled) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Peta tracker")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+}
+
+/// Fingerprint profile (v1.0.99): grouped tracking signals the page used.
+private struct FingerprintView: View {
+    var hostEvents: [ForensicEvent]
+    @Environment(\.dismiss) private var dismiss
+
+    private var groups: [(key: String, count: Int, sample: String)] {
+        var order: [String] = []
+        var map: [String: (count: Int, sample: String)] = [:]
+        for e in hostEvents where e.kind == .track {
+            let key = String(e.message.split(separator: "\n").first ?? "pelacak")
+            if map[key] == nil { order.append(key) }
+            var entry = map[key] ?? (0, e.message)
+            entry.count += 1
+            map[key] = entry
+        }
+        return order.map { (key: $0, count: map[$0]?.count ?? 0, sample: map[$0]?.sample ?? "") }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if groups.isEmpty {
+                    Text("Tidak ada sinyal pelacak yang terekam (canvas/WebGL/font/audio).").foregroundStyle(.secondary)
+                } else {
+                    ForEach(groups, id: \.key) { g in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(g.key).font(.caption).bold()
+                            Text("\(g.count)x").font(.caption2).foregroundStyle(.secondary)
+                            Text(String(g.sample.prefix(300))).font(.caption2).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Profil sidik jari")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+}
+
+/// DOM diff over time (v1.0.99): line-level diff between two snapshots.
+private struct DomDiffView: View {
+    var hostEvents: [ForensicEvent]
+    @Environment(\.dismiss) private var dismiss
+    @State private var firstIndex = 0
+    @State private var secondIndex = 1
+
+    private var snapshots: [ForensicEvent] {
+        hostEvents.filter { $0.kind == .dom }.sorted(by: { $0.time < $1.time })
+    }
+
+    private func diffLines(_ a: [String], _ b: [String]) -> (added: [String], removed: [String]) {
+        let setA = Set(a)
+        let setB = Set(b)
+        return (Array(setB.subtracting(setA)).sorted(), Array(setA.subtracting(setB)).sorted())
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if snapshots.count < 2 {
+                    Text("Butuh minimal 2 snapshot DOM — rekam lebih lama sambil halaman berubah.").foregroundStyle(.secondary)
+                } else {
+                    Section("Bandingkan") {
+                        Picker("Snapshot awal", selection: $firstIndex) {
+                            ForEach(snapshots.indices, id: \.self) { i in
+                                Text(Self.timeString(snapshots[i].time)).tag(i)
+                            }
+                        }
+                        Picker("Snapshot akhir", selection: $secondIndex) {
+                            ForEach(snapshots.indices, id: \.self) { i in
+                                Text(Self.timeString(snapshots[i].time)).tag(i)
+                            }
+                        }
+                    }
+                    let a = snapshots[min(firstIndex, snapshots.count - 1)].message.components(separatedBy: "\n")
+                    let b = snapshots[min(secondIndex, snapshots.count - 1)].message.components(separatedBy: "\n")
+                    let d = diffLines(a, b)
+                    Section("Ditambah (\(d.added.count))") {
+                        if d.added.isEmpty { Text("(tidak ada)").foregroundStyle(.secondary) }
+                        ForEach(d.added.prefix(50), id: \.self) { line in
+                            Text(line).font(.system(.caption, design: .monospaced)).foregroundStyle(.green).textSelection(.enabled)
+                        }
+                    }
+                    Section("Dihapus (\(d.removed.count))") {
+                        if d.removed.isEmpty { Text("(tidak ada)").foregroundStyle(.secondary) }
+                        ForEach(d.removed.prefix(50), id: \.self) { line in
+                            Text(line).font(.system(.caption, design: .monospaced)).foregroundStyle(.red).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("DOM diff")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+
+    static func timeString(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f.string(from: date)
+    }
+}
+
+/// Sink scan results (v1.0.99), mirroring SecretScanView.
+private struct SinkScanView: View {
+    var findings: [SinkFinding]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if findings.isEmpty {
+                    Text("Tidak ada sink/source berbahaya di script halaman ini.").foregroundStyle(.secondary)
+                } else {
+                    ForEach(findings) { f in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(f.kind + " · " + f.file + ":" + String(f.line)).font(.caption).bold()
+                            Text(f.snippet).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Pemindai sink (\(findings.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
         }
     }
 }

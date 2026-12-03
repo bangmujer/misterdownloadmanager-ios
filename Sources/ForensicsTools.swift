@@ -513,6 +513,376 @@ enum ResponseSaver {
     }
 }
 
+/// Generate a standalone PHP script (curl) that replays a recorded
+/// request and prints the response — the PHP twin of CurlBuilder (v1.0.99).
+enum PHPScriptBuilder {
+    static func phpStr(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
+    }
+
+    static func script(for event: ForensicEvent) -> String {
+        var lines: [String] = []
+        lines.append("<?php")
+        lines.append("// Dibuat oleh Mister Download Manager — replay request yang terekam.")
+        lines.append("// AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.")
+        lines.append("$ch = curl_init(" + phpStr(event.url) + ");")
+        lines.append("curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);")
+        let method = event.method.isEmpty ? "GET" : event.method.uppercased()
+        if method != "GET" {
+            lines.append("curl_setopt($ch, CURLOPT_CUSTOMREQUEST, " + phpStr(method) + ");")
+        }
+        let headers = event.reqHeaders.sorted(by: { $0.key < $1.key }).filter { $0.key.lowercased() != "host" && $0.key.lowercased() != "content-length" }
+        if !headers.isEmpty {
+            lines.append("curl_setopt($ch, CURLOPT_HTTPHEADER, [")
+            for (k, v) in headers { lines.append("  " + phpStr(k + ": " + v) + ",") }
+            lines.append("]);")
+        }
+        if !event.reqBody.isEmpty {
+            lines.append("curl_setopt($ch, CURLOPT_POSTFIELDS, " + phpStr(event.reqBody) + ");")
+        }
+        lines.append("$response = curl_exec($ch);")
+        lines.append("$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);")
+        lines.append("curl_close($ch);")
+        lines.append("echo \"HTTP $status\\n\";")
+        lines.append("echo $response;")
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+/// Standalone token-generation scripts (PHP + Python) built from a
+/// recorded token recipe — HMAC re-sign, JWT re-sign, or replay of the
+/// server-issued token request (v1.0.99). Python scripts use only the
+/// standard library (urllib / hmac / hashlib) — no extra installs.
+enum TokenScriptBuilder {
+    private static func pyStr(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
+    }
+
+    private static func normAlgo(_ a: String) -> String {
+        let n = a.lowercased().replacingOccurrences(of: "-", with: "")
+        return ["sha1", "sha256", "sha512", "md5"].contains(n) ? n : "sha1"
+    }
+
+    private static func jwtHash(_ alg: String) -> String {
+        switch alg.uppercased() {
+        case "HS384": return "sha384"
+        case "HS512": return "sha512"
+        default: return "sha256"
+        }
+    }
+
+    private static func keyOrPlaceholder(_ key: String) -> String {
+        key.isEmpty ? "MASUKKAN_KUNCI_DI_SINI" : key
+    }
+
+    // MARK: HMAC re-sign
+
+    static func phpHMAC(key: String, algo: String, template: String, tokenName: String) -> String {
+        let a = normAlgo(algo)
+        var lines: [String] = []
+        lines.append("<?php")
+        lines.append("// Generate token " + tokenName + " (HMAC-" + a.uppercased() + ") — dibuat oleh Mister Download Manager.")
+        lines.append("// Pesan di-template dari rekaman; <timestamp>/<uuid>/<acak-hex> diganti nilai baru tiap jalan.")
+        if key.isEmpty { lines.append("// Kunci tidak tertangkap — isi \$key dengan kunci dari event Kunci / bundle JS.") }
+        lines.append("$key = " + PHPScriptBuilder.phpStr(keyOrPlaceholder(key)) + ";")
+        lines.append("$template = " + PHPScriptBuilder.phpStr(template) + ";")
+        lines.append("$msg = $template;")
+        lines.append("$msg = str_replace('<timestamp>', (string)time(), $msg);")
+        lines.append("$msg = str_replace('<uuid>', sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x', mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0x0fff) | 0x4000, mt_rand(0, 0x3fff) | 0x8000, mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff)), $msg);")
+        lines.append("$msg = str_replace('<acak-hex>', bin2hex(random_bytes(16)), $msg);")
+        lines.append("$token = hash_hmac('" + a + "', $msg, $key);")
+        lines.append("echo $token . \"\\n\";")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func pythonHMAC(key: String, algo: String, template: String, tokenName: String) -> String {
+        let a = normAlgo(algo)
+        var lines: [String] = []
+        lines.append("#!/usr/bin/env python3")
+        lines.append("# Generate token " + tokenName + " (HMAC-" + a.uppercased() + ") — dibuat oleh Mister Download Manager.")
+        lines.append("# Pesan di-template dari rekaman; <timestamp>/<uuid>/<acak-hex> diganti nilai baru tiap jalan.")
+        if key.isEmpty { lines.append("# Kunci tidak tertangkap — isi KEY dengan kunci dari event Kunci / bundle JS.") }
+        lines.append("import hashlib, hmac, secrets, time, uuid")
+        lines.append("KEY = " + pyStr(keyOrPlaceholder(key)))
+        lines.append("TEMPLATE = " + pyStr(template))
+        lines.append("msg = TEMPLATE.replace('<timestamp>', str(int(time.time())))")
+        lines.append("msg = msg.replace('<uuid>', str(uuid.uuid4()))")
+        lines.append("msg = msg.replace('<acak-hex>', secrets.token_hex(16))")
+        lines.append("token = hmac.new(KEY.encode(), msg.encode(), hashlib." + a + ").hexdigest()")
+        lines.append("print(token)")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    // MARK: JWT re-sign (HMAC algs)
+
+    static func phpJWT(key: String, alg: String, tokenName: String) -> String {
+        let h = jwtHash(alg)
+        var lines: [String] = []
+        lines.append("<?php")
+        lines.append("// Generate JWT " + tokenName + " (" + alg + ") — dibuat oleh Mister Download Manager.")
+        lines.append("// Payload contoh: iat sekarang + exp 1 jam. Sesuaikan isinya dengan kebutuhan lu.")
+        if !alg.uppercased().hasPrefix("HS") { lines.append("// Catatan: alg ini bukan HMAC — ganti penandatanganan dengan kunci privat (openssl).") }
+        if key.isEmpty { lines.append("// Kunci tidak tertangkap — isi \$key dengan kunci penanda tangan.") }
+        lines.append("$key = " + PHPScriptBuilder.phpStr(keyOrPlaceholder(key)) + ";")
+        lines.append("function b64url($d) { return rtrim(strtr(base64_encode($d), '+/', '-_'), '='); }")
+        lines.append("$header = ['alg' => '" + alg + "', 'typ' => 'JWT'];")
+        lines.append("$payload = ['iat' => time(), 'exp' => time() + 3600];")
+        lines.append("$h = b64url(json_encode($header));")
+        lines.append("$p = b64url(json_encode($payload));")
+        lines.append("$sig = b64url(hash_hmac('" + h + "', $h . '.' . $p, $key, true));")
+        lines.append("echo $h . '.' . $p . '.' . $sig . \"\\n\";")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func pythonJWT(key: String, alg: String, tokenName: String) -> String {
+        let h = jwtHash(alg)
+        var lines: [String] = []
+        lines.append("#!/usr/bin/env python3")
+        lines.append("# Generate JWT " + tokenName + " (" + alg + ") — dibuat oleh Mister Download Manager.")
+        lines.append("# Payload contoh: iat sekarang + exp 1 jam. Sesuaikan isinya dengan kebutuhan lu.")
+        if !alg.uppercased().hasPrefix("HS") { lines.append("# Catatan: alg ini bukan HMAC — ganti penandatanganan dengan kunci privat.") }
+        if key.isEmpty { lines.append("# Kunci tidak tertangkap — isi KEY dengan kunci penanda tangan.") }
+        lines.append("import base64, hashlib, hmac, json, time")
+        lines.append("KEY = " + pyStr(keyOrPlaceholder(key)))
+        lines.append("def b64url(data: bytes) -> str:")
+        lines.append("    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()")
+        lines.append("header = {\"alg\": \"" + alg + "\", \"typ\": \"JWT\"}")
+        lines.append("payload = {\"iat\": int(time.time()), \"exp\": int(time.time()) + 3600}")
+        lines.append("h = b64url(json.dumps(header, separators=(',', ':')).encode())")
+        lines.append("p = b64url(json.dumps(payload, separators=(',', ':')).encode())")
+        lines.append("sig = b64url(hmac.new(KEY.encode(), (h + '.' + p).encode(), hashlib." + h + ").digest())")
+        lines.append("print(h + '.' + p + '.' + sig)")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    // MARK: Replay of the issuing request (server-issued tokens)
+
+    static func phpReplay(event: ForensicEvent, tokenName: String) -> String {
+        var script = PHPScriptBuilder.script(for: event)
+        if !tokenName.hasPrefix("Cookie") {
+            script += "$data = json_decode($response, true);\n"
+            script += "if (is_array($data) && isset($data[" + PHPScriptBuilder.phpStr(tokenName) + "])) { echo \"TOKEN: \" . $data[" + PHPScriptBuilder.phpStr(tokenName) + "] . \"\\n\"; }\n"
+        }
+        return script
+    }
+
+    static func pythonReplay(event: ForensicEvent, tokenName: String) -> String {
+        let method = event.method.isEmpty ? "GET" : event.method.uppercased()
+        var lines: [String] = []
+        lines.append("#!/usr/bin/env python3")
+        lines.append("# Replay request penerbit token " + tokenName + " — dibuat oleh Mister Download Manager.")
+        lines.append("# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.")
+        lines.append("import json, urllib.request")
+        lines.append("url = " + pyStr(event.url))
+        let headers = event.reqHeaders.sorted(by: { $0.key < $1.key }).filter { $0.key.lowercased() != "host" && $0.key.lowercased() != "content-length" }
+        lines.append("headers = {")
+        for (k, v) in headers { lines.append("    " + pyStr(k) + ": " + pyStr(v) + ",") }
+        lines.append("}")
+        if event.reqBody.isEmpty {
+            lines.append("data = None")
+        } else {
+            lines.append("data = " + pyStr(event.reqBody) + ".encode()")
+        }
+        lines.append("req = urllib.request.Request(url, data=data, headers=headers, method=" + pyStr(method) + ")")
+        lines.append("with urllib.request.urlopen(req) as r:")
+        lines.append("    body = r.read().decode()")
+        lines.append("    print(body)")
+        lines.append("    try:")
+        lines.append("        parsed = json.loads(body)")
+        lines.append("        if isinstance(parsed, dict) and " + pyStr(tokenName) + " in parsed:")
+        lines.append("            print('TOKEN:', parsed[" + pyStr(tokenName) + "])")
+        lines.append("    except Exception:")
+        lines.append("        pass")
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+// MARK: - 11. Generator koleksi & script (v1.0.99)
+
+/// Postman collection v2.1 from recorded endpoints.
+enum PostmanCollectionBuilder {
+    static func collection(from endpoints: [ApiEndpoint], host: String) -> String {
+        var items: [[String: Any]] = []
+        for e in endpoints {
+            var query: [[String: String]] = []
+            for q in e.queryNames { query.append(["key": q, "value": ""]) }
+            let req: [String: Any] = [
+                "method": e.method,
+                "url": ["raw": e.baseURL, "protocol": "https", "host": [URL(string: e.baseURL)?.host ?? ""], "path": [URL(string: e.baseURL)?.path ?? ""], "query": query]
+            ]
+            items.append(["name": e.method + " " + (URL(string: e.baseURL)?.path ?? e.baseURL), "request": req])
+        }
+        let col: [String: Any] = [
+            "info": ["name": "MDM — " + host, "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"],
+            "item": items
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: col, options: [.prettyPrinted, .sortedKeys]) else { return "{}" }
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+}
+
+/// OpenAPI 3.0 inference from recorded endpoints (paths + query params).
+enum OpenAPIBuilder {
+    static func spec(from endpoints: [ApiEndpoint], host: String) -> String {
+        var paths: [String: Any] = [:]
+        for e in endpoints {
+            guard let url = URL(string: e.baseURL) else { continue }
+            var params: [[String: Any]] = []
+            for q in e.queryNames {
+                params.append(["name": q, "in": "query", "required": false, "schema": ["type": "string"]])
+            }
+            let op: [String: Any] = ["responses": ["200": ["description": "OK"]], "parameters": params]
+            var existing = paths[url.path] as? [String: Any] ?? [:]
+            existing[e.method.lowercased()] = op
+            paths[url.path] = existing
+        }
+        let spec: [String: Any] = [
+            "openapi": "3.0.0",
+            "info": ["title": "MDM — " + host, "version": "1.0.0"],
+            "servers": [["url": "https://" + host]],
+            "paths": paths
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: spec, options: [.prettyPrinted, .sortedKeys]) else { return "{}" }
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+}
+
+/// Download scripts for a media URL: direct file (curl), HLS playlist
+/// (ffmpeg), or a YouTube watch URL (yt-dlp). Returns (.sh, .php).
+enum DownloadScriptBuilder {
+    static func scripts(for mediaURL: String, headers: [String: String]) -> (sh: String, php: String) {
+        let lower = mediaURL.lowercased()
+        var shLines: [String] = ["#!/bin/sh", "# Download script — dibuat oleh Mister Download Manager.", "# Jalankan: sh download.sh"]
+        var phpLines: [String] = ["<?php", "// Download script — dibuat oleh Mister Download Manager."]
+        if lower.contains("youtube.com/watch") || lower.contains("youtu.be/") {
+            shLines.append("yt-dlp " + "'" + mediaURL.replacingOccurrences(of: "'", with: "'\\''") + "'")
+            shLines.append("# Butuh yt-dlp terinstal: pip install yt-dlp")
+            phpLines.append("// Video YouTube — pakai yt-dlp (tidak ada cara curl langsung yang stabil):")
+            phpLines.append("// shell_exec('yt-dlp ' . escapeshellarg('" + mediaURL + "'));")
+            phpLines.append("echo "Pakai yt-dlp: yt-dlp '" + mediaURL + "'\n";")
+        } else if lower.contains(".m3u8") {
+            let out = "video.mp4"
+            shLines.append("ffmpeg -i '" + mediaURL + "' -c copy '" + out + "'")
+            shLines.append("# Kalau stream butuh cookie/header, tambahkan: -headers "Cookie: ..." sebelum -i")
+            phpLines.append("$url = '" + mediaURL + "';")
+            phpLines.append("$out = '" + out + "';")
+            phpLines.append("// HLS butuh ffmpeg — panggil dari PHP:")
+            phpLines.append("shell_exec('ffmpeg -i ' . escapeshellarg($url) . ' -c copy ' . escapeshellarg($out));")
+            phpLines.append("echo "Selesai: $out\n";")
+        } else {
+            let fileName = URL(string: mediaURL)?.lastPathComponent ?? "file"
+            var curl = "curl -L " + "'" + mediaURL + "'"
+            for (k, v) in headers.sorted(by: { $0.key < $1.key }) where k.lowercased() != "host" {
+                curl += " -H '" + k + ": " + v + "'"
+            }
+            curl += " -o '" + fileName + "'"
+            shLines.append(curl)
+            phpLines.append("$ch = curl_init('" + mediaURL + "');")
+            phpLines.append("curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);")
+            phpLines.append("curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);")
+            if !headers.isEmpty {
+                phpLines.append("curl_setopt($ch, CURLOPT_HTTPHEADER, [")
+                for (k, v) in headers.sorted(by: { $0.key < $1.key }) where k.lowercased() != "host" {
+                    phpLines.append("  '" + k + ": " + v + "',")
+                }
+                phpLines.append("]);")
+            }
+            phpLines.append("$data = curl_exec($ch);")
+            phpLines.append("curl_close($ch);")
+            phpLines.append("file_put_contents('" + fileName + "', $data);")
+            phpLines.append("echo "Tersimpan: " + fileName + "\n";")
+        }
+        return (shLines.joined(separator: "\n") + "\n", phpLines.joined(separator: "\n") + "\n")
+    }
+}
+
+/// Userscript (.user.js) generated from a recording: replays the recorded
+/// API requests in order on matching pages, with the HMAC recipe as comments.
+enum UserscriptGenerator {
+    static func script(host: String, events: [ForensicEvent]) -> String {
+        var lines: [String] = []
+        lines.append("// ==UserScript==")
+        lines.append("// @name         MDM Replay — " + host)
+        lines.append("// @namespace    misterdownloadmanager")
+        lines.append("// @version      1.0")
+        lines.append("// @description  Replay rekaman " + host + " — dibuat oleh Mister Download Manager")
+        lines.append("// @match        *://" + host + "/*")
+        lines.append("// @grant        none")
+        lines.append("// ==/UserScript==")
+        lines.append("(function() {")
+        lines.append("  'use strict';")
+        let requests = events.filter { $0.kind == .request }.prefix(20)
+        let hmacs = events.filter { $0.kind == .hmac }
+        if !hmacs.isEmpty {
+            lines.append("  // Token HMAC yang terekam di halaman ini:")
+            for h in hmacs.prefix(5) {
+                let (template, _) = WebForensics.templateMessage(h.message)
+                lines.append("  // " + (h.hash.isEmpty ? "HMAC" : "HMAC-" + h.hash) + ": " + template)
+            }
+            lines.append("  // (tanda-tangan ulang butuh kunci + pesan di atas — lihat resep token di app)")
+        }
+        lines.append("  async function replay() {")
+        for e in requests {
+            let method = e.method.isEmpty ? "GET" : e.method.uppercased()
+            lines.append("    try {")
+            lines.append("      const r" + String(e.id.uuidString.prefix(8)) + " = await fetch(" + jsStr(e.url) + ", { method: '" + method + "'" + (e.reqBody.isEmpty ? "" : ", body: " + jsStr(e.reqBody)) + " });")
+            lines.append("      console.log('[MDM replay] " + method + " " + e.url + " -> ' + r" + String(e.id.uuidString.prefix(8)) + ".status);")
+            lines.append("    } catch (err) { console.log('[MDM replay] gagal: " + e.url + "', err); }")
+        }
+        lines.append("  }")
+        lines.append("  replay();")
+        lines.append("})();")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    private static func jsStr(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
+    }
+}
+
+/// Security-sink scanner (v1.0.99): dangerous sinks + tainted sources in JS.
+struct SinkFinding: Identifiable {
+    var id = UUID()
+    var file: String
+    var line: Int
+    var kind: String
+    var snippet: String
+}
+
+enum SinkScanner {
+    static func scan(text: String, file: String) -> [SinkFinding] {
+        var out: [SinkFinding] = []
+        let sinks: [(String, String)] = [
+            ("innerHTML", "innerHTML"), ("outerHTML", "outerHTML"),
+            ("document.write", "document.write"), ("eval\(", "eval"),
+            ("insertAdjacentHTML", "insertAdjacentHTML"),
+            ("setTimeout\\(\\s*['\"]", "setTimeout(string)"),
+            ("setInterval\\(\\s*['\"]", "setInterval(string)")
+        ]
+        let sources: [(String, String)] = [
+            ("location\.hash", "location.hash"), ("location\.search", "location.search"),
+            ("document\.cookie", "document.cookie"), ("localStorage\.getItem", "localStorage"),
+            ("sessionStorage\.getItem", "sessionStorage")
+        ]
+        let lines = text.components(separatedBy: "\n")
+        for (i, line) in lines.enumerated() {
+            for (pattern, label) in sinks {
+                if (try? NSRegularExpression(pattern: pattern))?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                    out.append(SinkFinding(file: file, line: i + 1, kind: "Sink: " + label, snippet: String(line.prefix(160))))
+                    break
+                }
+            }
+            for (pattern, label) in sources {
+                if (try? NSRegularExpression(pattern: pattern))?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                    out.append(SinkFinding(file: file, line: i + 1, kind: "Source: " + label, snippet: String(line.prefix(160))))
+                    break
+                }
+            }
+        }
+        return out
+    }
+}
+
 // MARK: - 8. Pemindai secret di JS (v1.0.98)
 
 struct SecretFinding: Identifiable {
