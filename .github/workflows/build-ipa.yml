@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.79 — dedupe rows codec labels (unsigned)
+name: MDM iOS IPA v1.0.81 — remux vp9 av1 to h264 (unsigned)
 
 on:
   workflow_dispatch:
