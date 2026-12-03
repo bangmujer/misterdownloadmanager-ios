@@ -190,12 +190,22 @@ enum YouTubeExtraction {
         )
     }
 
+    /// Codec name from a format's mime type, for the sheet label:
+    /// "avc1" = H.264, "vp09"/"vp9" = VP9, "av01" = AV1, "vp08" = VP8.
+    private static func codecName(mime: String) -> String {
+        if mime.contains("avc1") { return "H.264" }
+        if mime.contains("vp09") || mime.contains("vp9") { return "VP9" }
+        if mime.contains("av01") { return "AV1" }
+        if mime.contains("vp08") { return "VP8" }
+        return "Video"
+    }
+
     private static func rows(from result: VideoInfosWithDownloadFormatsResponse) -> [GrabbedMedia] {
         let rawTitle = result.videoInfos.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = (rawTitle?.isEmpty == false) ? rawTitle : nil
 
         var bestAudio: (rank: Int, url: String)?
-        var adaptive: [(height: Int, muxable: Bool, media: GrabbedMedia)] = []
+        var adaptive: [(height: Int, muxable: Bool, resolution: String, media: GrabbedMedia)] = []
         var progressive: [GrabbedMedia] = []
         func consider(_ format: any AdaptiveDownloadFormat, progressive isProgressive: Bool) {
             guard let url = format.url else { return }
@@ -209,37 +219,50 @@ enum YouTubeExtraction {
                 return
             }
             guard mime.hasPrefix("video/"),
-                  let label = MediaDetector.YouTubeFormat.videoLabel(itag: itag, mime: mime) else { return }
+                  let resolution = MediaDetector.YouTubeFormat.videoLabel(itag: itag, mime: mime) else { return }
+            // The label names the codec and whether the audio merges:
+            // H.264 rows download as one file with audio ("gabung"),
+            // VP9/AV1 rows cannot be muxed into MP4 by AVFoundation
+            // so their audio arrives as a separate file ("pisah").
+            let codec = YouTubeExtraction.codecName(mime: mime)
+            let muxable = mime.contains("avc1")
             let media = GrabbedMedia(url: url.absoluteString, kind: .youtube,
-                                     label: "YouTube \(label)", videoTitle: title)
+                                     label: "YouTube \(resolution) · \(codec) · \(muxable ? "gabung" : "pisah")", videoTitle: title)
             if isProgressive {
                 progressive.append(media)
             } else {
-                adaptive.append((height: format.height ?? 0, muxable: mime.contains("avc1"), media: media))
+                adaptive.append((height: format.height ?? 0, muxable: muxable, resolution: resolution, media: media))
             }
         }
         for format in result.downloadFormats { consider(format, progressive: false) }
         for format in result.defaultFormats { consider(format, progressive: true) }
 
         // Best adaptive videos first (tallest, muxable preferred at
-        // equal height), top 6, each paired with the best audio so
-        // the sheet downloads and muxes them like the other sources.
-        // Muxable means H.264 (avc1): AVFoundation's MP4 passthrough
-        // cannot carry VP9/AV1 video, so a 720p AV1 row would
-        // download fine but never merge — at equal height the H.264
-        // row leads, and the VP9/AV1 rows still appear below.
+        // equal height), each paired with the best audio so the sheet
+        // downloads and muxes them like the other sources. Muxable
+        // means H.264 (avc1): AVFoundation's MP4 passthrough cannot
+        // carry VP9/AV1 video, so a 720p AV1 row would download fine
+        // but never merge — at equal height the H.264 row leads.
+        // One row per resolution: YouTube offers the same resolution
+        // in several codecs (H.264/VP9/AV1), and the sheet used to
+        // show all of them as identical "YouTube 720p" rows. The
+        // first entry per resolution wins; the rest are dropped.
         let audioURL = bestAudio?.url
         let sorted = adaptive.sorted {
             if $0.height != $1.height { return $0.height > $1.height }
             return $0.muxable && !$1.muxable
         }
         var rows: [GrabbedMedia] = []
+        var seenResolutions = Set<String>()
         var seenLabels = Set<String>()
-        for entry in sorted.prefix(6) {
+        for entry in sorted {
+            guard !seenResolutions.contains(entry.resolution) else { continue }
+            seenResolutions.insert(entry.resolution)
             var media = entry.media
             media.audioURL = audioURL
             rows.append(media)
             seenLabels.insert(media.label)
+            if rows.count >= 6 { break }
         }
         // Progressive (video+audio in one file) rows only fill labels
         // the adaptive list did not cover, unpaired.
