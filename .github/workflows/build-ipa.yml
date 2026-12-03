@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.88 — Terabox HLS streaming + computed download sign (unsigned)
+name: MDM iOS IPA v1.0.89 — Terabox web inline play (unsigned)
 
 on:
   workflow_dispatch:
