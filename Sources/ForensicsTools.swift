@@ -583,7 +583,7 @@ enum TokenScriptBuilder {
         lines.append("<?php")
         lines.append("// Generate token " + tokenName + " (HMAC-" + a.uppercased() + ") — dibuat oleh Mister Download Manager.")
         lines.append("// Pesan di-template dari rekaman; <timestamp>/<uuid>/<acak-hex> diganti nilai baru tiap jalan.")
-        if key.isEmpty { lines.append("// Kunci tidak tertangkap — isi \$key dengan kunci dari event Kunci / bundle JS.") }
+        if key.isEmpty { lines.append("// Kunci tidak tertangkap — isi $key dengan kunci dari event Kunci / bundle JS.") }
         lines.append("$key = " + PHPScriptBuilder.phpStr(keyOrPlaceholder(key)) + ";")
         lines.append("$template = " + PHPScriptBuilder.phpStr(template) + ";")
         lines.append("$msg = $template;")
@@ -622,7 +622,7 @@ enum TokenScriptBuilder {
         lines.append("// Generate JWT " + tokenName + " (" + alg + ") — dibuat oleh Mister Download Manager.")
         lines.append("// Payload contoh: iat sekarang + exp 1 jam. Sesuaikan isinya dengan kebutuhan lu.")
         if !alg.uppercased().hasPrefix("HS") { lines.append("// Catatan: alg ini bukan HMAC — ganti penandatanganan dengan kunci privat (openssl).") }
-        if key.isEmpty { lines.append("// Kunci tidak tertangkap — isi \$key dengan kunci penanda tangan.") }
+        if key.isEmpty { lines.append("// Kunci tidak tertangkap — isi $key dengan kunci penanda tangan.") }
         lines.append("$key = " + PHPScriptBuilder.phpStr(keyOrPlaceholder(key)) + ";")
         lines.append("function b64url($d) { return rtrim(strtr(base64_encode($d), '+/', '-_'), '='); }")
         lines.append("$header = ['alg' => '" + alg + "', 'typ' => 'JWT'];")
@@ -759,16 +759,16 @@ enum DownloadScriptBuilder {
             shLines.append("# Butuh yt-dlp terinstal: pip install yt-dlp")
             phpLines.append("// Video YouTube — pakai yt-dlp (tidak ada cara curl langsung yang stabil):")
             phpLines.append("// shell_exec('yt-dlp ' . escapeshellarg('" + mediaURL + "'));")
-            phpLines.append("echo "Pakai yt-dlp: yt-dlp '" + mediaURL + "'\n";")
+            phpLines.append("echo \"Pakai yt-dlp: yt-dlp '" + mediaURL + "'\\n\";)
         } else if lower.contains(".m3u8") {
             let out = "video.mp4"
             shLines.append("ffmpeg -i '" + mediaURL + "' -c copy '" + out + "'")
-            shLines.append("# Kalau stream butuh cookie/header, tambahkan: -headers "Cookie: ..." sebelum -i")
+            shLines.append("# Kalau stream butuh cookie/header, tambahkan: -headers \"Cookie: ...\" sebelum -i")
             phpLines.append("$url = '" + mediaURL + "';")
             phpLines.append("$out = '" + out + "';")
             phpLines.append("// HLS butuh ffmpeg — panggil dari PHP:")
             phpLines.append("shell_exec('ffmpeg -i ' . escapeshellarg($url) . ' -c copy ' . escapeshellarg($out));")
-            phpLines.append("echo "Selesai: $out\n";")
+            phpLines.append("echo \"Selesai: $out\\n\";)
         } else {
             let fileName = URL(string: mediaURL)?.lastPathComponent ?? "file"
             var curl = "curl -L " + "'" + mediaURL + "'"
@@ -790,7 +790,7 @@ enum DownloadScriptBuilder {
             phpLines.append("$data = curl_exec($ch);")
             phpLines.append("curl_close($ch);")
             phpLines.append("file_put_contents('" + fileName + "', $data);")
-            phpLines.append("echo "Tersimpan: " + fileName + "\n";")
+            phpLines.append("echo \"Tersimpan: " + fileName + "\\n\";)
         }
         return (shLines.joined(separator: "\n") + "\n", phpLines.joined(separator: "\n") + "\n")
     }
@@ -854,15 +854,15 @@ enum SinkScanner {
         var out: [SinkFinding] = []
         let sinks: [(String, String)] = [
             ("innerHTML", "innerHTML"), ("outerHTML", "outerHTML"),
-            ("document.write", "document.write"), ("eval\(", "eval"),
+            ("document.write", "document.write"), ("eval\\(", "eval"),
             ("insertAdjacentHTML", "insertAdjacentHTML"),
             ("setTimeout\\(\\s*['\"]", "setTimeout(string)"),
             ("setInterval\\(\\s*['\"]", "setInterval(string)")
         ]
         let sources: [(String, String)] = [
-            ("location\.hash", "location.hash"), ("location\.search", "location.search"),
-            ("document\.cookie", "document.cookie"), ("localStorage\.getItem", "localStorage"),
-            ("sessionStorage\.getItem", "sessionStorage")
+            ("location\\.hash", "location.hash"), ("location\\.search", "location.search"),
+            ("document\\.cookie", "document.cookie"), ("localStorage\\.getItem", "localStorage"),
+            ("sessionStorage\\.getItem", "sessionStorage")
         ]
         let lines = text.components(separatedBy: "\n")
         for (i, line) in lines.enumerated() {
