@@ -1704,6 +1704,12 @@ struct DetectedMediaView: View {
                             try? FileManager.default.removeItem(at: aFile)
                             await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
                             muxed = true
+                        } else {
+                            // fetchBlobMedia returns nil instead of
+                            // throwing when the page fetch yields
+                            // nothing — previously silent, so a failed
+                            // in-page attempt left no trace at all.
+                            MDMLog("[YT] in-page fetch kosong (video/audio tidak didapat dari halaman)")
                         }
                     } catch {
                         MDMLog("[YT] mux gagal (in-page): \(error.localizedDescription)")
