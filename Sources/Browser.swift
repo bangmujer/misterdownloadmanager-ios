@@ -1346,7 +1346,9 @@ final class BrowserSession: ObservableObject {
     @Published var inspectedElement: DevElementInfo?
     @Published var isInspecting: Bool = false
     @Published var forensicRecording: Bool = false
-    @Published var forensicEvents: [ForensicEvent] = []
+    /// Forensic events, separated per website (keyed by host) — recordings
+    /// from different sites never mix. v1.0.97.
+    @Published var forensicEvents: [String: [ForensicEvent]] = [:]
     var forensicStartTime: Date?
     var forensicStorageBefore: (String, [String: String], [String: String])?
     @Published var forensicStorageDiff: [String] = []
