@@ -240,15 +240,20 @@ enum YouTubeExtraction {
             }
             guard mime.hasPrefix("video/"),
                   let resolution = MediaDetector.YouTubeFormat.videoLabel(itag: itag, mime: mime) else { return }
-            // The label names the codec and what happens to the audio:
-            // H.264 rows download as one file with audio ("gabung"),
-            // VP9/AV1 rows are remuxed during download — the video is
-            // re-encoded to H.264 so it can go into one .mp4 ("remux",
-            // slower, small quality loss). The codec comes from
+            // The label names the codec and what happens to the audio.
+            // Only H.264 rows are offered ("gabung"): iPhones cannot
+            // decode VP9/AV1 in AVFoundation — proven on-device
+            // 2026-12-03, an AV1 file downloads fine but AVFoundation
+            // throws "Tidak Dapat Membuka" on load, the file will not
+            // play, and no remux can run because the decode step
+            // itself is impossible. A resolution whose only formats
+            // are VP9/AV1 gets no row at all instead of a row that
+            // downloads an unplayable file. The codec comes from
             // YouTubeKit's `codec` field, not from `mimeType`
             // (container only — see codecName).
             let codec = YouTubeExtraction.codecName(codec: format.codec, itag: itag)
             let muxable = codec == "H.264"
+            guard muxable else { return }
             let media = GrabbedMedia(url: url.absoluteString, kind: .youtube,
                                      label: "YouTube \(resolution) · \(codec) · \(muxable ? "gabung" : "remux")", videoTitle: title)
             if isProgressive {
@@ -262,10 +267,9 @@ enum YouTubeExtraction {
 
         // Best adaptive videos first (tallest, muxable preferred at
         // equal height), each paired with the best audio so the sheet
-        // downloads and muxes them like the other sources. Muxable
-        // means H.264 (avc1): AVFoundation's MP4 passthrough cannot
-        // carry VP9/AV1 video, so a 720p AV1 row would download fine
-        // but never merge — at equal height the H.264 row leads.
+        // downloads and muxes them like the other sources. Only
+        // H.264 formats reach this list (see consider) — every row
+        // here plays on iPhone and merges with its audio.
         // One row per resolution: YouTube offers the same resolution
         // in several codecs (H.264/VP9/AV1), and the sheet used to
         // show all of them as identical "YouTube 720p" rows. The
