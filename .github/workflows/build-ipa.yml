@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.96 — forensics toolkit: cURL, HAR, JS beautifier, endpoints, WebSocket (unsigned)
+name: "MDM iOS IPA v1.0.96 — forensics toolkit: cURL, HAR, JS beautifier, endpoints, WebSocket (unsigned)"
 
 on:
   workflow_dispatch:
