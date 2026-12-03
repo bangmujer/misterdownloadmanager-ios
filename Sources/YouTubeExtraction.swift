@@ -190,14 +190,34 @@ enum YouTubeExtraction {
         )
     }
 
-    /// Codec name from a format's mime type, for the sheet label:
-    /// "avc1" = H.264, "vp09"/"vp9" = VP9, "av01" = AV1, "vp08" = VP8.
-    private static func codecName(mime: String) -> String {
-        if mime.contains("avc1") { return "H.264" }
-        if mime.contains("vp09") || mime.contains("vp9") { return "VP9" }
-        if mime.contains("av01") { return "AV1" }
-        if mime.contains("vp08") { return "VP8" }
-        return "Video"
+    /// Codec name for the sheet label, from YouTubeKit's `codec`
+    /// field — the bare codec ("avc1", "vp09", "av01", "mp4a",
+    /// "opus"), parsed from the `codecs="…"` part of the mime type.
+    /// NOTE: `mimeType` itself only carries the container
+    /// ("video/mp4", "video/webm") — v1.0.79 read the codec from it
+    /// and every row came out "Video · pisah". Falls back to the
+    /// itag table (fixed YouTube format ids) when the field is
+    /// missing.
+    private static func codecName(codec: String?, itag: String) -> String {
+        switch codec {
+        case "avc1": return "H.264"
+        case "vp09", "vp9": return "VP9"
+        case "av01": return "AV1"
+        case "vp08": return "VP8"
+        case "mp4a": return "AAC"
+        case "opus": return "Opus"
+        default: break
+        }
+        switch itag {
+        case "18", "22", "37", "38", "133", "134", "135", "136", "137", "160", "264", "266", "298", "299": return "H.264"
+        case "43", "44", "45", "46": return "VP8"
+        case "242", "243", "244", "247", "248", "271", "272", "278", "302", "303", "308", "313", "315": return "VP9"
+        case "330", "331", "332", "333", "334", "335", "336", "337", "394", "395", "396", "397", "398", "399", "400", "401", "402", "403", "404", "405": return "AV1"
+        case "139", "140", "141": return "AAC"
+        case "249", "250", "251", "256", "258": return "Opus"
+        case "171", "172": return "Vorbis"
+        default: return "Video"
+        }
     }
 
     private static func rows(from result: VideoInfosWithDownloadFormatsResponse) -> [GrabbedMedia] {
@@ -224,8 +244,10 @@ enum YouTubeExtraction {
             // H.264 rows download as one file with audio ("gabung"),
             // VP9/AV1 rows cannot be muxed into MP4 by AVFoundation
             // so their audio arrives as a separate file ("pisah").
-            let codec = YouTubeExtraction.codecName(mime: mime)
-            let muxable = mime.contains("avc1")
+            // The codec comes from YouTubeKit's `codec` field, not
+            // from `mimeType` (container only — see codecName).
+            let codec = YouTubeExtraction.codecName(codec: format.codec, itag: itag)
+            let muxable = codec == "H.264"
             let media = GrabbedMedia(url: url.absoluteString, kind: .youtube,
                                      label: "YouTube \(resolution) · \(codec) · \(muxable ? "gabung" : "pisah")", videoTitle: title)
             if isProgressive {
