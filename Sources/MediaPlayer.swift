@@ -238,7 +238,7 @@ struct MiniPlayerView: View {
     var body: some View {
         if let track = player.current {
             HStack(spacing: 12) {
-                Button { player.showFullPlayer = true } {
+                Button { player.showFullPlayer = true } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "music.note")
                             .font(.title3)
@@ -253,11 +253,11 @@ struct MiniPlayerView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Button { player.togglePlay() } {
+                Button { player.togglePlay() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3)
                 }
                 .buttonStyle(.plain)
-                Button { player.next() } {
+                Button { player.next() } label: {
                     Image(systemName: "forward.fill").font(.title3)
                 }
                 .buttonStyle(.plain)
@@ -300,20 +300,20 @@ struct FullPlayerView: View {
                 }
                 .padding(.horizontal, 4)
                 HStack(spacing: 36) {
-                    Button { player.toggleShuffle() } {
+                    Button { player.toggleShuffle() } label: {
                         Image(systemName: "shuffle").font(.title2)
                             .foregroundStyle(player.shuffle ? Color.accentColor : Color.primary)
                     }
-                    Button { player.previous() } {
+                    Button { player.previous() } label: {
                         Image(systemName: "backward.fill").font(.title)
                     }
-                    Button { player.togglePlay() } {
+                    Button { player.togglePlay() } label: {
                         Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 68))
                     }
-                    Button { player.next() } {
+                    Button { player.next() } label: {
                         Image(systemName: "forward.fill").font(.title)
                     }
-                    Button { player.cycleRepeat() } {
+                    Button { player.cycleRepeat() } label: {
                         Image(systemName: repeatIcon).font(.title2)
                             .foregroundStyle(player.repeatMode == .off ? Color.primary : Color.accentColor)
                     }
@@ -321,7 +321,7 @@ struct FullPlayerView: View {
                 .buttonStyle(.plain)
                 if !player.queue.isEmpty {
                     List(player.queue) { track in
-                        Button { player.play(track: track, in: player.queue) } {
+                        Button { player.play(track: track, in: player.queue) } label: {
                             HStack {
                                 Text(track.title).lineLimit(1)
                                 Spacer()
