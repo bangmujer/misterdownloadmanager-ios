@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.78 — merge video audio (unsigned)
+name: MDM iOS IPA v1.0.79 — dedupe rows codec labels (unsigned)
 
 on:
   workflow_dispatch:
