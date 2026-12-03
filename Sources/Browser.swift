@@ -1347,9 +1347,20 @@ final class BrowserSession: ObservableObject {
     @Published var inspectedElement: DevElementInfo?
     @Published var isInspecting: Bool = false
     @Published var forensicRecording: Bool = false
+    /// Mode "rekam DRM saja" (item 36) — hanya event DRM + request yang
+    /// berhubungan dengan DRM yang disimpan; hemat memori di sesi panjang.
+    @Published var forensicDRMOnly: Bool = UserDefaults.standard.bool(forKey: "mdm-forensic-drm-only") {
+        didSet { UserDefaults.standard.set(forensicDRMOnly, forKey: "mdm-forensic-drm-only") }
+    }
     /// Forensic events, separated per website (keyed by host) — recordings
     /// from different sites never mix. v1.0.97.
     @Published var forensicEvents: [String: [ForensicEvent]] = [:]
+
+    /// Item 20: halaman ini memakai DRM (ada event DRM yang terekam untuk host tab aktif).
+    var pageUsesDRM: Bool {
+        let host = URL(string: selectedTab?.urlString ?? "")?.host ?? "web"
+        return (forensicEvents[host] ?? []).contains { $0.kind == .drm }
+    }
     var forensicStartTime: Date?
     var forensicStorageBefore: (String, [String: String], [String: String])?
     @Published var forensicStorageDiff: [String] = []
@@ -6460,6 +6471,18 @@ struct BrowserView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .font(.footnote)
+            }
+            if session.pageUsesDRM {
+                Button { showingForensics = true } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "lock.fill")
+                        Text("DRM")
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(Color.purple, in: Capsule())
+                }
             }
             TextField("Cari atau masukkan alamat", text: $addressDraft, onEditingChanged: { editing in
                 isEditingAddress = editing

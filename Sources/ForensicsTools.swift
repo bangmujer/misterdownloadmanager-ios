@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Foundation
 
 // MARK: - Forensics toolkit (v1.0.96)
@@ -117,6 +118,45 @@ enum HARBuilder {
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmm"
         let name = "Network-" + host.replacingOccurrences(of: ".", with: "-") + "-" + f.string(from: Date()) + ".har"
+        let url = DownloadStore.downloadsDirectory().appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: DownloadStore.downloadsDirectory(), withIntermediateDirectories: true)
+            try data.write(to: url)
+            return url
+        } catch { return nil }
+    }
+
+    /// HAR khusus DRM (item 27): hanya request yang berhubungan dengan DRM
+    /// (manifest, request lisensi, sertifikat, URL lisensi).
+    static func buildDrm(events: [ForensicEvent]) -> Data? {
+        let iso = ISO8601DateFormatter()
+        let logEntries = events.filter { $0.kind == .request && ($0.m3u8 != nil || $0.drmLicense || $0.algo == "cert" || $0.url.lowercased().contains("license")) }.map { e -> Log.Entry in
+            let query = (URLComponents(string: e.url)?.queryItems ?? []).map {
+                Log.Entry.Pair(name: $0.name, value: $0.value ?? "")
+            }
+            let post: Log.Entry.Request.PostData? = e.reqBody.isEmpty ? nil :
+                .init(mimeType: e.reqHeaders.first(where: { $0.key.lowercased() == "content-type" })?.value ?? "", text: e.reqBody)
+            return Log.Entry(
+                startedDateTime: iso.string(from: e.time),
+                time: e.durationMs,
+                request: .init(method: e.method, url: e.url,
+                               headers: e.reqHeaders.map { .init(name: $0.key, value: $0.value) },
+                               queryString: query, bodySize: e.reqBody.utf8.count, postData: post),
+                response: .init(status: e.status,
+                                headers: e.resHeaders.map { .init(name: $0.key, value: $0.value) },
+                                content: .init(mimeType: e.mimeType, text: e.resBody, size: e.resBody.utf8.count)))
+        }
+        let log = Log(creator: .init(), entries: logEntries)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try? encoder.encode(["log": log])
+    }
+
+    static func exportDrm(events: [ForensicEvent], host: String) -> URL? {
+        guard let data = buildDrm(events: events) else { return nil }
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmm"
+        let name = "DRM-" + host.replacingOccurrences(of: ".", with: "-") + "-" + f.string(from: Date()) + ".har"
         let url = DownloadStore.downloadsDirectory().appendingPathComponent(name)
         do {
             try FileManager.default.createDirectory(at: DownloadStore.downloadsDirectory(), withIntermediateDirectories: true)
@@ -458,7 +498,29 @@ enum EndpointExtractor {
         store.upsert(req)
         return req
     }
+
+    /// Kirim satu request yang terekam ke API Tester (v1.0.100, item 40):
+    /// method + URL + query + header + body dari event, tersimpan sebagai
+    /// request baru yang bisa langsung dikirim ulang dari tab API Tester.
+    static func sendRequestToApiTester(_ event: ForensicEvent) -> ApiRequest {
+        let store = ApiTesterStore()
+        var req = ApiRequest.fresh(number: store.nextNumber)
+        req.name = event.method.uppercased() + " " + (URL(string: event.url)?.path ?? event.url)
+        req.method = ApiMethod(rawValue: event.method.uppercased()) ?? .get
+        req.url = event.url
+        if let comps = URLComponents(string: event.url) {
+            req.query = (comps.queryItems ?? []).map { ApiKeyValue(key: $0.name, value: $0.value ?? "") }
+        }
+        req.headers = event.reqHeaders.sorted(by: { $0.key < $1.key }).map { ApiKeyValue(key: $0.key, value: $0.value) }
+        if !event.reqBody.isEmpty {
+            req.body = event.reqBody
+            req.bodyKind = event.reqBody.trimmingCharacters(in: .whitespaces).hasPrefix("{") ? .json : .text
+        }
+        store.upsert(req)
+        return req
+    }
 }
+
 
 // MARK: - 6. Ekspor storage
 
@@ -520,11 +582,11 @@ enum PHPScriptBuilder {
         "'" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
     }
 
-    static func script(for event: ForensicEvent) -> String {
+    /// Baris-baris inti replay satu request (tanpa header <?php dan tanpa
+    /// echo akhir) — dipakai script() untuk satu request DAN
+    /// RequestScriptBuilder.combinedPhp untuk semua request.
+    static func bodyLines(for event: ForensicEvent) -> [String] {
         var lines: [String] = []
-        lines.append("<?php")
-        lines.append("// Dibuat oleh Mister Download Manager — replay request yang terekam.")
-        lines.append("// AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.")
         lines.append("$ch = curl_init(" + phpStr(event.url) + ");")
         lines.append("curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);")
         let method = event.method.isEmpty ? "GET" : event.method.uppercased()
@@ -544,7 +606,101 @@ enum PHPScriptBuilder {
         lines.append("$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);")
         lines.append("curl_close($ch);")
         lines.append("echo \"HTTP $status\\n\";")
+        return lines
+    }
+
+    static func script(for event: ForensicEvent) -> String {
+        var lines: [String] = []
+        lines.append("<?php")
+        lines.append("// Dibuat oleh Mister Download Manager — replay request yang terekam.")
+        lines.append("// AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.")
+        lines += bodyLines(for: event)
         lines.append("echo $response;")
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+
+/// Script generator untuk SEMUA request yang terekam (v1.0.100):
+/// satu request -> .sh (curl) + .php + .py, atau semua request sekaligus
+/// -> 3 file gabungan. Python pakai stdlib saja (urllib).
+enum RequestScriptBuilder {
+    static func pyS(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
+    }
+
+    /// Baris-baris replay satu request (urllib) tanpa shebang/import.
+    static func pythonLines(for event: ForensicEvent) -> [String] {
+        let method = event.method.isEmpty ? "GET" : event.method.uppercased()
+        var lines: [String] = []
+        lines.append("url = " + pyS(event.url))
+        let headers = event.reqHeaders.sorted(by: { $0.key < $1.key }).filter { $0.key.lowercased() != "host" && $0.key.lowercased() != "content-length" }
+        lines.append("headers = {")
+        for (k, v) in headers { lines.append("    " + pyS(k) + ": " + pyS(v) + ",") }
+        lines.append("}")
+        if event.reqBody.isEmpty {
+            lines.append("data = None")
+        } else {
+            lines.append("data = " + pyS(event.reqBody) + ".encode()")
+        }
+        lines.append("req = urllib.request.Request(url, data=data, headers=headers, method=" + pyS(method) + ")")
+        lines.append("with urllib.request.urlopen(req) as r:")
+        lines.append("    print('HTTP', r.status)")
+        lines.append("    print(r.read().decode(errors='replace'))")
+        return lines
+    }
+
+    static func pythonScript(for event: ForensicEvent) -> String {
+        var lines = ["#!/usr/bin/env python3",
+            "# Replay request yang terekam — dibuat oleh Mister Download Manager.",
+            "# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.",
+            "import urllib.request"]
+        lines += pythonLines(for: event)
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Semua request -> satu .sh berisi semua perintah curl.
+    static func combinedSh(events: [ForensicEvent]) -> String {
+        var lines = ["#!/bin/sh",
+            "# Semua request yang terekam — dibuat oleh Mister Download Manager.",
+            "# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.",
+            "# Jalankan: sh semua-request.sh"]
+        for e in events {
+            lines.append("")
+            lines.append("# " + (e.method.isEmpty ? "GET" : e.method.uppercased()) + " " + e.url)
+            lines.append(CurlBuilder.command(for: e))
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Semua request -> satu .php berisi semua replay berurutan.
+    static func combinedPhp(events: [ForensicEvent]) -> String {
+        var lines = ["<?php",
+            "// Semua request yang terekam — dibuat oleh Mister Download Manager.",
+            "// AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik."]
+        for e in events {
+            lines.append("")
+            lines.append("// ===== " + (e.method.isEmpty ? "GET" : e.method.uppercased()) + " " + e.url + " =====")
+            lines += PHPScriptBuilder.bodyLines(for: e)
+            lines.append("echo $response;")
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Semua request -> satu .py, satu fungsi per request.
+    static func combinedPy(events: [ForensicEvent]) -> String {
+        var lines = ["#!/usr/bin/env python3",
+            "# Semua request yang terekam — dibuat oleh Mister Download Manager.",
+            "# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.",
+            "import urllib.request", ""]
+        for (i, e) in events.enumerated() {
+            lines.append("def request_" + String(i + 1) + "():")
+            lines.append("    # " + (e.method.isEmpty ? "GET" : e.method.uppercased()) + " " + e.url)
+            for l in pythonLines(for: e) { lines.append("    " + l) }
+            lines.append("")
+        }
+        lines.append("if __name__ == \"__main__\":")
+        for i in events.indices { lines.append("    request_" + String(i + 1) + "()") }
         return lines.joined(separator: "\n") + "\n"
     }
 }
@@ -693,6 +849,121 @@ enum TokenScriptBuilder {
         lines.append("            print('TOKEN:', parsed[" + pyStr(tokenName) + "])")
         lines.append("    except Exception:")
         lines.append("        pass")
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+/// Script generator lisensi DRM (v1.0.100): replay request server lisensi
+/// yang terekam (curl .sh + PHP + Python, stdlib saja). Yang di-replay
+/// adalah request ASLI yang dikirim player ke server lisensi — challenge
+/// dibuat oleh CDM dan tidak bisa dibuat ulang dari nol, jadi script ini
+/// mengirim ulang challenge yang terekam (dari body request, atau dari
+/// hex event lisensi kalau body-nya kosong). Respons lisensi disimpan ke
+/// license-response.bin — untuk Widevine/FairPlay/PlayReady isinya hanya
+/// bisa dipakai CDM, untuk ClearKey isinya JSON berisi kunci (script
+/// PHP/Python ikut mengurai dan mencetak kuncinya).
+enum DrmScriptBuilder {
+    private static func pyS(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
+    }
+
+    private static func isClearKey(_ drm: ForensicEvent) -> Bool {
+        drm.drmSystem.lowercased().contains("clearkey") || drm.keyInfo.lowercased().contains("clearkey")
+    }
+
+    private static func header(drm: ForensicEvent) -> [String] {
+        var h: [String] = []
+        h.append("Sistem DRM: " + (drm.drmSystem.isEmpty ? (drm.keyInfo.isEmpty ? "?" : drm.keyInfo) : drm.drmSystem))
+        if !drm.drmKids.isEmpty { h.append("KID: " + drm.drmKids.joined(separator: ", ")) }
+        if !drm.hex.isEmpty { h.append("initData/challenge (hex, " + String(drm.hex.count / 2) + " byte): " + drm.hex) }
+        h.append("Challenge dibuat oleh CDM dan tidak bisa dibuat ulang dari nol — script ini mengirim ulang challenge yang terekam.")
+        h.append("Respons lisensi hanya bisa dipakai CDM (Widevine/FairPlay/PlayReady); untuk ClearKey responsnya JSON berisi kunci.")
+        return h
+    }
+
+    /// Challenge yang dikirim ke server lisensi: body request yang
+    /// terekam, atau hex dari event lisensi (kalau body kosong).
+    private static func challenge(license: ForensicEvent, drm: ForensicEvent) -> (text: String, isHex: Bool) {
+        if !license.reqBody.isEmpty { return (license.reqBody, false) }
+        return (drm.hex, true)
+    }
+
+    static func shScript(license: ForensicEvent, drm: ForensicEvent) -> String {
+        var lines: [String] = ["#!/bin/sh"]
+        for h in header(drm: drm) { lines.append("# " + h) }
+        lines.append("# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.")
+        let ch = challenge(license: license, drm: drm)
+        if ch.isHex && !ch.text.isEmpty {
+            lines.append("echo '" + ch.text + "' | xxd -r -p > challenge.bin")
+            lines.append("# challenge.bin = challenge lisensi (dari hex event DRM)")
+        }
+        var cmd = CurlBuilder.command(for: license)
+        if ch.isHex && !ch.text.isEmpty {
+            cmd += " --data-binary @challenge.bin"
+        }
+        lines.append(cmd + " -o license-response.bin")
+        lines.append("echo \"Tersimpan: license-response.bin\"")
+        if isClearKey(drm) {
+            lines.append("python3 -m json.tool license-response.bin | head -40  # ClearKey: responsnya JSON berisi kunci")
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func phpScript(license: ForensicEvent, drm: ForensicEvent) -> String {
+        var lines = PHPScriptBuilder.script(for: license).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var head: [String] = []
+        for h in header(drm: drm) { head.append("// " + h) }
+        lines.insert(contentsOf: head, at: 1)
+        let ch = challenge(license: license, drm: drm)
+        if ch.isHex && !ch.text.isEmpty {
+            if let idx = lines.firstIndex(of: "$response = curl_exec($ch);") {
+                lines.insert("curl_setopt($ch, CURLOPT_POSTFIELDS, hex2bin(" + PHPScriptBuilder.phpStr(ch.text) + "));", at: idx)
+            }
+        }
+        if lines.last == "echo $response;" { lines.removeLast() }
+        lines.append("file_put_contents(\"license-response.bin\", $response);")
+        lines.append("echo \"Tersimpan: license-response.bin\\n\";")
+        if isClearKey(drm) {
+            lines.append("$data = json_decode($response, true);")
+            lines.append("if (is_array($data) && isset($data['keys'])) { foreach ($data['keys'] as $k) { echo \"KID: \" . ($k['kid'] ?? '?') . \" kunci: \" . ($k['k'] ?? '?') . \"\\n\"; } }")
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func pythonScript(license: ForensicEvent, drm: ForensicEvent) -> String {
+        let method = license.method.isEmpty ? "POST" : license.method.uppercased()
+        var lines: [String] = []
+        lines.append("#!/usr/bin/env python3")
+        for h in header(drm: drm) { lines.append("# " + h) }
+        lines.append("# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.")
+        lines.append("import json, urllib.request")
+        lines.append("url = " + pyS(license.url))
+        let headers = license.reqHeaders.sorted(by: { $0.key < $1.key }).filter { $0.key.lowercased() != "host" && $0.key.lowercased() != "content-length" }
+        lines.append("headers = {")
+        for (k, v) in headers { lines.append("    " + pyS(k) + ": " + pyS(v) + ",") }
+        lines.append("}")
+        let ch = challenge(license: license, drm: drm)
+        if ch.isHex && !ch.text.isEmpty {
+            lines.append("data = bytes.fromhex(" + pyS(ch.text) + ")  # challenge lisensi dari event DRM")
+        } else if license.reqBody.isEmpty {
+            lines.append("data = None")
+        } else {
+            lines.append("data = " + pyS(license.reqBody) + ".encode()")
+        }
+        lines.append("req = urllib.request.Request(url, data=data, headers=headers, method=" + pyS(method) + ")")
+        lines.append("with urllib.request.urlopen(req) as r:")
+        lines.append("    body = r.read()")
+        lines.append("    print('HTTP', r.status, len(body), 'byte')")
+        lines.append("    open('license-response.bin', 'wb').write(body)")
+        lines.append("    print('Tersimpan: license-response.bin')")
+        if isClearKey(drm) {
+            lines.append("    try:")
+            lines.append("        parsed = json.loads(body)")
+            lines.append("        for k in parsed.get('keys', []):")
+            lines.append("            print('KID:', k.get('kid'), 'kunci:', k.get('k'))")
+            lines.append("    except Exception:")
+            lines.append("        pass")
+        }
         return lines.joined(separator: "\n") + "\n"
     }
 }
@@ -1111,5 +1382,375 @@ enum CallGraph {
         }
         edges.sort { $0.count > $1.count }
         return CallGraphData(scripts: scripts, endpoints: endpoints, edges: edges)
+    }
+}
+
+/// Data dari string hex ("aabbcc" -> 3 byte). Dipakai challenge.bin di
+/// bundle DRM (event.hex adalah hex string).
+extension Data {
+    init?(hexString: String) {
+        let h = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard h.count % 2 == 0 else { return nil }
+        var data = Data(capacity: h.count / 2)
+        var idx = h.startIndex
+        while idx < h.endIndex {
+            let next = h.index(idx, offsetBy: 2)
+            guard let byte = UInt8(h[idx..<next], radix: 16) else { return nil }
+            data.append(byte)
+            idx = next
+        }
+        self = data
+    }
+}
+
+/// ZIP writer minimal (stored entries, tanpa kompresi) — untuk bundle
+/// bukti DRM. Format ZIP standar (local header + central directory +
+/// EOCD), bisa dibuka di Files/macOS/Windows. CRC32 dihitung manual.
+enum ZipBuilder {
+    private static func crcTable() -> [UInt32] {
+        var table = [UInt32](repeating: 0, count: 256)
+        for n in 0..<256 {
+            var c = UInt32(n)
+            for _ in 0..<8 { c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1 }
+            table[n] = c
+        }
+        return table
+    }
+
+    static func crc32(_ data: Data) -> UInt32 {
+        let table = crcTable()
+        var crc: UInt32 = 0xFFFFFFFF
+        for byte in data { crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8) }
+        return crc ^ 0xFFFFFFFF
+    }
+
+    static func zip(files: [(name: String, data: Data)]) -> Data {
+        var out = Data()
+        var central = Data()
+        func le16(_ v: UInt16, into d: inout Data) {
+            d.append(UInt8(v & 0xFF)); d.append(UInt8((v >> 8) & 0xFF))
+        }
+        func le32(_ v: UInt32, into d: inout Data) {
+            d.append(UInt8(v & 0xFF)); d.append(UInt8((v >> 8) & 0xFF)); d.append(UInt8((v >> 16) & 0xFF)); d.append(UInt8((v >> 24) & 0xFF))
+        }
+        for f in files {
+            let nameData = Data(f.name.utf8)
+            let crc = crc32(f.data)
+            let offset = UInt32(out.count)
+            le32(0x04034b50, into: &out)
+            le16(20, into: &out)
+            le16(0x0800, into: &out)
+            le16(0, into: &out)
+            le16(0, into: &out)
+            le16(0, into: &out)
+            le32(crc, into: &out)
+            le32(UInt32(f.data.count), into: &out)
+            le32(UInt32(f.data.count), into: &out)
+            le16(UInt16(nameData.count), into: &out)
+            le16(0, into: &out)
+            out.append(nameData)
+            out.append(f.data)
+            le32(0x02014b50, into: &central)
+            le16(20, into: &central)
+            le16(20, into: &central)
+            le16(0x0800, into: &central)
+            le16(0, into: &central)
+            le16(0, into: &central)
+            le16(0, into: &central)
+            le32(crc, into: &central)
+            le32(UInt32(f.data.count), into: &central)
+            le32(UInt32(f.data.count), into: &central)
+            le16(UInt16(nameData.count), into: &central)
+            le16(0, into: &central)
+            le16(0, into: &central)
+            le16(0, into: &central)
+            le16(0, into: &central)
+            le32(0, into: &central)
+            le32(offset, into: &central)
+            central.append(nameData)
+        }
+        let cdOffset = UInt32(out.count)
+        out.append(central)
+        let cdSize = UInt32(central.count)
+        le32(0x06054b50, into: &out)
+        le16(0, into: &out)
+        le16(0, into: &out)
+        le16(UInt16(files.count), into: &out)
+        le16(UInt16(files.count), into: &out)
+        le32(cdSize, into: &out)
+        le32(cdOffset, into: &out)
+        le16(0, into: &out)
+        return out
+    }
+}
+
+/// Config player dari data DRM yang terekam (v1.0.100, item 19):
+/// Shaka Player (JSON) + dash.js (JS snippet).
+enum PlayerConfigBuilder {
+    static func shakaConfig(hostEvents: [ForensicEvent]) -> String {
+        var servers: [String: String] = [:]
+        var clearKeys: [String: String] = [:]
+        for e in hostEvents where e.kind == .request && e.drmLicense {
+            let u = e.url.lowercased()
+            if u.contains("playready") { servers["com.microsoft.playready"] = e.url }
+            else if u.contains("fairplay") || u.contains("fps") { servers["com.apple.fps"] = e.url }
+            else { servers["com.widevine.alpha"] = e.url }
+        }
+        for e in hostEvents where e.kind == .drm && e.algo == "clearkey-key" {
+            let hex = WebForensics.hexFromBase64URL(e.hex)
+            if let kid = e.drmKids.first, !hex.isEmpty { clearKeys[kid] = hex }
+        }
+        var drm: [String: Any] = ["servers": servers]
+        if !clearKeys.isEmpty { drm["clearKeys"] = clearKeys }
+        let obj: [String: Any] = ["drm": drm]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else { return "{}" }
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    static func dashjsConfig(hostEvents: [ForensicEvent]) -> String {
+        var lines = ["// Config dash.js — dibuat oleh Mister Download Manager dari rekaman forensik.",
+            "player.setProtectionData({"]
+        var entries: [String] = []
+        for e in hostEvents where e.kind == .request && e.drmLicense {
+            let u = e.url.lowercased()
+            let sys = u.contains("playready") ? "com.microsoft.playready" : (u.contains("fairplay") || u.contains("fps")) ? "com.apple.fps" : "com.widevine.alpha"
+            entries.append("  \"" + sys + "\": { \"serverURL\": \"" + e.url + "\" }")
+        }
+        if let cert = hostEvents.first(where: { $0.kind == .drm && $0.algo == "cert" }) {
+            entries.append("  \"com.apple.fps\": { \"serverURL\": \"\", \"certificateURL\": \"" + cert.url + "\" }")
+        }
+        lines += entries
+        lines.append("});")
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+
+// MARK: - 12. Laporan DRM (.pdf) (v1.0.100, item 35)
+
+/// Laporan DRM satu halaman per situs: diagnosis, ringkasan, KID, pssh
+/// tersimpan, dan satu baris per event DRM — dibuat dengan
+/// UIGraphicsPDFRenderer (tanpa library luar).
+enum DrmReportBuilder {
+    static func pdf(hostEvents: [ForensicEvent], host: String) -> Data {
+        let page = CGRect(x: 0, y: 0, width: 595.2, height: 841.8)
+        let renderer = UIGraphicsPDFRenderer(bounds: page)
+        let titleFont = UIFont.boldSystemFont(ofSize: 16)
+        let headFont = UIFont.boldSystemFont(ofSize: 12)
+        let bodyFont = UIFont.systemFont(ofSize: 10)
+        let smallFont = UIFont.systemFont(ofSize: 9)
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        let stamp = f.string(from: Date())
+        let diag = WebForensics.diagnoseDRM(hostEvents: hostEvents)
+        let drm = hostEvents.filter { $0.kind == .drm }
+        let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense }
+        let systems = Array(Set(drm.map { $0.drmSystem }.filter { !$0.isEmpty })).sorted()
+        let kids = Array(Set(drm.flatMap { $0.drmKids })).sorted()
+        let db = WebForensics.loadDrmPssh()[host] ?? [:]
+        return renderer.pdfData { ctx in
+            var y: CGFloat = 40
+            func newPageIfNeeded(_ needed: CGFloat) {
+                if y + needed > 780 { ctx.beginPage(); y = 40 }
+            }
+            func draw(_ text: String, font: UIFont, indent: CGFloat = 40) {
+                let maxWidth = page.width - indent - 40
+                var line = ""
+                for word in text.split(separator: " ", omittingEmptySubsequences: false) {
+                    let test = line.isEmpty ? String(word) : line + " " + word
+                    let w = (test as NSString).size(withAttributes: [.font: font]).width
+                    if w > maxWidth && !line.isEmpty {
+                        newPageIfNeeded(font.lineHeight + 2)
+                        (line as NSString).draw(at: CGPoint(x: indent, y: y), withAttributes: [.font: font])
+                        y += font.lineHeight + 2
+                        line = String(word)
+                    } else { line = test }
+                }
+                if !line.isEmpty {
+                    newPageIfNeeded(font.lineHeight + 2)
+                    (line as NSString).draw(at: CGPoint(x: indent, y: y), withAttributes: [.font: font])
+                    y += font.lineHeight + 2
+                }
+            }
+            ctx.beginPage()
+            draw("Laporan DRM — " + host, font: titleFont)
+            draw("Diekspor " + stamp + " · Mister Download Manager", font: smallFont)
+            y += 8
+            draw("Diagnosis", font: headFont)
+            for d in diag { draw(d.level.uppercased() + ": " + d.text, font: bodyFont) }
+            y += 6
+            draw("Ringkasan", font: headFont)
+            draw("Event DRM: \(drm.count) · request lisensi: \(licReqs.count) · sistem: \(systems.isEmpty ? "—" : systems.joined(separator: ", "))", font: bodyFont)
+            if !kids.isEmpty { draw("KID: " + kids.joined(separator: ", "), font: bodyFont) }
+            if !db.isEmpty {
+                y += 6
+                draw("PSSH tersimpan (\(db.count))", font: headFont)
+                for (kid, entry) in db.sorted(by: { $0.key < $1.key }) {
+                    draw(kid + " · " + entry.system + " · " + String(entry.hex.prefix(64)), font: smallFont)
+                }
+            }
+            y += 6
+            draw("Event DRM (\(drm.count))", font: headFont)
+            let tf = DateFormatter()
+            tf.dateFormat = "HH:mm:ss"
+            for e in drm.sorted(by: { $0.time < $1.time }) {
+                let first = String(e.message.split(separator: "\n").first ?? "")
+                draw(tf.string(from: e.time) + " · " + e.algo + " · " + first, font: smallFont)
+            }
+        }
+    }
+}
+
+// MARK: - 13. Analisis header keamanan (v1.0.100, item 42)
+
+/// Nilai header keamanan dari SATU respons: CSP, HSTS, X-Frame-Options,
+/// X-Content-Type-Options, Referrer-Policy, Permissions-Policy.
+/// Skor maksimal 100 — ini penilaian header respons request tersebut,
+/// bukan audit penuh situs.
+enum SecurityHeaders {
+    struct Check {
+        var name: String
+        var present: Bool
+        var value: String
+        var note: String
+        var points: Int
+    }
+
+    static func analyze(_ headers: [String: String]) -> (checks: [Check], score: Int, max: Int) {
+        func get(_ name: String) -> String? {
+            headers.first(where: { $0.key.lowercased() == name.lowercased() })?.value
+        }
+        var checks: [Check] = []
+        if let v = get("content-security-policy") {
+            let loose = v.lowercased().contains("unsafe-inline") || v.lowercased().contains("unsafe-eval")
+            checks.append(Check(name: "Content-Security-Policy", present: true, value: v,
+                                note: loose ? "ada, tapi longgar (mengizinkan inline/eval) — batasi lagi" : "ada — membatasi skrip/gaya yang boleh jalan",
+                                points: 25))
+        } else {
+            checks.append(Check(name: "Content-Security-Policy", present: false, value: "",
+                                note: "tidak ada — halaman rentan XSS/injeksi skrip", points: 0))
+        }
+        if let v = get("strict-transport-security") {
+            checks.append(Check(name: "Strict-Transport-Security", present: true, value: v,
+                                note: "ada — browser dipaksa HTTPS, aman dari downgrade", points: 20))
+        } else {
+            checks.append(Check(name: "Strict-Transport-Security", present: false, value: "",
+                                note: "tidak ada — tambah header HSTS di server", points: 0))
+        }
+        if let v = get("x-frame-options") {
+            checks.append(Check(name: "X-Frame-Options", present: true, value: v,
+                                note: "ada (" + v + ") — halaman tidak bisa di-frame situs lain", points: 15))
+        } else {
+            checks.append(Check(name: "X-Frame-Options", present: false, value: "",
+                                note: "tidak ada — halaman bisa di-frame (clickjacking)", points: 0))
+        }
+        if let v = get("x-content-type-options") {
+            checks.append(Check(name: "X-Content-Type-Options", present: true, value: v,
+                                note: "ada — browser tidak menebak tipe konten (anti MIME-sniffing)", points: 15))
+        } else {
+            checks.append(Check(name: "X-Content-Type-Options", present: false, value: "",
+                                note: "tidak ada — set ke nosniff", points: 0))
+        }
+        if let v = get("referrer-policy") {
+            checks.append(Check(name: "Referrer-Policy", present: true, value: v,
+                                note: "ada (" + v + ") — mengontrol info referrer yang bocor", points: 10))
+        } else {
+            checks.append(Check(name: "Referrer-Policy", present: false, value: "",
+                                note: "tidak ada — referrer penuh bisa bocor ke situs lain", points: 0))
+        }
+        if let v = get("permissions-policy") {
+            checks.append(Check(name: "Permissions-Policy", present: true, value: v,
+                                note: "ada — membatasi API sensitif (kamera/mik/lokasi)", points: 15))
+        } else {
+            checks.append(Check(name: "Permissions-Policy", present: false, value: "",
+                                note: "tidak ada — API sensitif tidak dibatasi", points: 0))
+        }
+        let score = checks.reduce(0) { $0 + $1.points }
+        return (checks, score, 100)
+    }
+}
+
+// MARK: - 14. Ekspor Insomnia & Burp (v1.0.100, item 43)
+
+/// Koleksi Insomnia (format ekspor v4): satu workspace + satu grup
+/// request per situs + satu request per request yang terekam.
+enum InsomniaBuilder {
+    static func export(events: [ForensicEvent], host: String) -> String {
+        var requests: [[String: Any]] = []
+        let reqs = events.filter { $0.kind == .request }
+        for (i, e) in reqs.enumerated() {
+            var headers: [[String: Any]] = []
+            for (k, v) in e.reqHeaders.sorted(by: { $0.key < $1.key }) {
+                headers.append(["name": k, "value": v])
+            }
+            var req: [String: Any] = [
+                "_id": "req_" + String(i),
+                "_type": "request",
+                "parentId": "grp_mdm",
+                "name": e.method.uppercased() + " " + (URL(string: e.url)?.path ?? e.url),
+                "method": e.method.uppercased(),
+                "url": e.url,
+                "headers": headers
+            ]
+            if !e.reqBody.isEmpty {
+                req["body"] = ["mimeType": "application/json", "text": e.reqBody]
+            }
+            requests.append(req)
+        }
+        let doc: [String: Any] = [
+            "_type": "export",
+            "__export_format": 4,
+            "__export_date": ISO8601DateFormatter().string(from: Date()),
+            "resources": [
+                ["_id": "wrk_mdm", "_type": "workspace", "name": "MDM Forensics — " + host],
+                ["_id": "grp_mdm", "_type": "request_group", "parentId": "wrk_mdm", "name": host]
+            ] + requests
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) else { return "{}" }
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+}
+
+/// State file Burp Suite (XML): satu item per request, dengan request dan
+/// respons mentah dalam base64 — bisa dibuka lewat Import di Burp.
+enum BurpBuilder {
+    static func export(events: [ForensicEvent], host: String) -> String {
+        var xml = "<?xml version=\"1.0\"?>\n<items>\n"
+        for e in events.filter({ $0.kind == .request }) {
+            guard let url = URL(string: e.url), let uhost = url.host else { continue }
+            let path = url.path + (url.query.map { "?" + $0 } ?? "")
+            var rawReq = e.method.uppercased() + " " + path + " HTTP/1.1\r\nHost: " + uhost + "\r\n"
+            for (k, v) in e.reqHeaders.sorted(by: { $0.key < $1.key }) { rawReq += k + ": " + v + "\r\n" }
+            rawReq += "\r\n" + e.reqBody
+            var rawResp = "HTTP/1.1 " + String(e.status) + "\r\n"
+            for (k, v) in e.resHeaders.sorted(by: { $0.key < $1.key }) { rawResp += k + ": " + v + "\r\n" }
+            rawResp += "\r\n" + e.resBody
+            let reqB64 = Data(rawReq.utf8).base64EncodedString()
+            let respB64 = Data(rawResp.utf8).base64EncodedString()
+            let port = url.port ?? ((url.scheme == "https") ? 443 : 80)
+            xml += "<item><time>" + ISO8601DateFormatter().string(from: e.time) + "</time>"
+            xml += "<url>" + escXml(e.url) + "</url>"
+            xml += "<host ip=\"" + escXml(uhost) + "\">" + escXml(uhost) + "</host>"
+            xml += "<port>" + String(port) + "</port>"
+            xml += "<protocol>" + escXml(url.scheme ?? "https") + "</protocol>"
+            xml += "<method>" + escXml(e.method.uppercased()) + "</method>"
+            xml += "<path>" + escXml(path) + "</path>"
+            xml += "<extension>" + escXml(url.pathExtension) + "</extension>"
+            xml += "<request base64=\"true\">" + reqB64 + "</request>"
+            xml += "<status>" + String(e.status) + "</status>"
+            xml += "<responselength>" + String(e.resBody.utf8.count) + "</responselength>"
+            xml += "<mimetype>" + escXml(e.mimeType) + "</mimetype>"
+            xml += "<response base64=\"true\">" + respB64 + "</response>"
+            xml += "<comment></comment></item>\n"
+        }
+        xml += "</items>\n"
+        return xml
+    }
+
+    private static func escXml(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

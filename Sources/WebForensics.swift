@@ -36,7 +36,7 @@ import Foundation
 // MARK: - Models
 
 enum ForensicEventKind: String, Codable {
-    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept, webrtc, sw, idb, perf
+    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept, webrtc, sw, idb, perf, drm
 }
 
 struct TokenFinding: Identifiable, Codable {
@@ -54,6 +54,9 @@ struct M3U8Info: Codable {
     var segments: Int
     var tokenParams: [String]
     var isMaster: Bool
+    var drm: String = ""
+    var drmKeyURI: String = ""
+    var drmKeyIV: String = ""
 }
 
 /// One performance / waterfall snapshot (v1.0.99): navigation timing +
@@ -214,7 +217,17 @@ struct ForensicEvent: Identifiable, Codable {
     var isGraphQL: Bool = false
     var gqlOperation: String = ""
     var isMedia: Bool = false
+    var drmKids: [String] = []
+    var drmSystem: String = ""
+    var drmSession: String = ""
+    var drmLicense: Bool = false
+    var challengeProto: String = ""
+    var frame: String = ""
+    var videoState: String = ""
+    var frame: String = ""
+    var videoState: String = ""
     var perf: PerfSnapshot?
+    var screenshot: String = ""
 }
 
 // MARK: - Hook script
@@ -228,8 +241,44 @@ enum WebForensics {
       if (window.__mdmForensicsInstalled) return;
       window.__mdmForensicsInstalled = true;
       var NL = String.fromCharCode(10);
+      function videoStateStr() {
+        try {
+          var v = document.querySelector('video');
+          if (!v) return '';
+          var w = v.videoWidth || 0;
+          var h = v.videoHeight || 0;
+          var t = 0; try { t = v.currentTime || 0; } catch (e) {}
+          var d = 0; try { d = v.duration || 0; } catch (e2) {}
+          var paused = true; try { paused = !!v.paused; } catch (e3) {}
+          var rs = 0; try { rs = v.readyState || 0; } catch (e4) {}
+          return 't=' + (Math.round(t * 10) / 10) + '/' + Math.round(d) + 's ' + (paused ? 'jeda' : 'jalan') + ' ' + w + 'x' + h + ' rs' + rs;
+        } catch (e) { return ''; }
+      }
+      function mdmShowDrmBanner() {
+        try {
+          if (window.__mdmDrmBannerShown || !document.body) return;
+          window.__mdmDrmBannerShown = true;
+          var b = document.createElement('div');
+          b.setAttribute('data-mdm-drm-banner', '1');
+          b.style.cssText = 'position:fixed;top:8px;right:8px;z-index:2147483647;background:#7c3aed;color:#fff;font:600 12px/1.4 -apple-system,sans-serif;padding:6px 10px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,0.3);max-width:220px;';
+          b.textContent = 'DRM terdeteksi — rekaman forensik aktif';
+          var x = document.createElement('span');
+          x.textContent = ' ✕';
+          x.style.cssText = 'cursor:pointer;margin-left:6px;';
+          x.addEventListener('click', function() { try { b.remove(); } catch (e) {} });
+          b.appendChild(x);
+          document.body.appendChild(b);
+        } catch (e) {}
+      }
       function post(msg) {
-        try { window.webkit.messageHandlers.mdmDevTools.postMessage(msg); } catch (e) {}
+        try {
+          if (msg && msg.type === 'drm') {
+            msg.frame = (window === window.top) ? '' : location.href;
+            msg.videoState = videoStateStr();
+            if (on()) mdmShowDrmBanner();
+          }
+          window.webkit.messageHandlers.mdmDevTools.postMessage(msg);
+        } catch (e) {}
       }
       function on() { return window.__mdmForensicsOn === true; }
       function stackOf() {
@@ -356,6 +405,61 @@ enum WebForensics {
         resolveXHRBreakpoint(id, action, newUrl, changedHeaders, newBody);
       };
       var origFetch = window.fetch;
+      // ---- Protobuf summary (v1.0.100, item 3): ringkasan struktur field
+      // dari body request biner (challenge lisensi Widevine = SignedMessage
+      // protobuf). Hanya ringkasan — nilai mentah panjang tidak ikut.
+      function mdmProtoSummary(buf) {
+        try {
+          var b = new Uint8Array(buf);
+          if (b.length < 4 || b.length > 65536) return '';
+          var out = [];
+          var pos = 0;
+          var fields = 0;
+          while (pos < b.length && fields < 20) {
+            var tag = b[pos++];
+            if (tag === 0) return '';
+            var num = tag >> 3;
+            var wire = tag & 7;
+            if (num === 0 || num > 536870911) return '';
+            if (wire === 0) {
+              var v = 0; var shift = 0; var ok = false;
+              while (pos < b.length && shift < 64) {
+                var by = b[pos++];
+                v = v + (by & 127) * Math.pow(2, shift);
+                shift += 7;
+                if ((by & 128) === 0) { ok = true; break; }
+              }
+              if (!ok) return '';
+              out.push('f' + num + ' varint=' + v);
+            } else if (wire === 2) {
+              var len = 0; var sh2 = 0; var ok2 = false;
+              while (pos < b.length && sh2 < 32) {
+                var by2 = b[pos++];
+                len = len + (by2 & 127) * Math.pow(2, sh2);
+                sh2 += 7;
+                if ((by2 & 128) === 0) { ok2 = true; break; }
+              }
+              if (!ok2 || pos + len > b.length) return '';
+              var slice = b.slice(pos, pos + len);
+              var sub = '';
+              if (len >= 4 && len <= 1024) { sub = mdmProtoSummary(slice.buffer); }
+              out.push('f' + num + ' bytes ' + len + 'B' + (sub ? ' {' + sub + '}' : (len <= 16 ? ' hex=' + hexOf(slice.buffer) : '')));
+              pos += len;
+            } else if (wire === 5) {
+              if (pos + 4 > b.length) return '';
+              out.push('f' + num + ' fixed32');
+              pos += 4;
+            } else if (wire === 1) {
+              if (pos + 8 > b.length) return '';
+              out.push('f' + num + ' fixed64');
+              pos += 8;
+            } else { return ''; }
+            fields++;
+          }
+          if (pos !== b.length || fields === 0) return '';
+          return out.join('; ');
+        } catch (e) { return ''; }
+      }
       function mdmDoFetch(origArgs, url, method, headers, body, stk, replaceResp) {
         var args = origArgs;
         if (!args) {
@@ -365,6 +469,8 @@ enum WebForensics {
           args = [url, init];
         }
         var dispBody = (typeof body === 'string') ? String(body).slice(0, 4000) : (body ? '[binary]' : '');
+        var protoSum = '';
+        try { if (body && typeof body !== 'string') protoSum = mdmProtoSummary(body); } catch (e9) {}
         var start = performance.now();
         return origFetch.apply(window, args).then(function(res) {
           var h = {};
@@ -376,7 +482,7 @@ enum WebForensics {
           function send(status, b) {
             if (done) return; done = true;
             if (!on()) return;
-            post({kind: 'forensic', type: 'request', method: method, url: String(url), status: status, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, resHeaders: h, resBody: b || '', mime: mime, stack: stk, finalURL: (res.url || String(url)), redirected: !!res.redirected});
+            post({kind: 'forensic', type: 'request', method: method, url: String(url), status: status, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, challengeProto: protoSum, resHeaders: h, resBody: b || '', mime: mime, stack: stk, finalURL: (res.url || String(url)), redirected: !!res.redirected});
           }
           if (replaceResp !== undefined && replaceResp !== null) {
             send(res.status, String(replaceResp).slice(0, 20000));
@@ -391,7 +497,7 @@ enum WebForensics {
           setTimeout(function() { send(res.status, ''); }, 2000);
           return res;
         }).catch(function(err) {
-          if (on()) post({kind: 'forensic', type: 'request', method: method, url: String(url), status: 0, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, resHeaders: {}, resBody: '', mime: '', stack: stk, finalURL: String(url), redirected: false});
+          if (on()) post({kind: 'forensic', type: 'request', method: method, url: String(url), status: 0, duration: Math.round(performance.now() - start), reqHeaders: headers, reqBody: dispBody, challengeProto: protoSum, resHeaders: {}, resBody: '', mime: '', stack: stk, finalURL: String(url), redirected: false});
           throw err;
         });
       }
@@ -430,6 +536,24 @@ enum WebForensics {
         }
         return mdmDoFetch(arguments, url, method, reqHeaders, origBody, stk, null);
       };
+      // ---- Ambil kunci AES-128 HLS (v1.0.100, item 7): dipanggil native
+      // saat playlist AES-128 terdeteksi. Pakai fetch ASLI (bukan wrapper)
+      // supaya tidak double-post; hasilnya dicatat sebagai event DRM.
+      window.__mdmForensicsFetchAESKey = function(uri) {
+        try {
+          return origFetch(uri, { credentials: 'include' }).then(function(r) {
+            return r.arrayBuffer();
+          }).then(function(buf) {
+            var hex = hexOf(buf);
+            var b64 = b64Of(buf);
+            post({kind: 'forensic', type: 'drm', url: String(uri), algo: 'aes128-key', message: 'Kunci AES-128 HLS dari ' + uri + ' (' + buf.byteLength + ' byte) — kunci segmen ini BISA dilihat (bukan CDM): hex ' + hex, hex: hex, key: b64});
+            return hex;
+          }).catch(function(e) {
+            post({kind: 'forensic', type: 'drm', url: String(uri), algo: 'aes128-key', message: 'Gagal mengambil kunci AES-128 dari ' + uri + ': ' + (e && e.message ? e.message : e)});
+            return '';
+          });
+        } catch (e) { return Promise.resolve(''); }
+      };
       var origOpen = XMLHttpRequest.prototype.open;
       var origSend = XMLHttpRequest.prototype.send;
       var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
@@ -448,6 +572,8 @@ enum WebForensics {
         var start = performance.now();
         var reqBody = '';
         try { reqBody = (typeof body === 'string') ? body.slice(0, 4000) : (body ? '[binary]' : ''); } catch (e) {}
+        var protoSum = '';
+        try { if (body && typeof body !== 'string') protoSum = mdmProtoSummary(body); } catch (e9) {}
         function done() {
           var resHeaders = {};
           try {
@@ -462,7 +588,7 @@ enum WebForensics {
           var mime = '';
           try { mime = xhr.getResponseHeader('Content-Type') || ''; } catch (e4) {}
           if (!on()) return;
-          post({kind: 'forensic', type: 'request', method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mdmFReqHeaders || {}, reqBody: reqBody, resHeaders: resHeaders, resBody: resBody, mime: mime, stack: stk, finalURL: (xhr.responseURL || String(xhr.__mdmFURL || '')), redirected: !!(xhr.responseURL && xhr.responseURL !== String(xhr.__mdmFURL || ''))});
+          post({kind: 'forensic', type: 'request', method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mdmFReqHeaders || {}, reqBody: reqBody, challengeProto: protoSum, resHeaders: resHeaders, resBody: resBody, mime: mime, stack: stk, finalURL: (xhr.responseURL || String(xhr.__mdmFURL || '')), redirected: !!(xhr.responseURL && xhr.responseURL !== String(xhr.__mdmFURL || ''))});
         }
         xhr.addEventListener('load', done);
         xhr.addEventListener('error', done);
@@ -803,6 +929,419 @@ enum WebForensics {
           });
         } catch (e3) {}
       }
+      // ---- DRM / Encrypted Media (v1.0.100): catat kalau halaman memakai
+      // Widevine / FairPlay / PlayReady / ClearKey. Yang tercatat: sistem
+      // DRM-nya, konfigurasi yang diminta (codec + robustness L1/L3),
+      // apakah akses diberikan, initData yang DIURAI (pssh -> system ID +
+      // KID terbaca, keyids JSON, sinf FairPlay), permintaan lisensi +
+      // request server lisensi yang tertaut, status kunci, dan HDCP.
+      // Kunci konten TIDAK PERNAH terlihat — kunci itu hidup di dalam CDM
+      // (black box) dan respons lisensi hanya diteruskan ke CDM, bukan
+      // dibaca. PENGECUALIAN: ClearKey — lisensinya JSON berisi kunci,
+      // jadi kunci + KID-nya memang bisa dicatat.
+      var drmSessionSeq = 0;
+      function drmName(ks) {
+        if (!ks) return '';
+        if (ks.indexOf('widevine') !== -1) return 'Widevine';
+        if (ks.indexOf('fps') !== -1) return 'FairPlay';
+        if (ks.indexOf('playready') !== -1) return 'PlayReady';
+        if (ks.indexOf('clearkey') !== -1) return 'ClearKey';
+        return ks;
+      }
+      function drmRobustLabel(r) {
+        if (!r) return '';
+        if (r === 'HW_SECURE_ALL' || r === 'HW_SECURE_CRYPTO' || r === 'HW_SECURE_DECODE') return r + ' (L1 hardware)';
+        if (r === 'SW_SECURE_CRYPTO' || r === 'SW_SECURE_DECODE') return r + ' (L3 software)';
+        return r;
+      }
+      function drmCfgSummary(cfgs) {
+        try {
+          if (!cfgs || !cfgs.length) return '';
+          var c = cfgs[0];
+          var parts = [];
+          if (c.videoCapabilities && c.videoCapabilities.length) {
+            var v = c.videoCapabilities[0];
+            parts.push('video ' + (v.contentType || ''));
+            if (v.robustness) parts.push('robustness ' + drmRobustLabel(v.robustness));
+          }
+          if (c.audioCapabilities && c.audioCapabilities.length) {
+            var a = c.audioCapabilities[0];
+            parts.push('audio ' + (a.contentType || ''));
+            if (a.robustness) parts.push('robustness audio ' + drmRobustLabel(a.robustness));
+          }
+          if (c.sessionTypes) parts.push('sesi ' + c.sessionTypes.join(', '));
+          if (c.persistentState) parts.push('persistent ' + c.persistentState);
+          return parts.join(' · ');
+        } catch (e) { return ''; }
+      }
+      function uuidOf(b, off) {
+        try {
+          var h = '';
+          for (var i = 0; i < 16; i++) { var x = b[off + i].toString(16); h += (x.length === 1 ? '0' + x : x); }
+          return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20, 32);
+        } catch (e) { return ''; }
+      }
+      function drmSystemFromUUID(uuid) {
+        if (uuid === 'edef8ba9-79d6-4ace-a3c8-27dcd51d21ed') return 'Widevine';
+        if (uuid === '9a04f079-9840-4286-ab92-e65be0885f95') return 'PlayReady';
+        if (uuid === '1077efec-c0b2-4d02-ace3-3c1e52e2fb4b') return 'Common (cenc)';
+        if (uuid === 'f239e769-efa3-4850-9c16-a903c6932efb') return 'Adobe Primetime';
+        return uuid;
+      }
+      // Urai initData jadi {system, kids[], note}. Tangani: pssh box
+      // (cenc), JSON {"kids":[...]} (keyids / ClearKey), sinf (FairPlay
+      // lama), dan 16 byte mentah (webm KID).
+      function parseInitData(initDataType, initData) {
+        var out = { system: '', kids: [], note: '' };
+        try {
+          if (!initData) return out;
+          var b = new Uint8Array(initData);
+          if (initDataType === 'keyids') {
+            var txt = '';
+            try { txt = new TextDecoder().decode(b); } catch (e) {}
+            var obj = JSON.parse(txt);
+            if (obj && obj.kids) { for (var i = 0; i < obj.kids.length; i++) out.kids.push(String(obj.kids[i])); }
+            out.note = 'keyids JSON (' + out.kids.length + ' KID)';
+            return out;
+          }
+          if (initDataType === 'sinf' || initDataType === 'fairplay') {
+            out.system = 'FairPlay';
+            out.note = 'sinf (FairPlay) — key URI ada di dalam box, lihat hex';
+            return out;
+          }
+          if (b.length === 16 && (initDataType === 'webm' || initDataType === 'cenc')) {
+            out.kids.push(uuidOf(b, 0));
+            out.note = 'KID mentah 16 byte';
+            return out;
+          }
+          if (b.length >= 32) {
+            var tag = String.fromCharCode(b[4], b[5], b[6], b[7]);
+            if (tag === 'pssh') {
+              var ver = b[8];
+              var sys = uuidOf(b, 12);
+              out.system = drmSystemFromUUID(sys);
+              var off = 28;
+              if (ver >= 1) {
+                var count = (b[off] << 24) | (b[off + 1] << 16) | (b[off + 2] << 8) | b[off + 3];
+                off += 4;
+                for (var k = 0; k < count && off + 16 <= b.length; k++) { out.kids.push(uuidOf(b, off)); off += 16; }
+              }
+              out.note = 'pssh v' + ver + ' · ' + out.system + ' · ' + out.kids.length + ' KID';
+              return out;
+            }
+          }
+          out.note = 'initData ' + b.length + ' byte (format tidak dikenali, lihat hex)';
+        } catch (e) {}
+        return out;
+      }
+      function hookEME() {
+        try {
+          if (window.__mdmFEMEHooked) return;
+          window.__mdmFEMEHooked = true;
+          if (navigator && typeof navigator.requestMediaKeySystemAccess === 'function') {
+            var origRMSA = navigator.requestMediaKeySystemAccess.bind(navigator);
+            navigator.requestMediaKeySystemAccess = function(ks, cfgs) {
+              if (window.__mdmDRMProbe) { return origRMSA(ks, cfgs); }
+              var short = drmName(ks);
+              var cfg = drmCfgSummary(cfgs);
+              var p;
+              try { p = origRMSA(ks, cfgs); } catch (e) {
+                if (on()) post({kind: 'forensic', type: 'drm', url: location.href, message: short + ' · requestMediaKeySystemAccess · DITOLAK sinkron' + (cfg ? ' (' + cfg + ')' : ''), key: ks, algo: 'keysystem', stack: stackOf()});
+                throw e;
+              }
+              if (p && typeof p.then === 'function') {
+                p.then(function(access) {
+                  if (on()) post({kind: 'forensic', type: 'drm', url: location.href, message: short + ' · requestMediaKeySystemAccess · akses DIBERIKAN' + (cfg ? ' (' + cfg + ')' : ''), key: ks, algo: 'keysystem', stack: stackOf()});
+                  try {
+                    if (access && access.createMediaKeys) {
+                      var origCMK = access.createMediaKeys.bind(access);
+                      access.createMediaKeys = function() {
+                        var mp = origCMK();
+                        if (mp && typeof mp.then === 'function') { mp.then(function(mk) { try { mk.__mdmKeySystem = ks; } catch (e2) {} }); }
+                        return mp;
+                      };
+                    }
+                  } catch (e3) {}
+                }, function(err) {
+                  if (on()) post({kind: 'forensic', type: 'drm', url: location.href, message: short + ' · requestMediaKeySystemAccess · akses DITOLAK (' + (err && err.name ? err.name : 'error') + ')' + (cfg ? ' · ' + cfg : ''), key: ks, algo: 'keysystem', stack: stackOf()});
+                });
+              }
+              return p;
+            };
+          }
+          if (window.MediaKeys && MediaKeys.prototype) {
+            if (MediaKeys.prototype.createSession) {
+              var origCreateSession = MediaKeys.prototype.createSession;
+              MediaKeys.prototype.createSession = function() {
+                var sess = origCreateSession.apply(this, arguments);
+                try {
+                  var ks = this.__mdmKeySystem || '';
+                  drmSessionSeq += 1;
+                  var sid = 's' + drmSessionSeq;
+                  try { sess.__mdmKeySystem = ks; sess.__mdmSessionId = sid; } catch (e) {}
+                  sess.addEventListener('message', function(ev) {
+                    if (!on()) return;
+                    var hx = '';
+                    try { hx = hexOf(ev.message).slice(0, 8192); } catch (e2) {}
+                    post({kind: 'forensic', type: 'drm', url: location.href, message: drmName(ks) + ' · permintaan lisensi (' + (ev.messageType || '?') + ') · ' + (ev.message ? ev.message.byteLength : 0) + ' byte — URL server lisensi ada di request fetch/XHR setelah event ini', key: ks, algo: 'license', hex: hx, session: sid, stack: stackOf()});
+                  });
+                  sess.addEventListener('keystatuseschange', function() {
+                    if (!on()) return;
+                    var parts = [];
+                    try {
+                      sess.keyStatuses.forEach(function(status, keyId) {
+                        var k = '';
+                        try { k = hexOf(keyId).slice(0, 16); } catch (e2) {}
+                        parts.push(status + (k ? ':' + k : ''));
+                      });
+                    } catch (e2) {}
+                    post({kind: 'forensic', type: 'drm', url: location.href, message: drmName(ks) + ' · status kunci: ' + (parts.join(', ') || 'tidak ada'), key: ks, algo: 'keystatus', session: sid, stack: stackOf()});
+                  });
+                } catch (e2) {}
+                return sess;
+              };
+            }
+            if (MediaKeys.prototype.getStatusForPolicy) {
+              var origGSP = MediaKeys.prototype.getStatusForPolicy;
+              MediaKeys.prototype.getStatusForPolicy = function(policy) {
+                var ks = this.__mdmKeySystem || '';
+                var p = origGSP.apply(this, arguments);
+                if (p && typeof p.then === 'function') {
+                  p.then(function(status) {
+                    if (on()) post({kind: 'forensic', type: 'drm', url: location.href, message: drmName(ks) + ' · HDCP policy ' + JSON.stringify(policy) + ' -> ' + status, key: ks, algo: 'hdcp', stack: stackOf()});
+                  });
+                }
+                return p;
+              };
+            }
+          }
+          if (window.MediaKeySession && MediaKeySession.prototype) {
+            if (MediaKeySession.prototype.generateRequest) {
+              var origGenReq = MediaKeySession.prototype.generateRequest;
+              MediaKeySession.prototype.generateRequest = function(initDataType, initData) {
+                if (on()) {
+                  var ks = this.__mdmKeySystem || '';
+                  var sid = this.__mdmSessionId || '';
+                  var hx = '';
+                  try { hx = hexOf(initData).slice(0, 8192); } catch (e) {}
+                  var parsed = parseInitData(initDataType, initData);
+                  var sys = parsed.system || drmName(ks);
+                  var kidTxt = parsed.kids.length ? ' · KID ' + parsed.kids.join(', ') : '';
+                  post({kind: 'forensic', type: 'drm', url: location.href, message: sys + ' · generateRequest · initDataType ' + initDataType + ' · ' + (initData ? initData.byteLength : 0) + ' byte (' + parsed.note + ')' + kidTxt, key: ks, algo: initDataType || '', hex: hx, kids: parsed.kids, system: sys, session: sid, stack: stackOf()});
+                }
+                return origGenReq.apply(this, arguments);
+              };
+            }
+            if (MediaKeySession.prototype.update) {
+              var origUpdate = MediaKeySession.prototype.update;
+              MediaKeySession.prototype.update = function(response) {
+                if (on()) {
+                  var ks = this.__mdmKeySystem || '';
+                  var sid = this.__mdmSessionId || '';
+                  post({kind: 'forensic', type: 'drm', url: location.href, message: drmName(ks) + ' · update · respons lisensi ' + (response ? response.byteLength : 0) + ' byte diteruskan ke CDM (kunci konten tetap di dalam CDM, tidak terlihat)', key: ks, algo: 'license-response', session: sid, hex: hexOf(response ? response.slice(0, 32) : new ArrayBuffer(0)), stack: stackOf()});
+                  if (ks && ks.indexOf('clearkey') !== -1) {
+                    try {
+                      var txt = new TextDecoder().decode(new Uint8Array(response));
+                      var obj = JSON.parse(txt);
+                      if (obj && obj.keys) {
+                        for (var i = 0; i < obj.keys.length; i++) {
+                          var kk = obj.keys[i];
+                          post({kind: 'forensic', type: 'drm', url: location.href, message: 'ClearKey · KID ' + (kk.kid || '?') + ' · kunci (base64url) ' + (kk.k || '?') + ' — kunci ini memang dikirim sebagai JSON, jadi bisa dicatat', key: ks, algo: 'clearkey-key', hex: (kk.k || ''), kids: [kk.kid || ''], session: sid, stack: stackOf()});
+                        }
+                      }
+                    } catch (e2) {}
+                  }
+                }
+                return origUpdate.apply(this, arguments);
+              };
+            }
+          }
+          if (window.HTMLMediaElement && HTMLMediaElement.prototype) {
+            if (HTMLMediaElement.prototype.setMediaKeys) {
+              var origSMK = HTMLMediaElement.prototype.setMediaKeys;
+              HTMLMediaElement.prototype.setMediaKeys = function(mk) {
+                var ks = (mk && mk.__mdmKeySystem) || '';
+                if (on()) post({kind: 'forensic', type: 'drm', url: location.href, message: 'setMediaKeys' + (ks ? ' · ' + drmName(ks) : '') + ' · video ' + (this.currentSrc || this.src || '(belum ada src)'), key: ks, algo: 'setMediaKeys', stack: stackOf()});
+                return origSMK.apply(this, arguments);
+              };
+            }
+            if (HTMLMediaElement.prototype.webkitSetMediaKeys) {
+              var origWSMK = HTMLMediaElement.prototype.webkitSetMediaKeys;
+              HTMLMediaElement.prototype.webkitSetMediaKeys = function(keys) {
+                if (on()) post({kind: 'forensic', type: 'drm', url: location.href, message: 'webkitSetMediaKeys (FairPlay legacy) · video ' + (this.currentSrc || this.src || '(belum ada src)'), key: 'com.apple.fps', algo: 'webkitSetMediaKeys', stack: stackOf()});
+                return origWSMK.apply(this, arguments);
+              };
+            }
+            if (HTMLMediaElement.prototype.addEventListener) {
+              var origAEL = HTMLMediaElement.prototype.addEventListener;
+              HTMLMediaElement.prototype.addEventListener = function(type, listener, opts) {
+                if ((type === 'webkitneedkey' || type === 'needkey') && typeof listener === 'function') {
+                  var wrapped = function(ev) {
+                    if (on()) {
+                      var hx = '';
+                      try { hx = hexOf(ev.initData).slice(0, 8192); } catch (e) {}
+                      post({kind: 'forensic', type: 'drm', url: location.href, message: 'needkey (FairPlay legacy) · initData ' + (ev.initData ? ev.initData.byteLength : 0) + ' byte', key: 'com.apple.fps', algo: 'needkey', hex: hx, stack: stackOf()});
+                    }
+                    return listener.apply(this, arguments);
+                  };
+                  return origAEL.call(this, type, wrapped, opts);
+                }
+                return origAEL.apply(this, arguments);
+              };
+            }
+          }
+          // Pindai DRM sekali tap (dipanggil dari native, BUKAN saat merekam):
+          // daftar semua <video>/<audio> + status MediaKeys-nya, dan probe
+          // dukungan 4 sistem DRM di perangkat ini. Probe-nya ditekan
+          // posting-nya lewat __mdmDRMProbe supaya tidak mengotori rekaman.
+          window.__mdmForensicsScanDRM = function() {
+            return (async function() {
+              var videos = [];
+              try {
+                var els = document.querySelectorAll('video, audio');
+                for (var i = 0; i < els.length; i++) {
+                  var el = els[i];
+                  var ks = '';
+                  try { if (el.mediaKeys && el.mediaKeys.__mdmKeySystem) ks = el.mediaKeys.__mdmKeySystem; } catch (e) {}
+                  videos.push({ src: el.currentSrc || el.src || '', hasMediaKeys: !!(el.mediaKeys), keySystem: ks });
+                }
+              } catch (e) {}
+              var support = {};
+              var tests = [
+                ['widevine', 'com.widevine.alpha'],
+                ['fairplay', 'com.apple.fps'],
+                ['playready', 'com.microsoft.playready'],
+                ['clearkey', 'org.w3.clearkey']
+              ];
+              try {
+                window.__mdmDRMProbe = true;
+                for (var t = 0; t < tests.length; t++) {
+                  var ok = false;
+                  try {
+                    if (navigator && typeof navigator.requestMediaKeySystemAccess === 'function') {
+                      await navigator.requestMediaKeySystemAccess(tests[t][1], [{ initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/mp4;codecs="avc1.42E01E"' }] }]);
+                      ok = true;
+                    }
+                  } catch (e2) { ok = false; }
+                  support[tests[t][0]] = ok;
+                }
+              } catch (e3) {}
+              try { window.__mdmDRMProbe = false; } catch (e4) {}
+              return JSON.stringify({ videos: videos, support: support });
+            })();
+          };
+        } catch (e) {}
+      }
+      function collapseWS(s) {
+        var out = '';
+        var lastSpace = false;
+        for (var i = 0; i < s.length; i++) {
+          var c = s.charAt(i);
+          var sp = (c === ' ' || c === String.fromCharCode(10) || c === String.fromCharCode(13) || c === String.fromCharCode(9));
+          if (sp) { if (!lastSpace) out += ' '; lastSpace = true; } else { out += c; lastSpace = false; }
+        }
+        return out;
+      }
+      // ---- Pindai konfigurasi EME di skrip halaman (v1.0.100, item 10):
+      // ketahuan situs pakai DRM bahkan sebelum video diputar. Hanya skrip
+      // inline + HTML halaman (skrip eksternal tidak diunduh di sini).
+      window.__mdmForensicsScanEME = function() {
+        try {
+          var found = [];
+          var keys = ['requestMediaKeySystemAccess', 'com.widevine.alpha', 'com.apple.fps', 'com.microsoft.playready', 'org.w3.clearkey', 'createMediaKeys', 'generateRequest', 'setMediaKeys', 'skd://'];
+          var scripts = document.querySelectorAll('script');
+          for (var s = 0; s < scripts.length; s++) {
+            var txt = scripts[s].textContent || '';
+            if (!txt) continue;
+            for (var k = 0; k < keys.length; k++) {
+              var idx = txt.indexOf(keys[k]);
+              if (idx !== -1) {
+                found.push({ system: keys[k], source: 'script inline #' + (s + 1), snippet: collapseWS(txt.slice(Math.max(0, idx - 60), idx + 120)) });
+                break;
+              }
+            }
+            if (found.length >= 10) break;
+          }
+          if (found.length < 10) {
+            var html = document.documentElement ? (document.documentElement.outerHTML || '') : '';
+            for (var k2 = 0; k2 < keys.length; k2++) {
+              var idx2 = html.indexOf(keys[k2]);
+              if (idx2 !== -1) {
+                found.push({ system: keys[k2], source: 'HTML halaman', snippet: collapseWS(html.slice(Math.max(0, idx2 - 60), idx2 + 120)) });
+                break;
+              }
+            }
+          }
+          return JSON.stringify({ found: found });
+        } catch (e) { return JSON.stringify({ found: [] }); }
+      };
+      // ---- Nilai sidik jari mentah (v1.0.100, item 41): hash canvas,
+      // renderer WebGL asli, font yang terdeteksi, dan info perangkat.
+      // Dipanggil on-demand dari app (bukan otomatis) supaya tidak
+      // mengganggu halaman.
+      window.__mdmForensicsFingerprint = function() {
+        try {
+          var out = {};
+          out.userAgent = navigator.userAgent || '';
+          out.language = navigator.language || '';
+          out.languages = (navigator.languages || []).join(',');
+          out.platform = navigator.platform || '';
+          out.screen = (screen.width || 0) + 'x' + (screen.height || 0) + 'x' + (screen.colorDepth || 0);
+          out.timezone = '';
+          try { out.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+          out.timezoneOffset = new Date().getTimezoneOffset();
+          try { out.hardwareConcurrency = navigator.hardwareConcurrency || 0; } catch (e2) { out.hardwareConcurrency = 0; }
+          try { out.deviceMemory = navigator.deviceMemory || 0; } catch (e3) { out.deviceMemory = 0; }
+          try {
+            var c = document.createElement('canvas');
+            var x = c.getContext('2d');
+            x.textBaseline = 'top';
+            x.font = '14px Arial';
+            x.fillText('MdmFingerprint123', 2, 2);
+            x.fillStyle = 'rgba(102, 204, 0, 0.7)';
+            x.fillText('MdmFingerprint123', 4, 4);
+            var data = c.toDataURL();
+            var h = 5381;
+            for (var i = 0; i < data.length; i++) { h = ((h * 33) + data.charCodeAt(i)) >>> 0; }
+            out.canvasHash = ('0000000' + h.toString(16)).slice(-8);
+            out.canvasSample = data.slice(0, 80);
+          } catch (e4) { out.canvasHash = ''; out.canvasSample = ''; }
+          try {
+            var glc = document.createElement('canvas');
+            var gl = glc.getContext('webgl') || glc.getContext('experimental-webgl');
+            if (gl) {
+              var ext = gl.getExtension('WEBGL_debug_renderer_info');
+              if (ext) {
+                out.webglRenderer = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '';
+                out.webglVendor = gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) || '';
+              } else {
+                out.webglRenderer = gl.getParameter(gl.RENDERER) || '';
+                out.webglVendor = gl.getParameter(gl.VENDOR) || '';
+              }
+            } else { out.webglRenderer = ''; out.webglVendor = ''; }
+          } catch (e5) { out.webglRenderer = ''; out.webglVendor = ''; }
+          out.fonts = '';
+          if (document.body) {
+            try {
+              var probe = ['Arial', 'Verdana', 'Times New Roman', 'Courier New', 'Georgia', 'Palatino', 'Garamond', 'Comic Sans MS', 'Trebuchet MS', 'Arial Black', 'Impact', 'Helvetica', 'Monaco', 'Consolas', 'Menlo', 'Tahoma', 'Segoe UI', 'Roboto', 'Open Sans', 'Lato'];
+              var base = document.createElement('span');
+              base.style.fontFamily = 'monospace';
+              base.textContent = 'mmmmmmmmmmlli';
+              base.style.fontSize = '72px';
+              document.body.appendChild(base);
+              var baseW = base.offsetWidth;
+              var found = [];
+              for (var j = 0; j < probe.length; j++) {
+                base.style.fontFamily = probe[j] + ', monospace';
+                if (base.offsetWidth !== baseW) found.push(probe[j]);
+              }
+              document.body.removeChild(base);
+              out.fonts = found.join(', ');
+            } catch (e6) { out.fonts = ''; }
+          }
+          return JSON.stringify(out);
+        } catch (e7) { return '{"error":"gagal"}'; }
+      };
       function hookEvalWasm() {
         try {
           if (window.__mdmFEvalHooked) return;
@@ -1040,6 +1579,7 @@ enum WebForensics {
       hookDom();
       hookTracking();
       hookBeaconSSE();
+      hookEME();
     })();
     """
 
@@ -1139,6 +1679,53 @@ enum WebForensics {
                 }
             }
         }
+        // Token bocor di URL (item 37): nilai query apa pun — bukan cuma
+        // nama parameter yang dikenal — yang bentuknya JWT atau secret
+        // panjang. URL dicatat server/proxy/log, jadi token di URL bisa
+        // dipakai siapa pun yang melihat log.
+        if let url = URL(string: event.url), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+            var seen = Set(out.map { $0.value })
+            func looksLikeSecret(_ v: String) -> Bool {
+                guard v.count >= 24 else { return false }
+                var letters = 0, digits = 0, other = 0
+                for ch in v {
+                    if ch.isLetter { letters += 1 }
+                    else if ch.isNumber { digits += 1 }
+                    else if "_-+/=".contains(ch) { continue }
+                    else { other += 1 }
+                }
+                if other > 0 { return false }
+                if digits == 0 { return false }
+                return letters > 0
+            }
+            for item in items {
+                guard let value = item.value, !value.isEmpty else { continue }
+                if seen.contains(shortToken(value)) { continue }
+                if let jwt = decodeJWT(value) {
+                    var detail = "JWT di URL · alg " + jwt.alg
+                    if !jwt.exp.isEmpty { detail += " · exp " + jwt.exp }
+                    detail += " — URL tersimpan di log server/proxy, siapa pun yang melihat log bisa memakai token ini"
+                    out.append(TokenFinding(kind: "JWT", location: "Query: " + item.name + " (URL)", name: item.name, value: shortToken(value), detail: detail))
+                    seen.insert(shortToken(value))
+                } else if looksLikeSecret(value) {
+                    out.append(TokenFinding(kind: "Token", location: "Query: " + item.name + " (URL)", name: item.name, value: shortToken(value),
+                                            detail: "token bocor di URL — URL tersimpan di log server/proxy, siapa pun yang melihat log bisa memakai token ini"))
+                    seen.insert(shortToken(value))
+                }
+            }
+            // JWT di segmen path (misal /video/<jwt>/playlist.m3u8).
+            for seg in (URL(string: event.url)?.path ?? "").split(separator: "/") {
+                let v = String(seg)
+                if seen.contains(shortToken(v)) { continue }
+                if let jwt = decodeJWT(v) {
+                    var detail = "JWT di path URL · alg " + jwt.alg
+                    if !jwt.exp.isEmpty { detail += " · exp " + jwt.exp }
+                    detail += " — URL tersimpan di log server/proxy"
+                    out.append(TokenFinding(kind: "JWT", location: "Path (URL)", name: "path", value: shortToken(v), detail: detail))
+                    seen.insert(shortToken(v))
+                }
+            }
+        }
         for body in [event.reqBody, event.resBody] where !body.isEmpty {
             guard let data = body.data(using: .utf8),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
@@ -1160,8 +1747,27 @@ enum WebForensics {
         guard body.hasPrefix("#EXTM3U") else { return nil }
         var variants = 0
         var segments = 0
+        var drm = ""
+        var drmKeyURI = ""
+        var drmKeyIV = ""
         for line in body.split(separator: "\n") {
             let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("#EXT-X-KEY") {
+                let attrs = parseKeyAttrs(String(t.dropFirst("#EXT-X-KEY:".count)))
+                let method = attrs["METHOD"] ?? ""
+                let uri = attrs["URI"] ?? ""
+                let format = attrs["KEYFORMAT"] ?? ""
+                drmKeyURI = uri
+                drmKeyIV = attrs["IV"] ?? ""
+                if method == "SAMPLE-AES" || method == "SAMPLE-AES-CTR" {
+                    if format.lowercased().contains("streamingkeydelivery") || uri.hasPrefix("skd://") { drm = "FairPlay (SAMPLE-AES)" }
+                    else if format.lowercased().contains("edef8ba9") { drm = "Widevine (" + method + ")" }
+                    else if format.lowercased().contains("9a04f079") { drm = "PlayReady (" + method + ")" }
+                    else { drm = "DRM (" + method + ")" }
+                } else if method == "AES-128" {
+                    drm = "AES-128 (enkripsi segmen, bukan DRM)"
+                }
+            }
             if t.hasPrefix("#EXT-X-STREAM-INF") { variants += 1 }
             else if !t.isEmpty && !t.hasPrefix("#") { segments += 1 }
         }
@@ -1170,9 +1776,225 @@ enum WebForensics {
                 guard let v = item.value, !v.isEmpty else { return nil }
                 return item.name + "=" + shortToken(v, limit: 40)
             }
-        return M3U8Info(variants: variants, segments: segments, tokenParams: tokenParams, isMaster: variants > 0)
+        return M3U8Info(variants: variants, segments: segments, tokenParams: tokenParams, isMaster: variants > 0, drm: drm, drmKeyURI: drmKeyURI, drmKeyIV: drmKeyIV)
     }
 
+    /// Ambil resolusi "1920x1080" dari videoState ("... 1920x1080 rs4").
+    static func parseResolution(_ s: String) -> (Int, Int)? {
+        for token in s.split(separator: " ") {
+            let parts = token.split(separator: "x")
+            if parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]), w > 0, h > 0 {
+                return (w, h)
+            }
+        }
+        return nil
+    }
+
+    /// Cari jejak watermark sesi di URL: parameter sesi/token/uid yang
+    /// panjang, atau UUID di path. Mengembalikan deskripsi singkat.
+    static func sessionWatermark(in url: String) -> String? {
+        guard let comps = URLComponents(string: url) else { return nil }
+        let names = ["session", "sessionid", "sid", "token", "uid", "user", "viewer", "device"]
+        for item in comps.queryItems ?? [] {
+            if names.contains(item.name.lowercased()), let v = item.value, v.count >= 12 {
+                return item.name + "=" + String(v.prefix(8)) + "…"
+            }
+        }
+        let uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+        if let range = url.range(of: uuidPattern, options: .regularExpression) {
+            return "UUID di URL: " + String(url[range].prefix(18)) + "…"
+        }
+        return nil
+    }    /// Satu entri pssh mentah per KID (item 17).
+    struct DrmPsshEntry: Codable {
+        var hex: String = ""
+        var system: String = ""
+        var firstSeen: Date = Date()
+    }
+
+    static func drmPsshURL() -> URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("mdm-drm-pssh.json")
+    }
+
+    static func loadDrmPssh() -> [String: [String: DrmPsshEntry]] {
+        guard let data = try? Data(contentsOf: drmPsshURL()),
+              let db = try? JSONDecoder().decode([String: [String: DrmPsshEntry]].self, from: data) else { return [:] }
+        return db
+    }
+
+    /// Simpan pssh mentah per KID (item 17). Dipanggil dari appendForensic.
+    static func saveDrmPssh(host: String, kids: [String], hex: String, system: String) {
+        guard !kids.isEmpty, !hex.isEmpty else { return }
+        var db = loadDrmPssh()
+        var perHost = db[host] ?? [:]
+        for kid in kids where perHost[kid] == nil {
+            perHost[kid] = DrmPsshEntry(hex: hex, system: system, firstSeen: Date())
+        }
+        db[host] = perHost
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(db) { try? data.write(to: drmPsshURL()) }
+    }    /// Diagnosis "kenapa video nggak jalan" dari event DRM + request di
+    /// satu host. Kembalikan (level: error/warning/ok, teks).
+    static func diagnoseDRM(hostEvents: [ForensicEvent]) -> [(level: String, text: String)] {
+        var out: [(String, String)] = []
+        let drm = hostEvents.filter { $0.kind == .drm }
+        if drm.isEmpty {
+            return [("ok", "Tidak ada event DRM di rekaman ini — halaman tidak memakai DRM (atau rekaman dimulai setelah DRM diinisialisasi).")]
+        }
+        let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense }
+        for r in licReqs where r.status >= 400 {
+            out.append(("error", "Request lisensi gagal: HTTP \(r.status) — \(r.method) \(r.url). Server menolak; cek token/otentikasi di header request."))
+        }
+        for e in drm where e.algo == "keysystem" && e.message.contains("DITOLAK") {
+            out.append(("error", "Akses DRM DITOLAK: \(e.keyInfo) — perangkat/browser ini tidak mendukung sistem tersebut."))
+        }
+        for e in drm where e.algo == "keystatus" {
+            let m = e.message.lowercased()
+            if m.contains("expired") || m.contains("output-restricted") || m.contains("internal-error") || m.contains("output-downscaled") {
+                out.append(("warning", "Status kunci bermasalah: \(e.message) — kunci tidak usable, video bisa mentok."))
+            }
+        }
+        let hasLicenseEvent = drm.contains { $0.algo == "license" }
+        if hasLicenseEvent && licReqs.isEmpty {
+            out.append(("warning", "Lisensi diminta CDM tapi request server lisensinya tidak tertangkap — mungkin dikirim sebelum rekaman dimulai, atau bukan lewat fetch/XHR."))
+        }
+        let manifestDRM = drm.contains { $0.algo == "m3u8" || $0.algo == "mpd" }
+        let hasKeys = drm.contains { $0.algo == "setMediaKeys" || !$0.drmKids.isEmpty }
+        if manifestDRM && !hasKeys {
+            out.append(("warning", "Manifest ter-DRM tapi tidak ada MediaKeys/KID tercatat — video belum sampai tahap minta kunci (belum diputar?)."))
+        }
+        if out.isEmpty {
+            out.append(("ok", "Tidak ada masalah terdeteksi dari rekaman ini — lisensi OK, kunci usable."))
+        }
+        return out
+    }
+
+    /// base64url (kunci ClearKey) -> hex. Dipakai perintah ffmpeg/shaka.
+    static func hexFromBase64URL(_ s: String) -> String {
+        var b64 = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let data = Data(base64Encoded: b64) else { return "" }
+        return data.map { String(format: "%02x", $0) }.joined()
+    }    /// Pindai respons/body API streaming: sistem DRM yang disebut +
+    /// URL server lisensi (atau skd:// FairPlay). Dipakai untuk menandai
+    /// API pemutar yang mengeluarkan stream ter-DRM.
+    static func parseApiDRM(resBody: String, reqBody: String) -> (systems: [String], licenseURL: String) {
+        let hay = (resBody + "\n" + reqBody).lowercased()
+        var systems: [String] = []
+        if hay.contains("widevine") { systems.append("Widevine") }
+        if hay.contains("playready") { systems.append("PlayReady") }
+        if hay.contains("fairplay") { systems.append("FairPlay") }
+        if hay.contains("clearkey") { systems.append("ClearKey") }
+        let lower = resBody + "\n" + reqBody
+        var licenseURL = ""
+        // Cari URL yang berbau lisensi di dalam body (JSON "licenseUrl").
+        var idx = lower.startIndex
+        while let r = lower[idx...].range(of: "http", options: .caseInsensitive) {
+            var end = r.lowerBound
+            while end < lower.endIndex && !"\"' ,<>}]\n".contains(lower[end]) { end = lower.index(after: end) }
+            let url = String(lower[r.lowerBound..<end])
+            let u = url.lowercased()
+            if u.contains("license") || u.contains("licence") || u.contains("widevine") || u.contains("playready") || u.contains("fairplay") || u.contains("drm") || u.contains("getkey") {
+                licenseURL = url
+                break
+            }
+            idx = end
+        }
+        if licenseURL.isEmpty, let r = lower.range(of: "skd://", options: .caseInsensitive) {
+            var end = r.lowerBound
+            while end < lower.endIndex && !"\"' ,<>}]\n".contains(lower[end]) { end = lower.index(after: end) }
+            licenseURL = String(lower[r.lowerBound..<end])
+        }
+        return (systems, licenseURL)
+    }
+    /// Parse atribut `K="v",K2="v2"` dari baris #EXT-X-KEY (koma di dalam
+    /// tanda kutip tidak memisahkan atribut).
+    static func parseKeyAttrs(_ s: String) -> [String: String] {
+        var out: [String: String] = [:]
+        var key = "", value = "", inQuotes = false, readingKey = true
+        func flush() {
+            if !key.isEmpty { out[key] = value }
+            key = ""; value = ""; readingKey = true
+        }
+        for ch in s {
+            if ch == "\"" { inQuotes.toggle(); continue }
+            if ch == "=" && !inQuotes && readingKey { readingKey = false; continue }
+            if ch == "," && !inQuotes { flush(); continue }
+            if readingKey { key.append(ch) } else { value.append(ch) }
+        }
+        flush()
+        return out
+    }
+
+    /// Urai pssh box (initData DRM) jadi (sistem, KID). Dipakai untuk
+    /// cenc:pssh di MPD DASH; hook JS melakukan hal yang sama untuk EME.
+    static func parsePssh(_ data: Data) -> (system: String, kids: [String]) {
+        guard data.count >= 32,
+              data[4] == 0x70, data[5] == 0x73, data[6] == 0x73, data[7] == 0x68 else { return ("", []) }
+        func uuidHex(_ bytes: [UInt8]) -> String {
+            let h = bytes.map { String(format: "%02x", $0) }.joined()
+            return String(h.prefix(8)) + "-" + String(h.dropFirst(8).prefix(4)) + "-" + String(h.dropFirst(12).prefix(4)) + "-" + String(h.dropFirst(16).prefix(4)) + "-" + String(h.dropFirst(20))
+        }
+        let system: String
+        switch uuidHex(Array(data[12..<28])) {
+        case "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed": system = "Widevine"
+        case "9a04f079-9840-4286-ab92-e65be0885f95": system = "PlayReady"
+        case "1077efec-c0b2-4d02-ace3-3c1e52e2fb4b": system = "Common (cenc)"
+        default: system = uuidHex(Array(data[12..<28]))
+        }
+        var kids: [String] = []
+        if data[8] >= 1 && data.count >= 36 {
+            let count = Int(data[28]) << 24 | Int(data[29]) << 16 | Int(data[30]) << 8 | Int(data[31])
+            var off = 32
+            for _ in 0..<count {
+                guard off + 16 <= data.count else { break }
+                kids.append(uuidHex(Array(data[off..<(off + 16)])))
+                off += 16
+            }
+        }
+        return (system, kids)
+    }
+
+    /// Pindai MPD DASH: sistem DRM (dari schemeIdUri) + pssh (cenc:pssh
+    /// base64 -> KID). Kembalikan (sistem, KID, hex pssh pertama) —
+    /// kosong kalau tidak terproteksi.
+    static func parseMPD(_ body: String) -> (systems: [String], kids: [String], psshHex: String) {
+        var systems: [String] = []
+        var kids: [String] = []
+        var psshHex = ""
+        var searchFrom = body.startIndex
+        while let r = body[searchFrom...].range(of: "schemeIdUri") {
+            let rest = body[r.upperBound...]
+            guard let q1 = rest.firstIndex(of: "\""), let q2 = rest[rest.index(after: q1)...].firstIndex(of: "\"") else { break }
+            let value = String(rest[rest.index(after: q1)..<q2]).lowercased()
+            let name: String?
+            if value.contains("edef8ba9") { name = "Widevine" }
+            else if value.contains("9a04f079") { name = "PlayReady" }
+            else if value.contains("1077efec") { name = "Common (cenc)" }
+            else if value.contains("f239e769") { name = "Adobe Primetime" }
+            else if value.contains("fairplay") { name = "FairPlay" }
+            else { name = nil }
+            if let n = name, !systems.contains(n) { systems.append(n) }
+            searchFrom = q2
+        }
+        searchFrom = body.startIndex
+        while let r = body[searchFrom...].range(of: "cenc:pssh") {
+            let rest = body[r.upperBound...]
+            guard let gt = rest.firstIndex(of: ">"), let lt = rest[gt...].firstIndex(of: "<") else { break }
+            let b64 = String(rest[rest.index(after: gt)..<lt]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let data = Data(base64Encoded: b64), !data.isEmpty {
+                let parsed = parsePssh(data)
+                if !parsed.system.isEmpty && !systems.contains(parsed.system) { systems.append(parsed.system) }
+                for k in parsed.kids where !kids.contains(k) { kids.append(k) }
+                if psshHex.isEmpty { psshHex = data.prefix(64).map { String(format: "%02x", $0) }.joined() }
+            }
+            searchFrom = lt
+        }
+        return (systems, kids, psshHex)
+    }
     /// Replace variable parts of a signed message with placeholders so
     /// the recipe shows the template, not one frozen sample.
     static func templateMessage(_ message: String) -> (String, [String]) {
@@ -1293,7 +2115,7 @@ extension BrowserSession {
         // standalone tools); their events still land in the timeline.
         guard forensicRecording || type == "intercept" || type == "breakpoint" else { return }
         var event = ForensicEvent(
-            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "webrtc" ? .webrtc : type == "sw" ? .sw : type == "idb" ? .idb : type == "perf" ? .perf : type == "intercept" || type == "breakpoint" ? .intercept : .request,
+            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "webrtc" ? .webrtc : type == "drm" ? .drm : type == "sw" ? .sw : type == "idb" ? .idb : type == "perf" ? .perf : type == "intercept" || type == "breakpoint" ? .intercept : .request,
             method: body["method"] as? String ?? "",
             url: body["url"] as? String ?? "",
             status: (body["status"] as? NSNumber)?.intValue ?? 0,
@@ -1312,8 +2134,15 @@ extension BrowserSession {
             b64: body["b64"] as? String ?? "",
             direction: body["direction"] as? String ?? "",
             bpId: body["bpId"] as? String ?? "",
+            drmKids: (body["kids"] as? [String]) ?? [],
+            drmSystem: body["system"] as? String ?? "",
+            drmSession: body["session"] as? String ?? "",
+            challengeProto: body["challengeProto"] as? String ?? "",
+            frame: body["frame"] as? String ?? "",
+            videoState: body["videoState"] as? String ?? "",
             finalURL: body["finalURL"] as? String ?? "",
             redirected: body["redirected"] as? Bool ?? false)
+        var companions: [ForensicEvent] = []
         if event.kind == .perf, let data = event.message.data(using: .utf8),
            let snap = try? JSONDecoder().decode(PerfSnapshot.self, from: data) {
             event.perf = snap
@@ -1334,12 +2163,204 @@ extension BrowserSession {
             event.isMedia = ["mp4", "mov", "m4v", "webm", "mkv", "ts", "m4a", "mp3"].contains(ext)
                 || event.mimeType.lowercased().hasPrefix("video/")
                 || event.mimeType.lowercased().hasPrefix("audio/")
+            // API streaming yang butuh DRM: respons/body menyebut sistem
+            // DRM atau URL server lisensi -> event DRM pendamping.
+            let apiDRM = WebForensics.parseApiDRM(resBody: event.resBody, reqBody: event.reqBody)
+            if !apiDRM.systems.isEmpty || !apiDRM.licenseURL.isEmpty {
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, message: "API streaming butuh DRM: " + (apiDRM.systems.isEmpty ? "sistem tidak disebut" : apiDRM.systems.joined(separator: " + ")) + (apiDRM.licenseURL.isEmpty ? "" : " · server lisensi " + apiDRM.licenseURL), keyInfo: apiDRM.systems.first ?? "", algo: "api", drmSystem: apiDRM.systems.first ?? ""))
+            }
         }
         let host = URL(string: event.url)?.host ?? "web"
+        // DRM dari playlist: m3u8 terenkripsi -> event DRM sendiri supaya
+        // muncul di filter DRM + Temuan penting.
+        if let m = event.m3u8, !m.drm.isEmpty {
+            let sys = m.drm.contains("FairPlay") ? "FairPlay" : m.drm.contains("Widevine") ? "Widevine" : m.drm.contains("PlayReady") ? "PlayReady" : ""
+            companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, message: "Playlist m3u8 terenkripsi DRM: " + m.drm + (m.drmKeyURI.isEmpty ? "" : " · key " + m.drmKeyURI), keyInfo: sys, algo: "m3u8", drmSystem: sys))
+        }
+        // DRM audio saja / video saja: manifest audio terenkripsi tapi
+        // video tidak (atau sebaliknya).
+        if event.kind == .request, let m = event.m3u8, !m.drm.isEmpty {
+            let lowerURL = event.url.lowercased()
+            let isAudio = lowerURL.contains("audio") || lowerURL.contains("aac") || event.resBody.contains("TYPE=AUDIO")
+            let isVideo = lowerURL.contains("video") || lowerURL.contains("avc") || lowerURL.contains("h264") || event.resBody.contains("TYPE=VIDEO")
+            let bucketM3u8 = (forensicEvents[host] ?? []).filter { $0.kind == .request && $0.m3u8 != nil }
+            if isAudio {
+                let hasPlainVideo = bucketM3u8.contains { e in
+                    let u = e.url.lowercased()
+                    return (e.m3u8?.drm ?? "").isEmpty && (u.contains("video") || u.contains("avc") || u.contains("h264"))
+                }
+                let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "audio-drm" }
+                if hasPlainVideo && !alreadyMarked {
+                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Hanya AUDIO yang terenkripsi DRM — videonya tidak terenkripsi.", keyInfo: m.drm, algo: "audio-drm", drmSystem: event.drmSystem))
+                }
+            } else if isVideo {
+                let hasPlainAudio = bucketM3u8.contains { e in
+                    let u = e.url.lowercased()
+                    return (e.m3u8?.drm ?? "").isEmpty && (u.contains("audio") || u.contains("aac"))
+                }
+                let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "video-drm" }
+                if hasPlainAudio && !alreadyMarked {
+                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Hanya VIDEO yang terenkripsi DRM — audionya tidak terenkripsi.", keyInfo: m.drm, algo: "video-drm", drmSystem: event.drmSystem))
+                }
+            }
+        }
+        // Kunci dipakai ulang di video lain (KID sama, URL halaman beda).
+        if event.kind == .drm && !event.drmKids.isEmpty && ["cenc", "keysystem", "license", "license-response", "keystatus", "setMediaKeys", "hdcp"].contains(event.algo) {
+            let bucketEvents = forensicEvents[host] ?? []
+            for kid in event.drmKids {
+                let urls = Set(bucketEvents.filter { $0.kind == .drm && $0.drmKids.contains(kid) }.map { $0.url } + [event.url])
+                let alreadyMarked = bucketEvents.contains { $0.kind == .drm && $0.algo == "key-reuse" && $0.drmKids.contains(kid) }
+                if urls.count >= 2 && !alreadyMarked {
+                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "KID " + kid + " dipakai ulang di " + String(urls.count) + " video berbeda di situs ini.", keyInfo: event.keyInfo, algo: "key-reuse", drmKids: [kid], drmSystem: event.drmSystem))
+                }
+            }
+        }
+        // DRM dari MPD DASH: ContentProtection + cenc:pssh.
+        let lowerExt = URL(string: event.url)?.pathExtension.lowercased() ?? ""
+        if event.kind == .request && (lowerExt == "mpd" || event.mimeType.lowercased().contains("dash")) {
+            let mpd = WebForensics.parseMPD(event.resBody)
+            if !mpd.systems.isEmpty {
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, message: "MPD DASH terproteksi DRM: " + mpd.systems.joined(separator: " + ") + (mpd.kids.isEmpty ? "" : " · KID " + mpd.kids.joined(separator: ", ")), keyInfo: mpd.systems.first ?? "", algo: "mpd", hex: mpd.psshHex, drmKids: mpd.kids, drmSystem: mpd.systems.first ?? ""))
+            }
+        }
+        // Sertifikat FairPlay (.cer/.der): dipakai player untuk membuat SPC.
+        if event.kind == .request && (lowerExt == "cer" || lowerExt == "der" || event.mimeType.lowercased().contains("x-x509-ca-cert")) {
+            companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, message: "Sertifikat FairPlay diunduh: " + event.url + " — dipakai player untuk membuat SPC (Server Playback Context) yang dikirim ke server kunci.", keyInfo: "FairPlay", algo: "cert", drmSystem: "FairPlay"))
+        }
+        // Rotasi kunci: KID baru yang belum pernah tercatat di host ini.
+        if event.kind == .drm && !event.drmKids.isEmpty {
+            let prevKids = Set((forensicEvents[host] ?? []).flatMap { $0.drmKids })
+            let newKids = Set(event.drmKids).subtracting(prevKids)
+            if !prevKids.isEmpty && !newKids.isEmpty {
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Kunci berganti di tengah stream (rotasi): KID baru " + newKids.sorted().joined(separator: ", ") + " — sebelumnya: " + prevKids.sorted().joined(separator: ", "), keyInfo: event.keyInfo, algo: "key-rotation", drmKids: Array(newKids), drmSystem: event.drmSystem, drmSession: event.drmSession))
+            }
+        }
+        // AES-128 HLS: ambil kunci segmennya (bisa dilihat — bukan CDM).
+        if let m = event.m3u8, m.drm.hasPrefix("AES-128"), !m.drmKeyURI.isEmpty {
+            let keyURL = URL(string: m.drmKeyURI, relativeTo: URL(string: event.url))?.absoluteString ?? m.drmKeyURI
+            let alreadyFetched = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "aes128-key" && $0.url == keyURL }
+            if !alreadyFetched {
+                let esc = keyURL.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+                DispatchQueue.main.async {
+                    self.evaluateJS("window.__mdmForensicsFetchAESKey && window.__mdmForensicsFetchAESKey('" + esc + "')", completion: nil)
+                }
+            }
+        }
+        // Tautkan request server lisensi DRM: request dalam 10 detik
+        // setelah event lisensi, yang POST atau URL-nya berbau lisensi.
+        if event.kind == .request {
+            let prior = forensicEvents[host] ?? []
+            let hasRecentLicense = prior.contains { e in
+                e.kind == .drm && e.algo == "license" && event.time.timeIntervalSince(e.time) >= 0 && event.time.timeIntervalSince(e.time) <= 10
+            }
+            if hasRecentLicense {
+                let lower = event.url.lowercased()
+                if event.method.uppercased() == "POST" || lower.contains("license") || lower.contains("licence") || lower.contains("widevine") || lower.contains("playready") || lower.contains("fairplay") || lower.contains("fps") || lower.contains("drm") || lower.contains("getkey") {
+                    event.drmLicense = true
+                }
+            }
+        }
+        // Multi-DRM: satu video pakai dua sistem sekaligus.
+        if event.kind == .drm {
+            let systems = Set(((forensicEvents[host] ?? []).filter { $0.kind == .drm }.map { $0.drmSystem } + [event.drmSystem]).filter { !$0.isEmpty })
+            let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "multi-drm" }
+            if systems.count >= 2 && !alreadyMarked {
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Multi-DRM: video ini pakai " + systems.sorted().joined(separator: " + ") + " sekaligus.", keyInfo: event.keyInfo, algo: "multi-drm", drmSystem: event.drmSystem))
+            }
+        }
+        // Klaim L1 palsu: Widevine/PlayReady HW_SECURE di iOS — iOS tidak
+        // punya CDM hardware untuk sistem non-Apple.
+        if event.kind == .drm && event.algo == "keysystem" && event.message.contains("HW_SECURE") && (event.keyInfo.contains("widevine") || event.keyInfo.contains("playready")) {
+            let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "fake-l1" }
+            if !alreadyMarked {
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Klaim L1 (hardware) untuk " + event.keyInfo + " di iOS — iOS tidak punya Widevine/PlayReady hardware; klaim ini kemungkinan hanya label konfigurasi situs, bukan kemampuan perangkat.", keyInfo: event.keyInfo, algo: "fake-l1", drmSystem: event.keyInfo))
+            }
+        }
+        // HDCP downgrade: resolusi turun setelah HDCP bermasalah.
+        if event.kind == .drm, let curRes = WebForensics.parseResolution(event.videoState) {
+            let prevRes = (forensicEvents[host] ?? []).filter { $0.kind == .drm }.compactMap { WebForensics.parseResolution($0.videoState) }
+            let maxPrev = prevRes.max(by: { $0.0 * $0.1 < $1.0 * $1.1 })
+            let hdcpTrouble = (forensicEvents[host] ?? []).contains { e in
+                (e.kind == .drm && e.algo == "hdcp" && !e.message.contains("usable")) || (e.kind == .drm && e.algo == "keystatus" && (e.message.lowercased().contains("output-restricted") || e.message.lowercased().contains("output-downscaled")))
+            }
+            let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "hdcp-downgrade" }
+            if let max = maxPrev, curRes.0 * curRes.1 < max.0 * max.1, hdcpTrouble, !alreadyMarked {
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "HDCP downgrade: resolusi turun dari \(max.0)x\(max.1) ke \(curRes.0)x\(curRes.1) setelah HDCP bermasalah — video sengaja diturunkan kualitasnya.", keyInfo: event.keyInfo, algo: "hdcp-downgrade", drmSystem: event.drmSystem))
+            }
+        }
+        // PSSH dipakai ulang di situs lain (konten yang sama di-reupload).
+        if event.kind == .drm && !event.drmKids.isEmpty && !event.hex.isEmpty {
+            let db = WebForensics.loadDrmPssh()
+            var otherHosts: [String] = []
+            for (h, perHost) in db where h != host {
+                if perHost.values.contains(where: { $0.hex == event.hex }) { otherHosts.append(h) }
+            }
+            let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "pssh-reuse" && $0.hex == event.hex }
+            if !otherHosts.isEmpty && !alreadyMarked {
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "PSSH ini juga dipakai di situs " + otherHosts.sorted().joined(separator: ", ") + " — kemungkinan konten yang sama di-reupload.", keyInfo: event.keyInfo, algo: "pssh-reuse", hex: event.hex, drmSystem: event.drmSystem))
+            }
+        }
+        // Watermark sesi: ID sesi di URL manifest/lisensi.
+        if event.kind == .request && (event.m3u8 != nil || event.drmLicense), let mark = WebForensics.sessionWatermark(in: event.url) {
+            let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "watermark" && $0.message.contains(mark) }
+            if !alreadyMarked {
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Stream ini mengandung ID sesi di URL (" + mark + ") — server bisa melacak siapa yang menonton.", keyInfo: "Watermark sesi", algo: "watermark"))
+            }
+        }
+        // Geo-blocking: server lisensi menolak dengan pesan wilayah.
+        if event.kind == .request && event.drmLicense && event.status >= 400 {
+            let lower = event.resBody.lowercased()
+            let keywords = ["region", "country", "geo-block", "not available in your", "blocked in your country", "wilayah", "negara"]
+            if let hit = keywords.first(where: { lower.contains($0) }) {
+                let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "geo-block" }
+                if !alreadyMarked {
+                    let idx = lower.range(of: hit)?.lowerBound ?? lower.startIndex
+                    let snippet = String(lower[idx...].prefix(120))
+                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Server lisensi menolak (HTTP \(event.status)) — kemungkinan geo-blocking: \"" + snippet + "\"", keyInfo: event.keyInfo, algo: "geo-block"))
+                }
+            }
+        }
         var bucket = forensicEvents[host] ?? []
         if bucket.count >= Self.forensicEventCap { bucket.removeFirst(bucket.count - Self.forensicEventCap + 1) }
-        bucket.append(event)
+        let keepEvent = !forensicDRMOnly || event.kind == .drm || event.m3u8 != nil || event.drmLicense || event.algo == "cert" || event.url.lowercased().contains("license")
+        if keepEvent { bucket.append(event) }
+        bucket.append(contentsOf: companions)
         forensicEvents[host] = bucket
+        // Screenshot otomatis untuk event penting (item 45): lisensi DRM,
+        // keystatus, ClearKey, API DRM, sertifikat, dan request lisensi.
+        // Diambil dari webView aktif setelah event disimpan, lalu nama
+        // file-nya ditulis kembali ke event yang sama (dicari lewat id).
+        if forensicRecording && keepEvent {
+            let important: Bool
+            switch (event.kind, event.algo) {
+            case (.drm, "license"), (.drm, "license-response"), (.drm, "keystatus"), (.drm, "clearkey-key"), (.drm, "api"), (.drm, "cert"):
+                important = true
+            default:
+                important = event.kind == .request && event.drmLicense
+            }
+            if important {
+                let eventID = event.id
+                let shotHost = host
+                DispatchQueue.main.async {
+                    guard let webView = self.webViews[self.selectedID] else { return }
+                    webView.takeSnapshot(with: nil) { image, _ in
+                        guard let image = image, let data = image.pngData() else { return }
+                        let dir = DownloadStore.downloadsDirectory().appendingPathComponent("Forensik-Shots")
+                        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                        let name = shotHost + "-" + String(Int(Date().timeIntervalSince1970)) + ".png"
+                        let url = dir.appendingPathComponent(name)
+                        try? data.write(to: url)
+                        if var b = self.forensicEvents[shotHost], let idx = b.firstIndex(where: { $0.id == eventID }) {
+                            b[idx].screenshot = name
+                            self.forensicEvents[shotHost] = b
+                        }
+                    }
+                }
+            }
+        }
+        if event.kind == .drm && !event.drmKids.isEmpty && !event.hex.isEmpty {
+            WebForensics.saveDrmPssh(host: host, kids: event.drmKids, hex: event.hex, system: event.drmSystem)
+        }
         if type == "breakpoint" && !event.bpId.isEmpty {
             pendingBreakpoint = event
         }
@@ -1522,7 +2543,136 @@ extension BrowserSession {
         }
     }
 
-    // MARK: - v1.0.97: baseline diff + laporan HTML
+    /// Hasil Pindai DRM sekali tap (v1.0.100): video di halaman +
+    /// dukungan sistem DRM perangkat ini.
+    struct DrmScanResult: Codable {
+        struct Video: Codable {
+            var src: String = ""
+            var hasMediaKeys: Bool = false
+            var keySystem: String = ""
+        }
+        var videos: [Video] = []
+        var support: [String: Bool] = [:]
+    }
+
+    /// Jalankan `window.__mdmForensicsScanDRM()` di halaman: daftar
+    /// <video>/<audio> + probe 4 sistem DRM. Probe-nya ditekan
+    /// posting-nya oleh hook (flag __mdmDRMProbe) supaya tidak
+    /// mengotori rekaman.
+    func scanPageDRM(completion: @escaping (DrmScanResult?) -> Void) {
+        evaluateJS("window.__mdmForensicsScanDRM ? window.__mdmForensicsScanDRM() : '{\"videos\":[],\"support\":{}}'") { result, _ in
+            guard let json = result as? String,
+                  let data = json.data(using: .utf8),
+                  let parsed = try? JSONDecoder().decode(DrmScanResult.self, from: data) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            DispatchQueue.main.async { completion(parsed) }
+        }
+    }
+    /// Nilai sidik jari mentah dari halaman (v1.0.100, item 41): hash
+    /// canvas, renderer WebGL asli, font yang terdeteksi, dan info
+    /// perangkat — nilai mentah, bukan cuma deteksi pemakaian API.
+    struct FingerprintResult: Codable {
+        var userAgent: String = ""
+        var language: String = ""
+        var languages: String = ""
+        var platform: String = ""
+        var screen: String = ""
+        var timezone: String = ""
+        var timezoneOffset: Int = 0
+        var canvasHash: String = ""
+        var canvasSample: String = ""
+        var webglRenderer: String = ""
+        var webglVendor: String = ""
+        var fonts: String = ""
+        var hardwareConcurrency: Int = 0
+        var deviceMemory: Double = 0
+    }
+
+    /// Jalankan `window.__mdmForensicsFingerprint()` di halaman: hitung
+    /// hash canvas, baca renderer WebGL, dan deteksi font yang terpasang.
+    func scanFingerprint(completion: @escaping (FingerprintResult?) -> Void) {
+        evaluateJS("window.__mdmForensicsFingerprint ? window.__mdmForensicsFingerprint() : '{}'") { result, _ in
+            guard let json = result as? String,
+                  let data = json.data(using: .utf8),
+                  let parsed = try? JSONDecoder().decode(FingerprintResult.self, from: data) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            DispatchQueue.main.async { completion(parsed) }
+        }
+    }
+    /// Hasil pindai konfigurasi EME di skrip halaman (v1.0.100, item 10).
+    struct EmeScanResult: Codable {
+        struct Finding: Codable {
+            var system: String = ""
+            var source: String = ""
+            var snippet: String = ""
+        }
+        var found: [Finding] = []
+    }
+
+    /// Jalankan `window.__mdmForensicsScanEME()` di halaman: cari jejak
+    /// EME (requestMediaKeySystemAccess, keySystem, skd://, ...) di skrip
+    /// inline + HTML halaman.
+    func scanPageEME(completion: @escaping (EmeScanResult?) -> Void) {
+        evaluateJS("window.__mdmForensicsScanEME ? window.__mdmForensicsScanEME() : '{\"found\":[]}'") { result, _ in
+            guard let json = result as? String,
+                  let data = json.data(using: .utf8),
+                  let parsed = try? JSONDecoder().decode(EmeScanResult.self, from: data) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            DispatchQueue.main.async { completion(parsed) }
+        }
+    }    /// Pindai konfigurasi EME di skrip service worker (item 25): ambil
+    /// scriptURL tiap registrasi, unduh dengan cookie halaman, cari
+    /// jejak EME yang sama seperti pindai skrip inline.
+    func scanServiceWorkerEME(completion: @escaping ([EmeScanResult.Finding]) -> Void) {
+        let collect = "(function(){ if (!navigator.serviceWorker || !navigator.serviceWorker.getRegistrations) return Promise.resolve('[]'); return navigator.serviceWorker.getRegistrations().then(function(rs){ return JSON.stringify(rs.map(function(r){ var s = r.active || r.installing || r.waiting; return s ? s.scriptURL : ''; }).filter(function(u){ return !!u; })); }); })();"
+        evaluateJS(collect) { [weak self] result, _ in
+            guard let self = self, let json = result as? String,
+                  let data = json.data(using: .utf8),
+                  let urls = try? JSONDecoder().decode([String].self, from: data), !urls.isEmpty else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+            let webView = self.webViews[self.selectedID]
+            webView?.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                Task.detached {
+                    var findings: [EmeScanResult.Finding] = []
+                    let keys = ["requestMediaKeySystemAccess", "com.widevine.alpha", "com.apple.fps", "com.microsoft.playready", "org.w3.clearkey", "createMediaKeys", "generateRequest", "setMediaKeys", "skd://"]
+                    let session = URLSession(configuration: .default)
+                    for urlString in urls {
+                        guard let url = URL(string: urlString) else { continue }
+                        var req = URLRequest(url: url, timeoutInterval: 30)
+                        let matching = cookies.filter { c in
+                            guard let host = url.host else { return false }
+                            return host == c.domain || host.hasSuffix(c.domain) || c.domain.hasSuffix(host)
+                        }
+                        if !matching.isEmpty {
+                            req.setValue(matching.map { $0.name + "=" + $0.value }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+                        }
+                        guard let (data, _) = try? await session.data(for: req),
+                              let text = String(data: data, encoding: .utf8) else { continue }
+                        for key in keys {
+                            if let range = text.range(of: key) {
+                                let lo = text.index(range.lowerBound, offsetBy: -60, limitedBy: text.startIndex) ?? text.startIndex
+                                let hi = text.index(range.upperBound, offsetBy: 120, limitedBy: text.endIndex) ?? text.endIndex
+                                let snippet = String(text[lo..<hi]).components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+                                findings.append(EmeScanResult.Finding(system: key, source: "service worker: " + url.lastPathComponent, snippet: snippet))
+                                if findings.count >= 10 { break }
+                            }
+                        }
+                        if findings.count >= 10 { break }
+                    }
+                    let done = findings
+                    DispatchQueue.main.async { completion(done) }
+                }
+            }
+        }
+    }    // MARK: - v1.0.97: baseline diff + laporan HTML
 
     static func forensicBaselineURL(host: String) -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -1578,6 +2728,7 @@ extension BrowserSession {
             case .sw: color = "#a16207"
             case .idb: color = "#db2777"
             case .perf: color = "#ca8a04"
+            case .drm: color = "#9333ea"
             }
             return "<span style=\"display:inline-block;background:" + color + ";color:#fff;border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600\">" + esc(label) + "</span>"
         }
@@ -1589,6 +2740,7 @@ extension BrowserSession {
         let keyEvents = events.filter { $0.kind == .key }
         let m3u8Events = events.filter { $0.m3u8 != nil }
         let trackEvents = events.filter { $0.kind == .track }
+        let drmEvents = events.filter { $0.kind == .drm }
         let reqCount = events.filter { $0.kind == .request }.count
         let setCookies = events.flatMap { e in e.resHeaders.filter { $0.key.lowercased() == "set-cookie" }.map { $0.value } }
         html += "<div class=\"cards\">"
@@ -1598,10 +2750,11 @@ extension BrowserSession {
         html += "<div class=\"card\"><b>" + String(hmacEvents.count) + "</b><span>HMAC</span></div>"
         html += "<div class=\"card\"><b>" + String(m3u8Events.count) + "</b><span>playlist m3u8</span></div>"
         html += "<div class=\"card\"><b>" + String(trackEvents.count) + "</b><span>API pelacak</span></div>"
+        html += "<div class=\"card\"><b>" + String(drmEvents.count) + "</b><span>event DRM</span></div>"
         html += "</div>"
         // --- Temuan penting dulu: jawaban atas pertanyaan "token dibuat gimana, siapa yang manggil, HMAC dari mana" ---
         html += "<h2>Temuan penting</h2>"
-        if tokenFindings.isEmpty && hmacEvents.isEmpty && m3u8Events.isEmpty && trackEvents.isEmpty {
+        if tokenFindings.isEmpty && hmacEvents.isEmpty && m3u8Events.isEmpty && trackEvents.isEmpty && drmEvents.isEmpty {
             html += "<p class=\"sub\">Tidak ada token, HMAC, playlist, atau API pelacak yang tertangkap di rekaman ini.</p>"
         }
         for t in tokenFindings {
@@ -1637,6 +2790,15 @@ extension BrowserSession {
             if !maker.isEmpty { html += "<br>Dipanggil oleh: <code>" + esc(maker) + "</code>" }
             html += "</div>"
         }
+        if !drmEvents.isEmpty {
+            let systems = Array(Set(drmEvents.map { $0.keyInfo.isEmpty ? "DRM" : $0.keyInfo })).sorted()
+            html += "<div class=\"finding ok\"><b>DRM dipakai: " + esc(systems.joined(separator: ", ")) + "</b><br>\(drmEvents.count) event — sistem DRM, konfigurasi, permintaan lisensi, dan status kunci tercatat di timeline di bawah."
+            let kids = Array(Set(drmEvents.flatMap { $0.drmKids })).sorted()
+            if !kids.isEmpty { html += "<br>KID: <code>" + esc(kids.joined(separator: ", ")) + "</code>" }
+            for ck in drmEvents.filter({ $0.algo == "clearkey-key" }) { html += "<br><b>Kunci ClearKey:</b> <code>" + esc(String(ck.message.prefix(200))) + "</code>" }
+            for d in WebForensics.diagnoseDRM(hostEvents: events) { html += "<br><b>Diagnosis (" + d.level + "):</b> " + esc(d.text) }
+            html += "<br>Batas jujur: kunci konten tidak pernah terlihat — kunci itu hidup di dalam CDM (modul DRM browser) dan respons lisensi hanya diteruskan ke CDM. Yang tercatat: sistemnya (Widevine/FairPlay/PlayReady), initData/pssh (berisi KID), URL server lisensi (lewat request fetch/XHR setelah event lisensi), dan status kunci (usable/expired/dibatasi).</div>"
+        }
         if !setCookies.isEmpty {
             html += "<h2>Cookie yang diberi halaman</h2><ul>"
             for c in Array(Set(setCookies)).sorted() { html += "<li><code>" + esc(String(c.prefix(200))) + "</code></li>" }
@@ -1651,7 +2813,7 @@ extension BrowserSession {
         for e in events {
             let kindName: String
             switch e.kind {
-            case .request: kindName = e.method.isEmpty ? "Request" : e.method
+            case .request: kindName = (e.method.isEmpty ? "Request" : e.method) + (e.drmLicense ? " · Lisensi DRM" : "")
             case .hmac: kindName = "HMAC"
             case .key: kindName = "Kunci"
             case .hash: kindName = "Hash"
@@ -1666,6 +2828,7 @@ extension BrowserSession {
             case .sw: kindName = "SW"
             case .idb: kindName = "IDB"
             case .perf: kindName = "Waterfall"
+            case .drm: kindName = "DRM"
             }
             var oneLine = esc(e.url)
             if e.kind == .hmac { oneLine = esc(e.algo + " " + e.hash + " — " + String(e.message.prefix(120))) }
@@ -1673,6 +2836,7 @@ extension BrowserSession {
             if e.kind == .ws || e.kind == .sse { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .eval || e.kind == .wasm || e.kind == .intercept { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .webrtc || e.kind == .sw || e.kind == .idb { oneLine = esc(String(e.message.prefix(160))) }
+            if e.kind == .drm { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .perf { oneLine = esc("Waterfall · " + String(e.perf?.resources.count ?? 0) + " resource") }
             if e.kind == .key { oneLine = esc(String(e.keyInfo.prefix(160))) }
             if e.kind == .hash { oneLine = esc(String(e.hex.prefix(80))) }
@@ -1680,6 +2844,13 @@ extension BrowserSession {
             if !e.tokens.isEmpty {
                 more += "<b>Token:</b><br>"
                 for t in e.tokens { more += esc(t.kind + " · " + t.location + " · " + t.name + ": " + t.value) + "<br>" }
+            }
+            if e.kind == .drm {
+                if !e.keyInfo.isEmpty { more += "<b>Sistem DRM:</b> <code>" + esc(e.keyInfo) + "</code><br>" }
+                if !e.algo.isEmpty { more += "<b>Jenis:</b> <code>" + esc(e.algo) + "</code><br>" }
+                if !e.hex.isEmpty { more += "<b>initData (hex):</b> <code>" + esc(e.hex) + "</code><br>" }
+                if !e.drmKids.isEmpty { more += "<b>KID:</b> <code>" + esc(e.drmKids.joined(separator: ", ")) + "</code><br>" }
+                if !e.drmSession.isEmpty { more += "<b>Sesi:</b> <code>" + esc(e.drmSession) + "</code><br>" }
             }
             if e.kind == .hmac {
                 more += "<b>Pesan:</b> <code>" + esc(e.message) + "</code><br>"
@@ -1768,7 +2939,19 @@ struct ForensicsView: View {
     @State private var showingSinkScan = false
     @State private var scanningSinks = false
     @State private var sinkFindings: [SinkFinding] = []
+    @State private var showingDrmScan = false
+    @State private var scanningDrm = false
+    @State private var drmScan: BrowserSession.DrmScanResult?
+    @State private var emeScan: BrowserSession.EmeScanResult?
+    @State private var swEmeScan: [BrowserSession.EmeScanResult.Finding] = []
+    @State private var showingDrmTimeline = false
+    @State private var allReqScriptURLs: [URL] = []
+    @State private var showAllReqShare = false
     @State private var waterfallEvent: ForensicEvent?
+    @State private var showingThirdParty = false
+    @State private var showingCompare = false
+    @State private var showingSeqReplay = false
+    @State private var showingStats = false
 
     /// Websites that have recordings, most events first.
     private var hosts: [String] {
@@ -1789,7 +2972,7 @@ struct ForensicsView: View {
         session.forensicEvents[activeHost] ?? []
     }
 
-    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept", "WebRTC", "SW/Cache", "IndexedDB", "Waterfall"] }
+    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept", "WebRTC", "SW/Cache", "IndexedDB", "Waterfall", "DRM"] }
 
     private var endpoints: [ApiEndpoint] {
         EndpointExtractor.extract(from: hostEvents, pageHost: activeHost)
@@ -1817,6 +3000,7 @@ struct ForensicsView: View {
         case "SW/Cache": list = hostEvents.filter { $0.kind == .sw }
         case "IndexedDB": list = hostEvents.filter { $0.kind == .idb }
         case "Waterfall": list = hostEvents.filter { $0.kind == .perf }
+        case "DRM": list = hostEvents.filter { $0.kind == .drm }
         default: list = hostEvents
         }
         let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1850,6 +3034,10 @@ struct ForensicsView: View {
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 10)
+                Toggle("Rekam DRM saja (hemat memori)", isOn: $session.forensicDRMOnly)
+                    .font(.caption)
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
                 if !hosts.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
@@ -1928,6 +3116,22 @@ struct ForensicsView: View {
                         }
                         .buttonStyle(.bordered)
                         .disabled(scanningSecrets)
+                        Button(scanningDrm ? "Memindai…" : "Pindai DRM") {
+                            scanningDrm = true
+                            session.scanPageDRM { result in
+                                drmScan = result
+                                session.scanPageEME { eme in
+                                    emeScan = eme
+                                    session.scanServiceWorkerEME { sw in
+                                        swEmeScan = sw
+                                        scanningDrm = false
+                                        showingDrmScan = true
+                                    }
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(scanningDrm)
                     }
                     .padding(.horizontal)
                 }
@@ -1938,7 +3142,7 @@ struct ForensicsView: View {
                         Image(systemName: "magnifyingglass.circle").font(.largeTitle).foregroundStyle(.secondary)
                         Text("Ketuk Mulai Rekam, lalu pakai halaman seperti biasa: buka link, login, putar video.")
                             .multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.horizontal, 32)
-                        Text("Semua request, token, HMAC, dan playlist m3u8 dari website ini akan dicatat di sini — terpisah dari website lain.")
+                        Text("Semua request, token, HMAC, playlist m3u8, dan pemakaian DRM dari website ini akan dicatat di sini — terpisah dari website lain.")
                             .font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.horizontal, 32)
                     }
                     Spacer()
@@ -2011,6 +3215,27 @@ struct ForensicsView: View {
                                 }
                             }
                             .font(.caption)
+                            HStack(spacing: 12) {
+                                Button("Ekspor Insomnia") {
+                                    let text = InsomniaBuilder.export(events: hostEvents, host: activeHost)
+                                    let f = DateFormatter()
+                                    f.dateFormat = "yyyyMMdd-HHmm"
+                                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("Insomnia-" + activeHost + "-" + f.string(from: Date()) + ".json")
+                                    try? text.write(to: url, atomically: true, encoding: .utf8)
+                                    exportURL = url
+                                    showShare = true
+                                }
+                                Button("Ekspor Burp") {
+                                    let text = BurpBuilder.export(events: hostEvents, host: activeHost)
+                                    let f = DateFormatter()
+                                    f.dateFormat = "yyyyMMdd-HHmm"
+                                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("Burp-" + activeHost + "-" + f.string(from: Date()) + ".xml")
+                                    try? text.write(to: url, atomically: true, encoding: .utf8)
+                                    exportURL = url
+                                    showShare = true
+                                }
+                            }
+                            .font(.caption)
                         }
                         Section("Analisis") {
                             Button("Peta tracker pihak ketiga") { showingTrackerMap = true }
@@ -2028,6 +3253,10 @@ struct ForensicsView: View {
                             if let perf = hostEvents.last(where: { $0.kind == .perf }) {
                                 Button("Waterfall — waktu muat") { waterfallEvent = perf }
                             }
+                            Button("Timeline & Diagnosis DRM") { showingDrmTimeline = true }
+                            Button("Cookie pihak ketiga") { showingThirdParty = true }
+                            Button("Replay berurutan (dengan jeda)") { showingSeqReplay = true }
+                            Button("Statistik rekaman") { showingStats = true }
                         }
                         Section("Timeline") {
                             ForEach(filtered) { event in
@@ -2064,6 +3293,22 @@ struct ForensicsView: View {
                                 showShare = exportURL != nil
                             }
                             .buttonStyle(.bordered)
+                            Button("Ekspor semua request (.sh + .php + .py)") {
+                                let reqs = hostEvents.filter { $0.kind == .request }
+                                let f = DateFormatter()
+                                f.dateFormat = "yyyyMMdd-HHmm"
+                                let stamp = activeHost + "-" + f.string(from: Date())
+                                let dir = DownloadStore.downloadsDirectory()
+                                let sh = dir.appendingPathComponent("semua-request-" + stamp + ".sh")
+                                let php = dir.appendingPathComponent("semua-request-" + stamp + ".php")
+                                let py = dir.appendingPathComponent("semua-request-" + stamp + ".py")
+                                try? RequestScriptBuilder.combinedSh(events: reqs).write(to: sh, atomically: true, encoding: .utf8)
+                                try? RequestScriptBuilder.combinedPhp(events: reqs).write(to: php, atomically: true, encoding: .utf8)
+                                try? RequestScriptBuilder.combinedPy(events: reqs).write(to: py, atomically: true, encoding: .utf8)
+                                allReqScriptURLs = [sh, php, py]
+                                showAllReqShare = true
+                            }
+                            .buttonStyle(.bordered)
                             Spacer()
                         }
                         HStack {
@@ -2079,6 +3324,8 @@ struct ForensicsView: View {
                             }
                             .buttonStyle(.bordered)
                             .disabled(!session.hasForensicBaseline(host: activeHost))
+                            Button("Bandingkan dua rekaman") { showingCompare = true }
+                                .buttonStyle(.bordered)
                             Spacer()
                             Text("Tersimpan di Downloads (tab Files)")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -2092,6 +3339,12 @@ struct ForensicsView: View {
             .sheet(isPresented: $showShare) {
                 if let url = exportURL { ShareLink(item: url) { Label("Bagikan laporan forensik", systemImage: "square.and.arrow.up") }.presentationDetents([.medium]) }
             }
+            .sheet(isPresented: $showAllReqShare) {
+                List(allReqScriptURLs, id: \.self) { u in
+                    ShareLink("Bagikan " + u.lastPathComponent, item: u)
+                }
+                .presentationDetents([.medium])
+            }
             .sheet(isPresented: $showDiff) {
                 if let d = diff { ForensicDiffView(diff: d) }
             }
@@ -2104,6 +3357,21 @@ struct ForensicsView: View {
             .sheet(isPresented: $showingCallGraph) {
                 CallGraphView(events: hostEvents)
             }
+            .sheet(isPresented: $showingDrmTimeline) {
+                DrmTimelineView(allEvents: session.forensicEvents.values.flatMap { $0 }, activeHost: activeHost)
+            }
+            .sheet(isPresented: $showingThirdParty) {
+                ThirdPartyCookiesView(hostEvents: hostEvents, pageHost: activeHost)
+            }
+            .sheet(isPresented: $showingCompare) {
+                CompareRecordingsView(allEvents: session.forensicEvents)
+            }
+            .sheet(isPresented: $showingSeqReplay) {
+                SequentialReplayView(hostEvents: hostEvents)
+            }
+            .sheet(isPresented: $showingStats) {
+                RecordingStatsView(allEvents: session.forensicEvents)
+            }
             .sheet(isPresented: $showingSecrets) {
                 SecretScanView(findings: secretFindings)
             }
@@ -2111,13 +3379,16 @@ struct ForensicsView: View {
                 TrackerMapView(hostEvents: hostEvents, pageHost: activeHost)
             }
             .sheet(isPresented: $showingFingerprint) {
-                FingerprintView(hostEvents: hostEvents)
+                FingerprintView(hostEvents: hostEvents, session: session)
             }
             .sheet(isPresented: $showingDomDiff) {
                 DomDiffView(hostEvents: hostEvents)
             }
             .sheet(isPresented: $showingSinkScan) {
                 SinkScanView(findings: sinkFindings)
+            }
+            .sheet(isPresented: $showingDrmScan) {
+                DrmScanView(result: drmScan, eme: emeScan, swEme: swEmeScan)
             }
             .sheet(item: $waterfallEvent) { event in
                 if let p = event.perf { WaterfallView(snapshot: p) }
@@ -2164,6 +3435,7 @@ private struct ForensicRowView: View {
         case .sw: return "gearshape.2"
         case .idb: return "internaldrive"
         case .perf: return "chart.bar"
+        case .drm: return "lock.fill"
         }
     }
 
@@ -2184,6 +3456,7 @@ private struct ForensicRowView: View {
         case .sw: return .brown
         case .idb: return .pink
         case .perf: return .yellow
+        case .drm: return .purple
         }
     }
 
@@ -2222,6 +3495,8 @@ private struct ForensicRowView: View {
             return "IndexedDB: " + String(event.message.split(separator: "\n").first ?? "database")
         case .perf:
             return "Waterfall · " + String(event.perf?.resources.count ?? 0) + " request"
+        case .drm:
+            return "DRM: " + String(event.message.split(separator: "\n").first ?? "DRM dipakai")
         }
     }
 
@@ -2229,6 +3504,7 @@ private struct ForensicRowView: View {
         switch event.kind {
         case .request:
             var bits: [String] = []
+            if event.drmLicense { bits.append("Lisensi DRM") }
             if event.status > 0 { bits.append("HTTP \(event.status)") }
             if let m = event.m3u8 { bits.append(m.isMaster ? "m3u8 master · \(m.variants) varian" : "m3u8 · \(m.segments) segmen") }
             if !event.tokens.isEmpty { bits.append(event.tokens.map { $0.kind }.joined(separator: ", ")) }
@@ -2263,6 +3539,8 @@ private struct ForensicRowView: View {
         case .perf:
             if let p = event.perf { return "navigasi " + String(p.navigation?.dur ?? 0) + " ms · " + String(p.resources.count) + " resource" }
             return String(event.message.prefix(90))
+        case .drm:
+            return event.keyInfo.isEmpty ? String(event.message.prefix(90)) : event.keyInfo + (event.algo.isEmpty ? "" : " · " + event.algo)
         }
     }
 
@@ -2270,6 +3548,29 @@ private struct ForensicRowView: View {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"
         return f.string(from: event.time)
+    }
+}
+
+/// Thumbnail screenshot yang diambil otomatis saat event penting (item 45).
+private struct ScreenshotImage: View {
+    var name: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image = image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .cornerRadius(6)
+            } else {
+                Text("Screenshot tersimpan: " + name + " (tab Files → Downloads → Forensik-Shots)").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear {
+            let path = DownloadStore.downloadsDirectory().appendingPathComponent("Forensik-Shots").appendingPathComponent(name).path
+            image = UIImage(contentsOfFile: path)
+        }
     }
 }
 
@@ -2282,10 +3583,65 @@ private struct ForensicDetailView: View {
     @State private var gqlLoading = false
     @State private var gqlTypes: [String]?
     @State private var mapLoading = false
+    @State private var drmExportURL: URL?
+    @State private var drmScriptURLs: [URL] = []
+    @State private var drmBundleURL: URL?
+    @State private var playerConfigURLs: [URL] = []
+    @State private var licenseComparing = false
+    @State private var drmHarURL: URL?
+    @State private var decryptingVideo = false
+    @State private var decryptedVideoURL: URL?
+    @State private var licenseCompareResults: [(name: String, status: Int, bytes: Int, preview: String)] = []
+    @State private var reqScriptURLs: [URL] = []
     @State private var mapSources: [String]?
+    @State private var apiTesterSent = false
+    @State private var drmPdfURL: URL?
+
+    /// Basis URL manifest (skema + host + folder) — segmen stream
+    /// berbagi basis ini dengan manifestnya.
+    private func compareLicense(license: ForensicEvent, drm: ForensicEvent) async -> [(name: String, status: Int, bytes: Int, preview: String)] {
+        guard let url = URL(string: license.url) else { return [] }
+        let body: Data? = {
+            if !license.reqBody.isEmpty && license.reqBody != "[binary]" { return Data(license.reqBody.utf8) }
+            if !drm.hex.isEmpty, let d = Data(hexString: drm.hex) { return d }
+            return nil
+        }()
+        let variants: [(String, [String: String])] = [
+            ("Asli (semua header)", license.reqHeaders),
+            ("Tanpa Authorization", license.reqHeaders.filter { $0.key.lowercased() != "authorization" }),
+            ("Tanpa Cookie", license.reqHeaders.filter { $0.key.lowercased() != "cookie" }),
+        ]
+        var out: [(name: String, status: Int, bytes: Int, preview: String)] = []
+        for (name, headers) in variants {
+            var req = URLRequest(url: url)
+            req.httpMethod = license.method.isEmpty ? "POST" : license.method
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+            req.httpBody = body
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let preview = String(data: data.prefix(120), encoding: .utf8) ?? ""
+                out.append((name, status, data.count, preview))
+            } catch {
+                out.append((name, 0, 0, "gagal: " + error.localizedDescription))
+            }
+        }
+        return out
+    }
+    private func streamBase(url: String) -> String {
+        guard let u = URL(string: url), let host = u.host else { return "" }
+        var path = u.path
+        if let last = path.lastIndex(of: "/") { path = String(path[..<last]) }
+        return (u.scheme ?? "https") + "://" + host + path
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !event.screenshot.isEmpty {
+                DetailSection(title: "Screenshot saat event ini") {
+                    ScreenshotImage(name: event.screenshot)
+                }
+            }
             if !event.stack.isEmpty {
                 DetailSection(title: "Siapa yang memanggil") {
                     Text(event.stack).font(.caption2).textSelection(.enabled)
@@ -2315,6 +3671,257 @@ private struct ForensicDetailView: View {
             if event.kind == .key {
                 DetailSection(title: "Kunci — dari mana") {
                     Text(event.keyInfo).font(.caption2).textSelection(.enabled)
+                }
+            }
+            if event.kind == .drm {
+                DetailSection(title: "DRM — apa yang dipakai halaman ini") {
+                    if !event.keyInfo.isEmpty { Text("Sistem: " + event.keyInfo).font(.caption2).bold() }
+                    if !event.algo.isEmpty { Text("Jenis: " + event.algo).font(.caption2) }
+                    if !event.message.isEmpty { Text(event.message).font(.caption2).textSelection(.enabled) }
+                    if !event.hex.isEmpty { Text("initData (hex): " + event.hex).font(.caption2).textSelection(.enabled) }
+                    if !event.drmKids.isEmpty { Text("KID: " + event.drmKids.joined(separator: ", ")).font(.caption2).textSelection(.enabled) }
+                    Text("Kunci konten tidak bisa dilihat — kunci itu hidup di dalam CDM (modul DRM browser). Yang bisa dicatat: sistem DRM, initData/pssh (berisi KID), URL server lisensi (cari request fetch/XHR setelah event lisensi), dan status kunci.").font(.caption2).foregroundStyle(.secondary)
+                    if event.drmSystem == "FairPlay" || event.keyInfo.contains("FairPlay") {
+                        Text("FairPlay: challenge/initData ini + SPC (body request lisensi di bawah) yang dikirim ke server kunci.").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if !event.frame.isEmpty {
+                        Text("Frame (iframe): " + event.frame).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    if !event.videoState.isEmpty {
+                        Text("Video saat event ini: " + event.videoState).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if !event.drmSession.isEmpty {
+                        let cycle = hostEvents.filter { $0.kind == .drm && $0.drmSession == event.drmSession }.sorted(by: { $0.time < $1.time })
+                        if cycle.count > 1 {
+                            Text("Siklus sesi " + event.drmSession + " (" + String(cycle.count) + " event):").font(.caption2).bold()
+                            ForEach(cycle) { e in
+                                Text(String(e.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if !event.hex.isEmpty {
+                        Button("Simpan challenge/pssh (.json)") {
+                            let f = DateFormatter()
+                            f.dateFormat = "yyyyMMdd-HHmm"
+                            let obj: [String: Any] = ["sistem": event.drmSystem.isEmpty ? event.keyInfo : event.drmSystem, "jenis": event.algo, "kids": event.drmKids, "hex": event.hex, "url": event.url, "waktu": ISO8601DateFormatter().string(from: event.time)]
+                            let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
+                            let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-challenge-" + f.string(from: Date()) + ".json")
+                            if let data = data { try? data.write(to: url); drmExportURL = url }
+                        }
+                        .font(.caption2)
+                        if let u = drmExportURL { ShareLink("Bagikan challenge (.json)", item: u).font(.caption2) }
+                    }
+                    if event.algo == "license" {
+                        if let license = hostEvents.first(where: { $0.kind == .request && $0.drmLicense && $0.time >= event.time && $0.time.timeIntervalSince(event.time) <= 10 }) {
+                            Text("Server lisensi: " + license.method + " " + license.url).font(.caption2).foregroundStyle(.secondary)
+                            let authHeaders = license.reqHeaders.filter { k, _ in let lk = k.lowercased(); return lk.contains("auth") || lk == "cookie" || lk.hasPrefix("x-api") || lk.contains("token") }
+                            if !authHeaders.isEmpty {
+                                Text("Header otorisasi yang dipakai ke server lisensi:").font(.caption2).bold()
+                                ForEach(authHeaders.sorted(by: { $0.key < $1.key }), id: \.0) { kv in
+                                    Text(kv.key + ": " + String(kv.value.prefix(60)) + (kv.value.count > 60 ? "…" : "")).font(.caption2).textSelection(.enabled)
+                                }
+                            } else {
+                                Text("Tanpa header otorisasi — server lisensi terbuka, atau otentikasi lewat cookie sesi.").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Text("Body replay: " + (license.reqBody.isEmpty || license.reqBody == "[binary]" ? "initData (challenge asli biner tidak terekam — server bisa menolak)" : "body request yang terekam")).font(.caption2).foregroundStyle(.secondary)
+                            Button(licenseComparing ? "Membandingkan…" : "Bandingkan lisensi (asli / tanpa auth / tanpa cookie)") {
+                                licenseComparing = true
+                                Task {
+                                    let results = await compareLicense(license: license, drm: event)
+                                    await MainActor.run { licenseCompareResults = results; licenseComparing = false }
+                                }
+                            }
+                            .font(.caption2)
+                            .disabled(licenseComparing)
+                            ForEach(Array(licenseCompareResults.enumerated()), id: \.offset) { _, r in
+                                Text(r.name + ": HTTP \(r.status) · \(r.bytes) byte" + (r.preview.isEmpty ? "" : " — " + r.preview)).font(.caption2).textSelection(.enabled)
+                            }
+                            Button("Simpan script lisensi (.sh + .php + .py)") {
+                                let f = DateFormatter()
+                                f.dateFormat = "yyyyMMdd-HHmm"
+                                let stamp = f.string(from: Date())
+                                let dir = DownloadStore.downloadsDirectory()
+                                let sh = dir.appendingPathComponent("drm-license-" + stamp + ".sh")
+                                let php = dir.appendingPathComponent("drm-license-" + stamp + ".php")
+                                let py = dir.appendingPathComponent("drm-license-" + stamp + ".py")
+                                try? DrmScriptBuilder.shScript(license: license, drm: event).write(to: sh, atomically: true, encoding: .utf8)
+                                try? DrmScriptBuilder.phpScript(license: license, drm: event).write(to: php, atomically: true, encoding: .utf8)
+                                try? DrmScriptBuilder.pythonScript(license: license, drm: event).write(to: py, atomically: true, encoding: .utf8)
+                                drmScriptURLs.append(contentsOf: [sh, php, py])
+                            }
+                            .font(.caption2)
+                            ForEach(drmScriptURLs, id: \.self) { u in
+                                ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
+                            }
+                        } else {
+                            Text("Request server lisensi tidak tertangkap di rekaman ini (mungkin dikirim sebelum rekaman dimulai, atau bukan lewat fetch/XHR).").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    if event.algo == "clearkey-key" {
+                        let keyHex = WebForensics.hexFromBase64URL(event.hex)
+                        let kid = event.drmKids.first ?? ""
+                        Text("Dekripsi offline — kunci ini memang dikirim sebagai JSON, jadi bisa dipakai di luar CDM:").font(.caption2).bold()
+                        if !keyHex.isEmpty {
+                            Text("ffmpeg -decryption_key " + keyHex + " -i input.mp4 -c copy output.mp4").font(.caption2).textSelection(.enabled)
+                            Button("Salin perintah ffmpeg") { UIPasteboard.general.string = "ffmpeg -decryption_key " + keyHex + " -i input.mp4 -c copy output.mp4" }
+                                .font(.caption2)
+                            if !kid.isEmpty {
+                                Text("shaka-packager --enable_raw_key_decryption --keys label=" + kid + ":key=" + keyHex + " in=input.mp4,stream=video,output=output.mp4").font(.caption2).textSelection(.enabled)
+                            }
+                            Button(decryptingVideo ? "Mengunduh + mendekripsi…" : "Unduh + dekripsi video ini") {
+                                decryptingVideo = true
+                                Task {
+                                    let keyData = Data(hexString: keyHex)
+                                    let manifest = hostEvents.first(where: { $0.kind == .request && $0.m3u8 != nil })
+                                    var result: URL?
+                                    if let keyData = keyData, let m = manifest, let url = URL(string: m.url) {
+                                        result = try? await MediaEngine.saveHLS(playlistURL: url, headers: m.reqHeaders, decryptKey: keyData)
+                                    }
+                                    await MainActor.run {
+                                        decryptedVideoURL = result
+                                        decryptingVideo = false
+                                    }
+                                }
+                            }
+                            .font(.caption2)
+                            .disabled(decryptingVideo)
+                            if let u = decryptedVideoURL { ShareLink("Bagikan video terdekripsi", item: u).font(.caption2) }
+                            Button("Simpan key file ClearKey (.json)") {
+                                let f = DateFormatter()
+                                f.dateFormat = "yyyyMMdd-HHmm"
+                                let obj: [String: Any] = ["keys": [["kty": "oct", "k": event.hex, "kid": kid]]]
+                                if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
+                                    let url = DownloadStore.downloadsDirectory().appendingPathComponent("clearkey-" + f.string(from: Date()) + ".json")
+                                    try? data.write(to: url)
+                                    drmExportURL = url
+                                }
+                            }
+                            .font(.caption2)
+                        }
+                        Text("Ganti input.mp4 dengan file video terenkripsinya (unduh dulu dari tab Media).").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if event.algo == "aes128-key" {
+                        let rawIV = hostEvents.first { $0.m3u8?.drmKeyURI == event.url }?.m3u8?.drmKeyIV ?? ""
+                        let ivHex = rawIV.hasPrefix("0x") ? String(rawIV.dropFirst(2)) : rawIV
+                        let iv = ivHex.isEmpty ? "00000000000000000000000000000000" : ivHex
+                        Text("Dekripsi segmen dengan openssl:").font(.caption2).bold()
+                        Text("openssl enc -d -aes-128-cbc -K " + event.hex + " -iv " + iv + " -in segmen.ts -out segmen-plain.ts").font(.caption2).textSelection(.enabled)
+                        if rawIV.isEmpty { Text("IV tidak tertulis di playlist — IV default = nomor urut segmen (0 untuk segmen pertama, sebagai hex 16 byte).").font(.caption2).foregroundStyle(.secondary) }
+                        Button("Salin perintah openssl") { UIPasteboard.general.string = "openssl enc -d -aes-128-cbc -K " + event.hex + " -iv " + iv + " -in segmen.ts -out segmen-plain.ts" }
+                            .font(.caption2)
+                    }
+                }
+            }
+            // Sesi streaming DRM: semua request yang jadi satu aliran
+            // dengan stream terproteksi ini — manifest, API pemutar yang
+            // mengeluarkannya, request lisensi, dan segmen-segmennya.
+            if event.algo == "m3u8" || event.algo == "mpd" || event.algo == "api" {
+                DetailSection(title: "Sesi streaming DRM — semua request") {
+                    let base = streamBase(url: event.url)
+                    let streamReqs = hostEvents.filter { $0.kind == .request && (base.isEmpty ? false : $0.url.hasPrefix(base)) }
+                    let apiReqs = hostEvents.filter { $0.kind == .request && !$0.resBody.isEmpty && $0.resBody.contains(event.url) }
+                    let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense && $0.time >= event.time }
+                    let segs = streamReqs.filter { $0.url != event.url }
+                    var bytes = 0
+                    var bytesKnown = false
+                    for r in streamReqs {
+                        for (k, v) in r.resHeaders where k.lowercased() == "content-length" {
+                            if let n = Int(v) { bytes += n; bytesKnown = true }
+                        }
+                    }
+                    Text("Manifest: " + event.url).font(.caption2).textSelection(.enabled)
+                    if !apiReqs.isEmpty {
+                        Text("API pemutar yang mengeluarkan manifest ini:").font(.caption2).bold()
+                        ForEach(apiReqs) { a in
+                            Text(a.method + " " + a.url).font(.caption2).textSelection(.enabled)
+                        }
+                    }
+                    Text("Request lisensi: \(licReqs.count)" + (licReqs.first.map { " — " + $0.method + " " + $0.url } ?? "")).font(.caption2).textSelection(.enabled)
+                    Text("Segmen/media dari manifest ini: \(segs.count) request" + (bytesKnown ? " · ~\(bytes) byte (dari header content-length)" : "")).font(.caption2)
+                    ForEach(Array(segs.prefix(8))) { s in
+                        Text(s.method + " " + (URL(string: s.url)?.lastPathComponent ?? s.url) + (s.status > 0 ? " · HTTP \(s.status)" : "")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if segs.count > 8 { Text("…dan \(segs.count - 8) segmen lagi (lihat Timeline, filter Request).").font(.caption2).foregroundStyle(.secondary) }
+                    Button("Ekspor sesi streaming ini (.json)") {
+                        let f = DateFormatter()
+                        f.dateFormat = "yyyyMMdd-HHmm"
+                        let obj: [String: Any] = [
+                            "manifest": event.url,
+                            "api": apiReqs.map { $0.method + " " + $0.url },
+                            "licenseRequests": licReqs.map { $0.method + " " + $0.url },
+                            "segments": segs.map { $0.method + " " + $0.url + " HTTP \($0.status)" },
+                            "exportedAt": ISO8601DateFormatter().string(from: Date())
+                        ]
+                        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
+                            let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-sesi-" + f.string(from: Date()) + ".json")
+                            try? data.write(to: url)
+                            drmExportURL = url
+                        }
+                    }
+                    .font(.caption2)
+                    if let u = drmExportURL { ShareLink("Bagikan sesi (.json)", item: u).font(.caption2) }
+                    Button("Ekspor bundle sesi DRM (.zip)") {
+                        let f = DateFormatter()
+                        f.dateFormat = "yyyyMMdd-HHmm"
+                        let stamp = f.string(from: Date())
+                        var files: [(name: String, data: Data)] = []
+                        if let m = hostEvents.first(where: { $0.kind == .request && $0.m3u8 != nil && !$0.resBody.isEmpty }) {
+                            files.append(("manifest.m3u8", Data(m.resBody.utf8)))
+                        } else if let m = hostEvents.first(where: { $0.kind == .request && $0.url.lowercased().hasSuffix(".mpd") && !$0.resBody.isEmpty }) {
+                            files.append(("manifest.mpd", Data(m.resBody.utf8)))
+                        }
+                        if let ch = hostEvents.first(where: { $0.kind == .drm && !$0.hex.isEmpty && $0.algo != "aes128-key" }), let d = Data(hexString: ch.hex) {
+                            files.append(("challenge.bin", d))
+                        }
+                        if let license = hostEvents.first(where: { $0.kind == .request && $0.drmLicense }) {
+                            files.append(("license-request.txt", Data((license.method + " " + license.url + "\n" + license.reqBody).utf8)))
+                            if !license.resBody.isEmpty { files.append(("license-response.txt", Data(license.resBody.utf8))) }
+                            files.append(("license-script.sh", Data(DrmScriptBuilder.shScript(license: license, drm: event).utf8)))
+                            files.append(("license-script.php", Data(DrmScriptBuilder.phpScript(license: license, drm: event).utf8)))
+                            files.append(("license-script.py", Data(DrmScriptBuilder.pythonScript(license: license, drm: event).utf8)))
+                        }
+                        let obj: [String: Any] = ["manifest": event.url, "kids": event.drmKids, "system": event.drmSystem, "exportedAt": ISO8601DateFormatter().string(from: Date())]
+                        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
+                            files.append(("sesi.json", data))
+                        }
+                        let zip = ZipBuilder.zip(files: files)
+                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-bundle-" + stamp + ".zip")
+                        try? zip.write(to: url)
+                        drmBundleURL = url
+                    }
+                    .font(.caption2)
+                    if let u = drmBundleURL { ShareLink("Bagikan bundle (.zip)", item: u).font(.caption2) }
+                    Button("Ekspor config player (Shaka + dash.js)") {
+                        let f = DateFormatter()
+                        f.dateFormat = "yyyyMMdd-HHmm"
+                        let stamp = f.string(from: Date())
+                        let dir = DownloadStore.downloadsDirectory()
+                        let json = dir.appendingPathComponent("player-config-" + stamp + ".json")
+                        let js = dir.appendingPathComponent("player-config-" + stamp + ".js")
+                        try? PlayerConfigBuilder.shakaConfig(hostEvents: hostEvents).write(to: json, atomically: true, encoding: .utf8)
+                        try? PlayerConfigBuilder.dashjsConfig(hostEvents: hostEvents).write(to: js, atomically: true, encoding: .utf8)
+                        playerConfigURLs = [json, js]
+                    }
+                    .font(.caption2)
+                    ForEach(playerConfigURLs, id: \.self) { u in
+                        ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
+                    }
+                    Button("Ekspor HAR khusus DRM (.har)") {
+                        drmHarURL = HARBuilder.exportDrm(events: hostEvents, host: URL(string: event.url)?.host ?? "web")
+                    }
+                    .font(.caption2)
+                    if let u = drmHarURL { ShareLink("Bagikan HAR DRM (.har)", item: u).font(.caption2) }
+                    Button("Ekspor laporan DRM (.pdf)") {
+                        let f = DateFormatter()
+                        f.dateFormat = "yyyyMMdd-HHmm"
+                        let host = URL(string: event.url)?.host ?? "web"
+                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("DRM-laporan-" + host + "-" + f.string(from: Date()) + ".pdf")
+                        let data = DrmReportBuilder.pdf(hostEvents: hostEvents, host: host)
+                        try? data.write(to: url)
+                        drmPdfURL = url
+                    }
+                    .font(.caption2)
+                    if let u = drmPdfURL { ShareLink("Bagikan laporan DRM (.pdf)", item: u).font(.caption2) }
                 }
             }
             if event.kind == .ws {
@@ -2513,8 +4120,20 @@ private struct ForensicDetailView: View {
                 }
                 Button("Replay request ini") { onReplay?() }
                     .buttonStyle(.bordered)
+                Button(apiTesterSent ? "Terkirim ke API Tester ✓" : "Kirim ke API Tester") {
+                    _ = EndpointExtractor.sendRequestToApiTester(event)
+                    apiTesterSent = true
+                }
+                .buttonStyle(.bordered)
+                .disabled(apiTesterSent)
                 Button("Salin sebagai cURL") { UIPasteboard.general.string = CurlBuilder.command(for: event) }
                 if !event.reqBody.isEmpty {
+                if !event.challengeProto.isEmpty {
+                    DetailSection(title: "Challenge (protobuf)") {
+                        Text(event.challengeProto).font(.caption2).textSelection(.enabled)
+                        Text("Struktur protobuf dari body request (field: tipe = nilai). Field 2 biasanya berisi LicenseRequest; field 4 (kalau ada) adalah request ID Widevine.").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
                     DetailSection(title: "Request body") { Text(event.reqBody).font(.caption2).textSelection(.enabled) }
                     DecodeSection(text: event.reqBody)
                 }
@@ -2523,6 +4142,35 @@ private struct ForensicDetailView: View {
                         if !event.resBody.isEmpty { Text(String(event.resBody.prefix(2000))).font(.caption2).textSelection(.enabled) }
                     }
                     if !event.resBody.isEmpty { DecodeSection(text: event.resBody) }
+                    let sec = SecurityHeaders.analyze(event.resHeaders)
+                    DetailSection(title: "Header keamanan (skor \(sec.score)/\(sec.max))") {
+                        ForEach(sec.checks, id: \.name) { c in
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text((c.present ? "Ada " : "Tidak ada ") + c.name + (c.present ? " (+\(c.points))" : "")).font(.caption2).bold().foregroundStyle(c.present ? .green : .orange)
+                                Text(c.note).font(.caption2).foregroundStyle(.secondary)
+                                if !c.value.isEmpty { Text(String(c.value.prefix(120))).font(.caption2).textSelection(.enabled) }
+                            }
+                            .padding(.bottom, 2)
+                        }
+                        Text("Skor dihitung dari header respons request ini saja — header halaman utama bisa berbeda dari header resource lain.").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Button("Simpan script request ini (.sh + .php + .py)") {
+                    let f = DateFormatter()
+                    f.dateFormat = "yyyyMMdd-HHmm"
+                    let stamp = f.string(from: Date())
+                    let dir = DownloadStore.downloadsDirectory()
+                    let sh = dir.appendingPathComponent("req-" + stamp + ".sh")
+                    let php = dir.appendingPathComponent("req-" + stamp + ".php")
+                    let py = dir.appendingPathComponent("req-" + stamp + ".py")
+                    try? CurlBuilder.command(for: event).write(to: sh, atomically: true, encoding: .utf8)
+                    try? PHPScriptBuilder.script(for: event).write(to: php, atomically: true, encoding: .utf8)
+                    try? RequestScriptBuilder.pythonScript(for: event).write(to: py, atomically: true, encoding: .utf8)
+                    reqScriptURLs = [sh, php, py]
+                }
+                .font(.caption2)
+                ForEach(reqScriptURLs, id: \.self) { u in
+                    ShareLink("Bagikan " + u.lastPathComponent, item: u).font(.caption2)
                 }
                 Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
             }
@@ -2704,6 +4352,7 @@ private struct ReplayView: View {
     @State private var sending = false
     @State private var authOverride = ""
     @State private var stripAuth = false
+    @State private var delaySeconds = 0
 
     init(event: ForensicEvent) {
         self.event = event
@@ -2727,6 +4376,16 @@ private struct ReplayView: View {
                 Section("Auth (opsional)") {
                     TextField("Authorization baru (kosong = pakai header di atas)", text: $authOverride).autocapitalization(.none).autocorrectionDisabled()
                     Toggle("Kirim TANPA auth (hapus Authorization + Cookie)", isOn: $stripAuth)
+                }
+                Section("Jeda sebelum kirim (throttle)") {
+                    Picker("Jeda", selection: $delaySeconds) {
+                        Text("Tanpa jeda").tag(0)
+                        Text("1 detik").tag(1)
+                        Text("2 detik").tag(2)
+                        Text("5 detik").tag(5)
+                        Text("10 detik").tag(10)
+                    }
+                    Text("Request dikirim setelah jeda — berguna untuk meniru trafik manusia atau menghindari rate limit server.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
                     Button(sending ? "Mengirim…" : "Kirim") { send() }
@@ -2767,13 +4426,16 @@ private struct ReplayView: View {
         response = ""
         let started = Date()
         Task {
+            if delaySeconds > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
+            }
             do {
                 let (data, resp) = try await URLSession.shared.data(for: request)
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
                 let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 let text = String(data: data, encoding: .utf8) ?? "[bukan teks, \(data.count) byte]"
                 await MainActor.run {
-                    response = "HTTP \(status) · \(ms) ms · \(data.count) byte\n\n" + String(text.prefix(4000))
+                    response = "HTTP \(status) · \(ms) ms · \(data.count) byte" + (delaySeconds > 0 ? " · jeda \(delaySeconds) dtk" : "") + "\n\n" + String(text.prefix(4000))
                     sending = false
                 }
             } catch {
@@ -2826,6 +4488,275 @@ private struct ForensicDiffView: View {
                 }
             }
             .navigationTitle("Bandingkan dengan baseline")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+}
+
+/// Cookie pihak ketiga (item 38): domain lain yang memasang cookie di
+/// halaman ini — dipakai untuk pelacakan lintas situs.
+private struct ThirdPartyCookiesView: View {
+    var hostEvents: [ForensicEvent]
+    var pageHost: String
+    @Environment(\.dismiss) private var dismiss
+
+    private var groups: [(domain: String, names: [String], count: Int)] {
+        var map: [String: (names: Set<String>, count: Int)] = [:]
+        for e in hostEvents where e.kind == .request {
+            let host = URL(string: e.url)?.host ?? ""
+            for setCookie in e.resHeaders.filter({ $0.key.lowercased() == "set-cookie" }).map({ $0.value }) {
+                let parts = setCookie.split(separator: ";")
+                guard let first = parts.first else { continue }
+                let name = String(first.split(separator: "=", maxSplits: 1).first ?? "").trimmingCharacters(in: .whitespaces)
+                var domain = host
+                for attr in parts.dropFirst() {
+                    let kv = attr.split(separator: "=", maxSplits: 1)
+                    if kv.count == 2 && String(kv[0]).trimmingCharacters(in: .whitespaces).lowercased() == "domain" {
+                        domain = String(kv[1]).trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                    }
+                }
+                if domain == pageHost || domain.hasSuffix("." + pageHost) || pageHost.hasSuffix("." + domain) { continue }
+                var entry = map[domain] ?? (Set(), 0)
+                if !name.isEmpty { entry.names.insert(name) }
+                entry.count += 1
+                map[domain] = entry
+            }
+        }
+        return map.map { (domain: $0.key, names: Array($0.value.names).sorted(), count: $0.value.count) }.sorted(by: { $0.count > $1.count })
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if groups.isEmpty {
+                    Text("Tidak ada cookie pihak ketiga — semua cookie dipasang domain halaman ini sendiri.").foregroundStyle(.secondary)
+                } else {
+                    Text("Domain lain yang memasang cookie di halaman ini (\(groups.count) domain). Cookie pihak ketiga dipakai untuk pelacakan lintas situs.").font(.caption).foregroundStyle(.secondary)
+                    ForEach(groups, id: \.domain) { g in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(g.domain).font(.caption).bold()
+                            Text(g.names.isEmpty ? "\(g.count)x set-cookie" : g.names.joined(separator: ", ") + " · \(g.count)x").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Cookie pihak ketiga")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+}
+
+/// Bandingkan dua rekaman (item 39): pilih dua situs, lihat endpoint/
+/// token/cookie/HMAC yang muncul atau hilang — pakai ForensicDiff yang
+/// sama dengan pembanding baseline.
+private struct CompareRecordingsView: View {
+    var allEvents: [String: [ForensicEvent]]
+    @Environment(\.dismiss) private var dismiss
+    @State private var firstHost = ""
+    @State private var secondHost = ""
+
+    private var hosts: [String] {
+        allEvents.keys.sorted { (allEvents[$0]?.count ?? 0) > (allEvents[$1]?.count ?? 0) }
+    }
+
+    private var diff: ForensicDiff? {
+        guard !firstHost.isEmpty, !secondHost.isEmpty, firstHost != secondHost else { return nil }
+        return ForensicDiff.compute(baseline: allEvents[firstHost] ?? [], current: allEvents[secondHost] ?? [])
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if hosts.count < 2 {
+                    Text("Butuh minimal 2 rekaman situs berbeda — rekam dulu di dua situs.").foregroundStyle(.secondary)
+                } else {
+                    Section("Bandingkan") {
+                        Picker("Rekaman pertama", selection: $firstHost) {
+                            ForEach(hosts, id: \.self) { h in Text(h + " (\(allEvents[h]?.count ?? 0))").tag(h) }
+                        }
+                        Picker("Rekaman kedua", selection: $secondHost) {
+                            ForEach(hosts, id: \.self) { h in Text(h + " (\(allEvents[h]?.count ?? 0))").tag(h) }
+                        }
+                        Text("Yang dihitung: endpoint, token, cookie, dan HMAC yang ada di rekaman kedua tapi tidak di pertama (baru), dan sebaliknya (hilang).").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if let d = diff {
+                        if d.isEmpty {
+                            Text("Tidak ada perbedaan — kedua rekaman berisi endpoint, token, cookie, dan HMAC yang sama.")
+                                .foregroundStyle(.secondary)
+                        }
+                        if !d.endpointsAdded.isEmpty {
+                            Section("Endpoint baru di \(secondHost) (\(d.endpointsAdded.count))") {
+                                ForEach(d.endpointsAdded, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                            }
+                        }
+                        if !d.endpointsRemoved.isEmpty {
+                            Section("Endpoint hilang dari \(firstHost) (\(d.endpointsRemoved.count))") {
+                                ForEach(d.endpointsRemoved, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                            }
+                        }
+                        if !d.tokensAdded.isEmpty {
+                            Section("Token baru (\(d.tokensAdded.count))") {
+                                ForEach(d.tokensAdded, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                            }
+                        }
+                        if !d.cookiesAdded.isEmpty {
+                            Section("Cookie baru (\(d.cookiesAdded.count))") {
+                                ForEach(d.cookiesAdded, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                            }
+                        }
+                        if !d.hmacAdded.isEmpty {
+                            Section("HMAC baru (\(d.hmacAdded.count))") {
+                                ForEach(d.hmacAdded, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Bandingkan dua rekaman")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+            .onAppear {
+                if firstHost.isEmpty { firstHost = hosts.first ?? "" }
+                if secondHost.isEmpty { secondHost = hosts.dropFirst().first ?? "" }
+            }
+        }
+    }
+}
+
+/// Replay berurutan dengan jeda (item 44): kirim ulang semua request
+/// situs ini satu per satu, dengan jeda antar request (throttle) —
+/// meniru trafik manusia dan menghindari rate limit.
+private struct SequentialReplayView: View {
+    var hostEvents: [ForensicEvent]
+    @Environment(\.dismiss) private var dismiss
+    @State private var delaySeconds = 2
+    @State private var running = false
+    @State private var results: [(id: UUID, line: String)] = []
+
+    private var requests: [ForensicEvent] {
+        Array(hostEvents.filter { $0.kind == .request }.prefix(20))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Pengaturan") {
+                    Picker("Jeda antar request", selection: $delaySeconds) {
+                        Text("Tanpa jeda").tag(0)
+                        Text("1 detik").tag(1)
+                        Text("2 detik").tag(2)
+                        Text("5 detik").tag(5)
+                        Text("10 detik").tag(10)
+                    }
+                    Text("Maksimal 20 request pertama dari rekaman ini (\(hostEvents.filter { $0.kind == .request }.count) request total). Header dan body dikirim apa adanya seperti yang terekam.").font(.caption2).foregroundStyle(.secondary)
+                    Button(running ? "Berjalan…" : "Mulai replay \(requests.count) request") {
+                        running = true
+                        results = []
+                        Task {
+                            for e in requests {
+                                let line = await sendOne(e)
+                                await MainActor.run { results.append((e.id, line)) }
+                                if delaySeconds > 0 {
+                                    try? await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
+                                }
+                            }
+                            await MainActor.run { running = false }
+                        }
+                    }
+                    .disabled(running || requests.isEmpty)
+                }
+                if !results.isEmpty {
+                    Section("Hasil (\(results.count)/\(requests.count))") {
+                        ForEach(results, id: \.id) { r in
+                            Text(r.line).font(.caption2).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Replay berurutan")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+        }
+    }
+
+    private func sendOne(_ e: ForensicEvent) async -> String {
+        guard let url = URL(string: e.url) else { return "URL tidak valid: " + e.url }
+        var req = URLRequest(url: url)
+        req.httpMethod = e.method.isEmpty ? "GET" : e.method.uppercased()
+        for (k, v) in e.reqHeaders { req.setValue(v, forHTTPHeaderField: k) }
+        if !e.reqBody.isEmpty { req.httpBody = Data(e.reqBody.utf8) }
+        let started = Date()
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            return "HTTP \(status) · \(ms) ms · \(data.count) byte — " + e.method.uppercased() + " " + e.url
+        } catch {
+            return "Gagal — " + e.method.uppercased() + " " + e.url + " (" + error.localizedDescription + ")"
+        }
+    }
+}
+
+/// Statistik rekaman (item 46): jumlah per jenis event, situs teratas,
+/// dan endpoint tersering — ringkasan cepat isi rekaman.
+private struct RecordingStatsView: View {
+    var allEvents: [String: [ForensicEvent]]
+    @Environment(\.dismiss) private var dismiss
+
+    private var events: [ForensicEvent] { allEvents.values.flatMap { $0 } }
+
+    private var byKind: [(String, Int)] {
+        let grouped = Dictionary(grouping: events, by: { $0.kind.rawValue })
+        return grouped.map { ($0.key, $0.value.count) }.sorted(by: { $0.1 > $1.1 })
+    }
+
+    private var byHost: [(String, Int)] {
+        allEvents.map { ($0.key, $0.value.count) }.sorted(by: { $0.1 > $1.1 })
+    }
+
+    private var topEndpoints: [(String, Int)] {
+        let reqs = events.filter { $0.kind == .request }
+        let grouped = Dictionary(grouping: reqs, by: { e in
+            e.method.uppercased() + " " + (URL(string: e.url)?.host ?? "") + (URL(string: e.url)?.path ?? "")
+        })
+        return grouped.map { ($0.key, $0.value.count) }.sorted(by: { $0.1 > $1.1 }).prefix(10).map { ($0.key, $0.value) }
+    }
+
+    private var tokenCount: Int { events.reduce(0) { $0 + $1.tokens.count } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Ringkasan") {
+                    Text("Total \(events.count) event · \(allEvents.count) situs · \(tokenCount) token ditemukan").font(.caption)
+                    if let first = events.min(by: { $0.time < $1.time }), let last = events.max(by: { $0.time < $1.time }) {
+                        let tf = DateFormatter()
+                        tf.dateFormat = "HH:mm:ss"
+                        Text("Rentang: " + tf.string(from: first.time) + " – " + tf.string(from: last.time)).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Section("Per jenis event") {
+                    ForEach(byKind, id: \.0) { k, c in
+                        HStack { Text(k).font(.caption); Spacer(); Text(String(c)).font(.caption).bold() }
+                    }
+                }
+                Section("Situs teratas") {
+                    ForEach(byHost.prefix(10), id: \.0) { h, c in
+                        HStack { Text(h).font(.caption); Spacer(); Text(String(c)).font(.caption).bold() }
+                    }
+                }
+                Section("Endpoint tersering") {
+                    if topEndpoints.isEmpty {
+                        Text("(belum ada request)").foregroundStyle(.secondary)
+                    }
+                    ForEach(topEndpoints, id: \.0) { ep, c in
+                        HStack(alignment: .top) { Text(ep).font(.caption).textSelection(.enabled); Spacer(); Text("\(c)x").font(.caption).bold() }
+                    }
+                }
+            }
+            .navigationTitle("Statistik rekaman")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
         }
@@ -3073,7 +5004,228 @@ private struct BreakpointSheet: View {
     }
 }
 
-// MARK: - v1.0.98: Secret scanner UI
+// MARK: - v1.0.100: Pindai DRM UI
+
+private struct DrmScanView: View {
+    var result: BrowserSession.DrmScanResult?
+    var eme: BrowserSession.EmeScanResult?
+    var swEme: [BrowserSession.EmeScanResult.Finding]?
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Dukungan DRM perangkat ini") {
+                    if let r = result {
+                        let names = [("widevine", "Widevine"), ("fairplay", "FairPlay"), ("playready", "PlayReady"), ("clearkey", "ClearKey")]
+                        ForEach(names, id: \.0) { key, label in
+                            HStack {
+                                Text(label)
+                                Spacer()
+                                Text(r.support[key] == true ? "Didukung ✓" : "Tidak didukung").foregroundStyle(r.support[key] == true ? .green : .secondary)
+                            }
+                        }
+                        Text("iOS hanya mendukung FairPlay (Widevine/PlayReady tidak ada di iPhone).").font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        Text("Pindai gagal — buka halaman dulu, lalu coba lagi.").foregroundStyle(.secondary)
+                    }
+                }
+                Section("Video di halaman (\(result?.videos.count ?? 0))") {
+                    if let videos = result?.videos, !videos.isEmpty {
+                        ForEach(Array(videos.enumerated()), id: \.offset) { _, v in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(v.src.isEmpty ? "(tanpa src)" : v.src).font(.caption).lineLimit(2).textSelection(.enabled)
+                                Text(v.hasMediaKeys ? "DRM aktif" + (v.keySystem.isEmpty ? "" : " · " + v.keySystem) : "Belum ada MediaKeys (belum diputar / tidak ter-DRM)").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        Text("Tidak ada elemen <video>/<audio> di halaman ini.").foregroundStyle(.secondary)
+                    }
+                }
+                Section("Konfigurasi EME di skrip halaman") {
+                    if let items = eme?.found, !items.isEmpty {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, f in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.system).font(.caption).bold()
+                                Text(f.source).font(.caption2).foregroundStyle(.secondary)
+                                Text(f.snippet).font(.caption2).lineLimit(3).textSelection(.enabled)
+                            }
+                        }
+                    } else {
+                        Text("Tidak ada jejak EME (requestMediaKeySystemAccess / keySystem / skd://) di skrip inline halaman ini. Skrip eksternal tidak dipindai di sini.").foregroundStyle(.secondary)
+                    }
+                }
+                Section("EME di service worker") {
+                    if let items = swEme, !items.isEmpty {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, f in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.system).font(.caption).bold()
+                                Text(f.source).font(.caption2).foregroundStyle(.secondary)
+                                Text(f.snippet).font(.caption2).lineLimit(3).textSelection(.enabled)
+                            }
+                        }
+                    } else {
+                        Text("Tidak ada service worker terdaftar di halaman ini, atau skripnya tidak mengandung jejak EME.").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Pindai DRM")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+// MARK: - v1.0.100: Timeline & Diagnosis DRM (item 5 + 12)
+
+private struct DrmTimelineView: View {
+    var allEvents: [ForensicEvent]
+    var activeHost: String
+    @State private var psshExports: [String: URL] = [:]
+
+    private static func gapText(_ s: TimeInterval) -> String {
+        let total = Int(s)
+        if total >= 3600 { return String(total / 3600) + " jam " + String((total % 3600) / 60) + " mnt" }
+        if total >= 60 { return String(total / 60) + " mnt " + String(total % 60) + " dtk" }
+        return String(total) + " dtk"
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Diagnosis DRM — " + activeHost) {
+                    let diag = WebForensics.diagnoseDRM(hostEvents: allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost })
+                    ForEach(Array(diag.enumerated()), id: \.offset) { _, d in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(d.level == "error" ? "ERROR" : d.level == "warning" ? "PERINGATAN" : "OK").font(.caption2).bold().foregroundStyle(d.level == "error" ? .red : d.level == "warning" ? .orange : .green)
+                            Text(d.text).font(.caption)
+                        }
+                    }
+                }
+                Section("Grafik timeline DRM") {
+                    DrmGraphView(events: allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost })
+                }
+                Section("Status lisensi — " + activeHost) {
+                    let hostEvents = allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost }
+                    let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense }
+                    let keyEvents = hostEvents.filter { $0.kind == .drm && $0.algo == "keystatus" }
+                    if licReqs.isEmpty {
+                        Text("Belum ada request server lisensi yang tertangkap di situs ini.").foregroundStyle(.secondary)
+                    } else {
+                        let first = licReqs.min(by: { $0.time < $1.time })!
+                        let age = Int(Date().timeIntervalSince(first.time) / 60)
+                        Text("Lisensi pertama diambil " + String(age) + " menit lalu · " + String(licReqs.count) + " request lisensi").font(.caption)
+                        if let last = keyEvents.last {
+                            Text("Status kunci terakhir: " + String(last.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        if keyEvents.contains(where: { $0.message.lowercased().contains("expired") }) {
+                            Text("Ada kunci yang KEDALUWARSA — video bisa berhenti saat kunci itu dipakai. Durasi pasti lisensi tersimpan di dalam respons lisensi (biner) dan tidak bisa dibaca langsung.").font(.caption2).foregroundStyle(.orange)
+                        }
+                    }
+                }
+                Section("Refresh lisensi — " + activeHost) {
+                    let licReqs = allEvents.filter { (URL(string: $0.url)?.host ?? "web") == activeHost && $0.kind == .request && $0.drmLicense }.sorted(by: { $0.time < $1.time })
+                    if licReqs.isEmpty {
+                        Text("Belum ada request server lisensi yang tertangkap di situs ini.").foregroundStyle(.secondary)
+                    } else {
+                        let tf = DateFormatter()
+                        tf.dateFormat = "HH:mm:ss"
+                        ForEach(Array(licReqs.enumerated()), id: \.offset) { i, r in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tf.string(from: r.time) + " · " + r.method + " " + (URL(string: r.url)?.host ?? r.url)).font(.caption).bold()
+                                if i > 0 {
+                                    let gap = r.time.timeIntervalSince(licReqs[i - 1].time)
+                                    Text("jeda " + Self.gapText(gap) + " dari lisensi sebelumnya").font(.caption2).foregroundStyle(.secondary)
+                                } else {
+                                    Text("lisensi pertama di rekaman ini").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("DRM per situs (sesi ini)") {
+                    let byHost = Dictionary(grouping: allEvents.filter { $0.kind == .drm }, by: { URL(string: $0.url)?.host ?? "web" })
+                    ForEach(byHost.keys.sorted(), id: \.self) { h in
+                        let evs = byHost[h] ?? []
+                        let systems = Array(Set(evs.map { $0.keyInfo }.filter { !$0.isEmpty })).sorted()
+                        let kids = Array(Set(evs.flatMap { $0.drmKids })).sorted()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(h).font(.caption).bold()
+                            Text("Sistem: " + (systems.isEmpty ? "—" : systems.joined(separator: ", ")) + " · \(evs.count) event" + (kids.isEmpty ? "" : " · KID: " + kids.joined(separator: ", "))).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("PSSH mentah tersimpan (basis data)") {
+                    let db = WebForensics.loadDrmPssh()
+                    if db.isEmpty {
+                        Text("Belum ada pssh tersimpan — pssh dari generateRequest tercatat otomatis per KID.").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(db.keys.sorted(), id: \.self) { h in
+                            let perHost = db[h] ?? [:]
+                            ForEach(perHost.keys.sorted(), id: \.self) { kid in
+                                let entry = perHost[kid]
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(h + " · " + kid).font(.caption).bold()
+                                    Text((entry?.system ?? "") + " · pssh " + String((entry?.hex ?? "").prefix(64)) + ((entry?.hex ?? "").count > 64 ? "…" : "")).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                                    Button("Ekspor .pssh") {
+                                        guard let hex = entry?.hex, let data = Data(hexString: hex) else { return }
+                                        let safeKid = kid.replacingOccurrences(of: "/", with: "-")
+                                        let url = DownloadStore.downloadsDirectory().appendingPathComponent("pssh-" + safeKid + ".pssh")
+                                        try? data.write(to: url)
+                                        psshExports[kid] = url
+                                    }
+                                    .font(.caption2)
+                                    if let u = psshExports[kid] { ShareLink("Bagikan .pssh", item: u).font(.caption2) }
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("Semua event DRM (\(allEvents.filter { $0.kind == .drm }.count))") {
+                    let drm = allEvents.filter { $0.kind == .drm }.sorted(by: { $0.time > $1.time })
+                    ForEach(drm) { e in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text((URL(string: e.url)?.host ?? "") + " · " + e.algo).font(.caption).bold()
+                            Text(String(e.message.split(separator: "\n").first ?? "")).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Timeline DRM")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}// MARK: - v1.0.100: Grafik timeline DRM (item 26)
+
+private struct DrmGraphView: View {
+    var events: [ForensicEvent]
+    var body: some View {
+        let drm = events.filter { $0.kind == .drm }.sorted(by: { $0.time < $1.time })
+        if drm.isEmpty {
+            Text("Belum ada event DRM di situs ini.").foregroundStyle(.secondary)
+        } else {
+            let start = drm.first!.time
+            let end = drm.last!.time
+            let span = max(end.timeIntervalSince(start), 1)
+            let lanes = ["keysystem", "generateRequest", "license", "keystatus", "lain"]
+            VStack(alignment: .leading, spacing: 4) {
+                GeometryReader { geo in
+                    Canvas { ctx, size in
+                        for (li, lane) in lanes.enumerated() {
+                            let y = 12 + Double(li) * 22
+                            ctx.stroke(Path { p in p.move(to: CGPoint(x: 8, y: y)); p.addLine(to: CGPoint(x: size.width - 8, y: y)) }, with: .color(.gray.opacity(0.25)), lineWidth: 1)
+                            ctx.draw(Text(lane).font(.caption2).foregroundStyle(.secondary), at: CGPoint(x: 8, y: y - 9), anchor: .leading)
+                        }
+                        for e in drm {
+                            let lane = e.algo == "keysystem" ? 0 : (e.algo == "cenc" || e.algo == "generateRequest") ? 1 : (e.algo == "license" || e.algo == "license-response") ? 2 : e.algo == "keystatus" ? 3 : 4
+                            let x = 8 + (e.time.timeIntervalSince(start) / span) * (size.width - 16)
+                            let y = 12 + Double(lane) * 22
+                            let color: Color = lane == 0 ? .blue : lane == 1 ? .purple : lane == 2 ? .orange : lane == 3 ? .green : .gray
+                            ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: y - 4, width: 8, height: 8)), with: .color(color))
+                        }
+                    }
+                }
+                .frame(height: 130)
+                Text("Rentang: " + String(format: "%.1f", span) + " detik · " + String(drm.count) + " event").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+}// MARK: - v1.0.98: Secret scanner UI
 
 private struct SecretScanView: View {
     var findings: [SecretFinding]
@@ -3292,7 +5444,10 @@ private struct TrackerMapView: View {
 /// Fingerprint profile (v1.0.99): grouped tracking signals the page used.
 private struct FingerprintView: View {
     var hostEvents: [ForensicEvent]
+    var session: BrowserSession
     @Environment(\.dismiss) private var dismiss
+    @State private var raw: BrowserSession.FingerprintResult?
+    @State private var scanning = false
 
     private var groups: [(key: String, count: Int, sample: String)] {
         var order: [String] = []
@@ -3310,6 +5465,30 @@ private struct FingerprintView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Nilai mentah") {
+                    Button(scanning ? "Memindai…" : "Pindai nilai sidik jari") {
+                        scanning = true
+                        session.scanFingerprint { result in
+                            raw = result
+                            scanning = false
+                        }
+                    }
+                    .disabled(scanning)
+                    if let r = raw {
+                        Text("Canvas hash: " + (r.canvasHash.isEmpty ? "—" : r.canvasHash)).font(.caption2).textSelection(.enabled)
+                        Text("WebGL renderer: " + (r.webglRenderer.isEmpty ? "—" : r.webglRenderer)).font(.caption2).textSelection(.enabled)
+                        Text("WebGL vendor: " + (r.webglVendor.isEmpty ? "—" : r.webglVendor)).font(.caption2).textSelection(.enabled)
+                        Text("Font terdeteksi: " + (r.fonts.isEmpty ? "—" : r.fonts)).font(.caption2).textSelection(.enabled)
+                        Text("Layar: " + (r.screen.isEmpty ? "—" : r.screen)).font(.caption2)
+                        Text("Zona waktu: " + (r.timezone.isEmpty ? "—" : r.timezone) + " (offset " + String(r.timezoneOffset) + " mnt)").font(.caption2)
+                        Text("Bahasa: " + (r.language.isEmpty ? "—" : r.language) + (r.languages.isEmpty ? "" : " · " + r.languages)).font(.caption2)
+                        Text("User-Agent: " + (r.userAgent.isEmpty ? "—" : r.userAgent)).font(.caption2).textSelection(.enabled)
+                        Text("CPU: \(r.hardwareConcurrency) core · RAM: " + String(format: "%.2g", r.deviceMemory) + " GB").font(.caption2)
+                        Text("Nilai-nilai ini yang dipakai situs untuk mengenali perangkat — hash canvas yang sama di dua situs berarti situs itu bisa tahu ini perangkat yang sama.").font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        Text("Ketuk tombol di atas untuk menghitung nilai sidik jari halaman ini saat ini.").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
                 if groups.isEmpty {
                     Text("Tidak ada sinyal pelacak yang terekam (canvas/WebGL/font/audio).").foregroundStyle(.secondary)
                 } else {
