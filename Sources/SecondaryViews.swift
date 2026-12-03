@@ -1699,7 +1699,7 @@ struct DetectedMediaView: View {
                             try aData.write(to: aFile)
                             let name = store.uniqueDownloadFileName(fileName(for: media))
                             let dest = store.downloadsDir.appendingPathComponent(name)
-                            try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
+                            try await MediaMuxer.muxOrTranscode(videoFile: vFile, audioFile: aFile, outputFile: dest)
                             try? FileManager.default.removeItem(at: vFile)
                             try? FileManager.default.removeItem(at: aFile)
                             await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
@@ -1732,7 +1732,7 @@ struct DetectedMediaView: View {
                             let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
                             let name = store.uniqueDownloadFileName(fileName(for: media))
                             let dest = store.downloadsDir.appendingPathComponent(name)
-                            try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
+                            try await MediaMuxer.muxOrTranscode(videoFile: vFile, audioFile: aFile, outputFile: dest)
                             try? FileManager.default.removeItem(at: vFile)
                             try? FileManager.default.removeItem(at: aFile)
                             await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }

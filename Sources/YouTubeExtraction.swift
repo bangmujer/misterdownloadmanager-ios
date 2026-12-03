@@ -240,16 +240,17 @@ enum YouTubeExtraction {
             }
             guard mime.hasPrefix("video/"),
                   let resolution = MediaDetector.YouTubeFormat.videoLabel(itag: itag, mime: mime) else { return }
-            // The label names the codec and whether the audio merges:
+            // The label names the codec and what happens to the audio:
             // H.264 rows download as one file with audio ("gabung"),
-            // VP9/AV1 rows cannot be muxed into MP4 by AVFoundation
-            // so their audio arrives as a separate file ("pisah").
-            // The codec comes from YouTubeKit's `codec` field, not
-            // from `mimeType` (container only — see codecName).
+            // VP9/AV1 rows are remuxed during download — the video is
+            // re-encoded to H.264 so it can go into one .mp4 ("remux",
+            // slower, small quality loss). The codec comes from
+            // YouTubeKit's `codec` field, not from `mimeType`
+            // (container only — see codecName).
             let codec = YouTubeExtraction.codecName(codec: format.codec, itag: itag)
             let muxable = codec == "H.264"
             let media = GrabbedMedia(url: url.absoluteString, kind: .youtube,
-                                     label: "YouTube \(resolution) · \(codec) · \(muxable ? "gabung" : "pisah")", videoTitle: title)
+                                     label: "YouTube \(resolution) · \(codec) · \(muxable ? "gabung" : "remux")", videoTitle: title)
             if isProgressive {
                 progressive.append(media)
             } else {
