@@ -27,7 +27,7 @@ struct ToolsHubView: View {
     @State private var showingTerabox = false
 
     fileprivate enum HubSheet { case grabber, torrent, adBlock, fileSharing, terabox }
-    fileprivate enum HubDestination: Hashable { case apiTester, devTools, passwords, diagnosticLog, settings(SettingsFocus?) }
+    fileprivate enum HubDestination: Hashable { case apiTester, devTools, passwords, diagnosticLog, settings(SettingsFocus?), music }
 
     private enum HubCategory: String, CaseIterable, Identifiable {
         case unduhan, developer, privasi, jaringan
@@ -96,6 +96,8 @@ struct ToolsHubView: View {
             switch destination {
             case .apiTester:
                 ApiTesterView()
+            case .music:
+                MusicLibraryView()
             case .devTools:
                 if let session = store.browserSession {
                     DevToolsView(session: session)
@@ -241,6 +243,7 @@ struct ToolsHubView: View {
         let storedDebrid = DebridService.allCases.filter { MDMSecrets.hasDebridKey(for: $0) }.count
         let remoteOn = store.settings.remoteControlEnabled
         return [
+            HubCard(icon: "music.note", iconText: nil, accent: .mdmAccent, title: "Musik", subtitle: "Putar lagu & video yang sudah diunduh", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .music, sheet: nil, disabled: false),
             HubCard(icon: "play.rectangle", iconText: nil, accent: .mdmAccent, title: "Video Grabber", subtitle: "Temukan link media langsung di HTML", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .grabber, disabled: false),
             HubCard(icon: "icloud.and.arrow.down", iconText: nil, accent: .mdmAccent2, title: "Terabox", subtitle: "Unduh video & gambar dari link Terabox", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .terabox, disabled: false),
             HubCard(icon: "magnet.fill", iconText: nil, accent: .mdmWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", pillTint: .mdmWarning, fullWidth: false, destination: nil, sheet: .torrent, disabled: false),

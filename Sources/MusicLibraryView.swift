@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// The Musik tab: the downloaded music + video library, built by an
-/// automatic scan of the Downloads folder (no manual importing).
-/// Tap a song to play it in the Spotify-style player; tap a video
-/// to open it in the native Apple player.
+/// The Musik library (inside Tools): the downloaded music + video
+/// library, built by an automatic scan of the Downloads folder (no
+/// manual importing). Tap a song to play it in the Spotify-style
+/// player; tap a video to open it in the native Apple player.
 struct MusicLibraryView: View {
     @EnvironmentObject var player: MediaPlayer
     @EnvironmentObject var store: DownloadStore
@@ -13,9 +13,12 @@ struct MusicLibraryView: View {
         segment == 0 ? player.audioTracks : player.videoTracks
     }
 
+    // No NavigationStack of its own: this view is pushed from the
+    // Tools hub's NavigationStack, which supplies the nav bar + back
+    // button. (The Musik tab was removed at the user's request —
+    // the player lives inside Tools now.)
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
                 Picker("Jenis", selection: $segment) {
                     Text("Musik").tag(0)
                     Text("Video").tag(1)
@@ -65,7 +68,6 @@ struct MusicLibraryView: View {
             }
             .onAppear { player.scan() }
             .onChange(of: store.items.filter { $0.state == .completed }.count) { _ in player.scan() }
-        }
     }
 
     private static func prettyBytes(_ bytes: Int64) -> String {

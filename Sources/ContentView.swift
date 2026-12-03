@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Browser, AI chat, My Files, Tools. Settings and API Tester live
 /// inside Tools (Paket B, Fase 4).
 enum AppTab: Hashable {
-    case downloads, browser, music, ai, files, tools
+    case downloads, browser, ai, files, tools
 }
 
 struct ContentView: View {
@@ -38,7 +38,7 @@ struct ContentView: View {
                 // shows the same root views as the iPhone tabs.
                 NavigationSplitView {
                     List(selection: sidebarSelection) {
-                        ForEach([AppTab.downloads, .browser, .music, .ai, .files, .tools], id: \.self) { tab in
+                        ForEach([AppTab.downloads, .browser, .ai, .files, .tools], id: \.self) { tab in
                             Label(sidebarLabel(for: tab), systemImage: sidebarIcon(for: tab)).tag(tab)
                         }
                     }
@@ -62,9 +62,6 @@ struct ContentView: View {
                     detailView(for: .browser)
                         .tabItem { Label("Browser", systemImage: "globe") }
                         .tag(AppTab.browser)
-                    detailView(for: .music)
-                        .tabItem { Label("Musik", systemImage: "music.note") }
-                        .tag(AppTab.music)
                     detailView(for: .ai)
                         .tabItem { Label("AI", systemImage: "sparkles") }
                         .tag(AppTab.ai)
@@ -129,8 +126,6 @@ struct ContentView: View {
                         Button("Batal", role: .cancel) {}
                     }
             }
-        case .music:
-            MusicLibraryView()
         case .browser:
             BrowserView(onExitToDownloads: { selectedTab = .downloads })
         case .ai:
@@ -150,7 +145,6 @@ struct ContentView: View {
         switch tab {
         case .downloads: return "Downloads"
         case .browser: return "Browser"
-        case .music: return "Musik"
         case .ai: return "AI"
         case .files: return "My Files"
         case .tools: return "Tools"
@@ -161,7 +155,6 @@ struct ContentView: View {
         switch tab {
         case .downloads: return "arrow.down.circle"
         case .browser: return "globe"
-        case .music: return "music.note"
         case .ai: return "sparkles"
         case .files: return "folder"
         case .tools: return "wrench.and.screwdriver"
