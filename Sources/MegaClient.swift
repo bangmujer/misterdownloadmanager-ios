@@ -132,7 +132,9 @@ enum MegaCrypto {
             var counter = [UInt8](repeating: 0, count: 16)
             counter[0..<8] = iv8[0..<8]
             var be = blockIndex.bigEndian
-            withUnsafeBytes(of: &be) { counter[8..<16] = Array($0) }
+            withUnsafeBytes(of: &be) { bytes in
+                for i in 0..<8 { counter[8 + i] = bytes[i] }
+            }
             guard let keystream = ecbEncryptBlock(key: key, block: counter) else { return }
             let take = min(16 - streamPos, data.count - offset)
             for i in 0..<take { data[offset + i] ^= keystream[streamPos + i] }

@@ -224,8 +224,6 @@ struct ForensicEvent: Identifiable, Codable {
     var challengeProto: String = ""
     var frame: String = ""
     var videoState: String = ""
-    var frame: String = ""
-    var videoState: String = ""
     var perf: PerfSnapshot?
     var screenshot: String = ""
 }
@@ -2134,14 +2132,14 @@ extension BrowserSession {
             b64: body["b64"] as? String ?? "",
             direction: body["direction"] as? String ?? "",
             bpId: body["bpId"] as? String ?? "",
+            finalURL: body["finalURL"] as? String ?? "",
+            redirected: body["redirected"] as? Bool ?? false,
             drmKids: (body["kids"] as? [String]) ?? [],
             drmSystem: body["system"] as? String ?? "",
             drmSession: body["session"] as? String ?? "",
             challengeProto: body["challengeProto"] as? String ?? "",
             frame: body["frame"] as? String ?? "",
-            videoState: body["videoState"] as? String ?? "",
-            finalURL: body["finalURL"] as? String ?? "",
-            redirected: body["redirected"] as? Bool ?? false)
+            videoState: body["videoState"] as? String ?? "")
         var companions: [ForensicEvent] = []
         if event.kind == .perf, let data = event.message.data(using: .utf8),
            let snap = try? JSONDecoder().decode(PerfSnapshot.self, from: data) {
@@ -2167,7 +2165,7 @@ extension BrowserSession {
             // DRM atau URL server lisensi -> event DRM pendamping.
             let apiDRM = WebForensics.parseApiDRM(resBody: event.resBody, reqBody: event.reqBody)
             if !apiDRM.systems.isEmpty || !apiDRM.licenseURL.isEmpty {
-                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, message: "API streaming butuh DRM: " + (apiDRM.systems.isEmpty ? "sistem tidak disebut" : apiDRM.systems.joined(separator: " + ")) + (apiDRM.licenseURL.isEmpty ? "" : " · server lisensi " + apiDRM.licenseURL), keyInfo: apiDRM.systems.first ?? "", algo: "api", drmSystem: apiDRM.systems.first ?? ""))
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, algo: "api", keyInfo: apiDRM.systems.first ?? "", message: "API streaming butuh DRM: " + (apiDRM.systems.isEmpty ? "sistem tidak disebut" : apiDRM.systems.joined(separator: " + ")) + (apiDRM.licenseURL.isEmpty ? "" : " · server lisensi " + apiDRM.licenseURL), drmSystem: apiDRM.systems.first ?? ""))
             }
         }
         let host = URL(string: event.url)?.host ?? "web"
@@ -2175,7 +2173,7 @@ extension BrowserSession {
         // muncul di filter DRM + Temuan penting.
         if let m = event.m3u8, !m.drm.isEmpty {
             let sys = m.drm.contains("FairPlay") ? "FairPlay" : m.drm.contains("Widevine") ? "Widevine" : m.drm.contains("PlayReady") ? "PlayReady" : ""
-            companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, message: "Playlist m3u8 terenkripsi DRM: " + m.drm + (m.drmKeyURI.isEmpty ? "" : " · key " + m.drmKeyURI), keyInfo: sys, algo: "m3u8", drmSystem: sys))
+            companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, algo: "m3u8", keyInfo: sys, message: "Playlist m3u8 terenkripsi DRM: " + m.drm + (m.drmKeyURI.isEmpty ? "" : " · key " + m.drmKeyURI), drmSystem: sys))
         }
         // DRM audio saja / video saja: manifest audio terenkripsi tapi
         // video tidak (atau sebaliknya).
@@ -2191,7 +2189,7 @@ extension BrowserSession {
                 }
                 let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "audio-drm" }
                 if hasPlainVideo && !alreadyMarked {
-                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Hanya AUDIO yang terenkripsi DRM — videonya tidak terenkripsi.", keyInfo: m.drm, algo: "audio-drm", drmSystem: event.drmSystem))
+                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "audio-drm", keyInfo: m.drm, message: "Hanya AUDIO yang terenkripsi DRM — videonya tidak terenkripsi.", drmSystem: event.drmSystem))
                 }
             } else if isVideo {
                 let hasPlainAudio = bucketM3u8.contains { e in
@@ -2200,7 +2198,7 @@ extension BrowserSession {
                 }
                 let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "video-drm" }
                 if hasPlainAudio && !alreadyMarked {
-                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Hanya VIDEO yang terenkripsi DRM — audionya tidak terenkripsi.", keyInfo: m.drm, algo: "video-drm", drmSystem: event.drmSystem))
+                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "video-drm", keyInfo: m.drm, message: "Hanya VIDEO yang terenkripsi DRM — audionya tidak terenkripsi.", drmSystem: event.drmSystem))
                 }
             }
         }
@@ -2211,7 +2209,7 @@ extension BrowserSession {
                 let urls = Set(bucketEvents.filter { $0.kind == .drm && $0.drmKids.contains(kid) }.map { $0.url } + [event.url])
                 let alreadyMarked = bucketEvents.contains { $0.kind == .drm && $0.algo == "key-reuse" && $0.drmKids.contains(kid) }
                 if urls.count >= 2 && !alreadyMarked {
-                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "KID " + kid + " dipakai ulang di " + String(urls.count) + " video berbeda di situs ini.", keyInfo: event.keyInfo, algo: "key-reuse", drmKids: [kid], drmSystem: event.drmSystem))
+                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "key-reuse", keyInfo: event.keyInfo, message: "KID " + kid + " dipakai ulang di " + String(urls.count) + " video berbeda di situs ini.", drmKids: [kid], drmSystem: event.drmSystem))
                 }
             }
         }
@@ -2220,19 +2218,19 @@ extension BrowserSession {
         if event.kind == .request && (lowerExt == "mpd" || event.mimeType.lowercased().contains("dash")) {
             let mpd = WebForensics.parseMPD(event.resBody)
             if !mpd.systems.isEmpty {
-                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, message: "MPD DASH terproteksi DRM: " + mpd.systems.joined(separator: " + ") + (mpd.kids.isEmpty ? "" : " · KID " + mpd.kids.joined(separator: ", ")), keyInfo: mpd.systems.first ?? "", algo: "mpd", hex: mpd.psshHex, drmKids: mpd.kids, drmSystem: mpd.systems.first ?? ""))
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, algo: "mpd", keyInfo: mpd.systems.first ?? "", message: "MPD DASH terproteksi DRM: " + mpd.systems.joined(separator: " + ") + (mpd.kids.isEmpty ? "" : " · KID " + mpd.kids.joined(separator: ", ")), hex: mpd.psshHex, drmKids: mpd.kids, drmSystem: mpd.systems.first ?? ""))
             }
         }
         // Sertifikat FairPlay (.cer/.der): dipakai player untuk membuat SPC.
         if event.kind == .request && (lowerExt == "cer" || lowerExt == "der" || event.mimeType.lowercased().contains("x-x509-ca-cert")) {
-            companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, message: "Sertifikat FairPlay diunduh: " + event.url + " — dipakai player untuk membuat SPC (Server Playback Context) yang dikirim ke server kunci.", keyInfo: "FairPlay", algo: "cert", drmSystem: "FairPlay"))
+            companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, status: event.status, algo: "cert", keyInfo: "FairPlay", message: "Sertifikat FairPlay diunduh: " + event.url + " — dipakai player untuk membuat SPC (Server Playback Context) yang dikirim ke server kunci.", drmSystem: "FairPlay"))
         }
         // Rotasi kunci: KID baru yang belum pernah tercatat di host ini.
         if event.kind == .drm && !event.drmKids.isEmpty {
             let prevKids = Set((forensicEvents[host] ?? []).flatMap { $0.drmKids })
             let newKids = Set(event.drmKids).subtracting(prevKids)
             if !prevKids.isEmpty && !newKids.isEmpty {
-                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Kunci berganti di tengah stream (rotasi): KID baru " + newKids.sorted().joined(separator: ", ") + " — sebelumnya: " + prevKids.sorted().joined(separator: ", "), keyInfo: event.keyInfo, algo: "key-rotation", drmKids: Array(newKids), drmSystem: event.drmSystem, drmSession: event.drmSession))
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "key-rotation", keyInfo: event.keyInfo, message: "Kunci berganti di tengah stream (rotasi): KID baru " + newKids.sorted().joined(separator: ", ") + " — sebelumnya: " + prevKids.sorted().joined(separator: ", "), drmKids: Array(newKids), drmSystem: event.drmSystem, drmSession: event.drmSession))
             }
         }
         // AES-128 HLS: ambil kunci segmennya (bisa dilihat — bukan CDM).
@@ -2265,7 +2263,7 @@ extension BrowserSession {
             let systems = Set(((forensicEvents[host] ?? []).filter { $0.kind == .drm }.map { $0.drmSystem } + [event.drmSystem]).filter { !$0.isEmpty })
             let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "multi-drm" }
             if systems.count >= 2 && !alreadyMarked {
-                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Multi-DRM: video ini pakai " + systems.sorted().joined(separator: " + ") + " sekaligus.", keyInfo: event.keyInfo, algo: "multi-drm", drmSystem: event.drmSystem))
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "multi-drm", keyInfo: event.keyInfo, message: "Multi-DRM: video ini pakai " + systems.sorted().joined(separator: " + ") + " sekaligus.", drmSystem: event.drmSystem))
             }
         }
         // Klaim L1 palsu: Widevine/PlayReady HW_SECURE di iOS — iOS tidak
@@ -2273,7 +2271,7 @@ extension BrowserSession {
         if event.kind == .drm && event.algo == "keysystem" && event.message.contains("HW_SECURE") && (event.keyInfo.contains("widevine") || event.keyInfo.contains("playready")) {
             let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "fake-l1" }
             if !alreadyMarked {
-                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Klaim L1 (hardware) untuk " + event.keyInfo + " di iOS — iOS tidak punya Widevine/PlayReady hardware; klaim ini kemungkinan hanya label konfigurasi situs, bukan kemampuan perangkat.", keyInfo: event.keyInfo, algo: "fake-l1", drmSystem: event.keyInfo))
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "fake-l1", keyInfo: event.keyInfo, message: "Klaim L1 (hardware) untuk " + event.keyInfo + " di iOS — iOS tidak punya Widevine/PlayReady hardware; klaim ini kemungkinan hanya label konfigurasi situs, bukan kemampuan perangkat.", drmSystem: event.keyInfo))
             }
         }
         // HDCP downgrade: resolusi turun setelah HDCP bermasalah.
@@ -2285,7 +2283,7 @@ extension BrowserSession {
             }
             let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "hdcp-downgrade" }
             if let max = maxPrev, curRes.0 * curRes.1 < max.0 * max.1, hdcpTrouble, !alreadyMarked {
-                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "HDCP downgrade: resolusi turun dari \(max.0)x\(max.1) ke \(curRes.0)x\(curRes.1) setelah HDCP bermasalah — video sengaja diturunkan kualitasnya.", keyInfo: event.keyInfo, algo: "hdcp-downgrade", drmSystem: event.drmSystem))
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "hdcp-downgrade", keyInfo: event.keyInfo, message: "HDCP downgrade: resolusi turun dari \(max.0)x\(max.1) ke \(curRes.0)x\(curRes.1) setelah HDCP bermasalah — video sengaja diturunkan kualitasnya.", drmSystem: event.drmSystem))
             }
         }
         // PSSH dipakai ulang di situs lain (konten yang sama di-reupload).
@@ -2297,14 +2295,14 @@ extension BrowserSession {
             }
             let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "pssh-reuse" && $0.hex == event.hex }
             if !otherHosts.isEmpty && !alreadyMarked {
-                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "PSSH ini juga dipakai di situs " + otherHosts.sorted().joined(separator: ", ") + " — kemungkinan konten yang sama di-reupload.", keyInfo: event.keyInfo, algo: "pssh-reuse", hex: event.hex, drmSystem: event.drmSystem))
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "pssh-reuse", keyInfo: event.keyInfo, message: "PSSH ini juga dipakai di situs " + otherHosts.sorted().joined(separator: ", ") + " — kemungkinan konten yang sama di-reupload.", hex: event.hex, drmSystem: event.drmSystem))
             }
         }
         // Watermark sesi: ID sesi di URL manifest/lisensi.
         if event.kind == .request && (event.m3u8 != nil || event.drmLicense), let mark = WebForensics.sessionWatermark(in: event.url) {
             let alreadyMarked = (forensicEvents[host] ?? []).contains { $0.kind == .drm && $0.algo == "watermark" && $0.message.contains(mark) }
             if !alreadyMarked {
-                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Stream ini mengandung ID sesi di URL (" + mark + ") — server bisa melacak siapa yang menonton.", keyInfo: "Watermark sesi", algo: "watermark"))
+                companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "watermark", keyInfo: "Watermark sesi", message: "Stream ini mengandung ID sesi di URL (" + mark + ") — server bisa melacak siapa yang menonton."))
             }
         }
         // Geo-blocking: server lisensi menolak dengan pesan wilayah.
@@ -2316,7 +2314,7 @@ extension BrowserSession {
                 if !alreadyMarked {
                     let idx = lower.range(of: hit)?.lowerBound ?? lower.startIndex
                     let snippet = String(lower[idx...].prefix(120))
-                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, message: "Server lisensi menolak (HTTP \(event.status)) — kemungkinan geo-blocking: \"" + snippet + "\"", keyInfo: event.keyInfo, algo: "geo-block"))
+                    companions.append(ForensicEvent(kind: .drm, method: event.method, url: event.url, algo: "geo-block", keyInfo: event.keyInfo, message: "Server lisensi menolak (HTTP \(event.status)) — kemungkinan geo-blocking: \"" + snippet + "\""))
                 }
             }
         }
@@ -4721,7 +4719,7 @@ private struct RecordingStatsView: View {
         let grouped = Dictionary(grouping: reqs, by: { e in
             e.method.uppercased() + " " + (URL(string: e.url)?.host ?? "") + (URL(string: e.url)?.path ?? "")
         })
-        return grouped.map { ($0.key, $0.value.count) }.sorted(by: { $0.1 > $1.1 }).prefix(10).map { ($0.key, $0.value) }
+        return Array(grouped.map { ($0.key, $0.value.count) }.sorted(by: { $0.1 > $1.1 }).prefix(10))
     }
 
     private var tokenCount: Int { events.reduce(0) { $0 + $1.tokens.count } }
@@ -4732,8 +4730,7 @@ private struct RecordingStatsView: View {
                 Section("Ringkasan") {
                     Text("Total \(events.count) event · \(allEvents.count) situs · \(tokenCount) token ditemukan").font(.caption)
                     if let first = events.min(by: { $0.time < $1.time }), let last = events.max(by: { $0.time < $1.time }) {
-                        let tf = DateFormatter()
-                        tf.dateFormat = "HH:mm:ss"
+                        let tf: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
                         Text("Rentang: " + tf.string(from: first.time) + " – " + tf.string(from: last.time)).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
@@ -5123,8 +5120,7 @@ private struct DrmTimelineView: View {
                     if licReqs.isEmpty {
                         Text("Belum ada request server lisensi yang tertangkap di situs ini.").foregroundStyle(.secondary)
                     } else {
-                        let tf = DateFormatter()
-                        tf.dateFormat = "HH:mm:ss"
+                        let tf: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
                         ForEach(Array(licReqs.enumerated()), id: \.offset) { i, r in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tf.string(from: r.time) + " · " + r.method + " " + (URL(string: r.url)?.host ?? r.url)).font(.caption).bold()

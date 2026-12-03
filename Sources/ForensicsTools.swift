@@ -502,6 +502,7 @@ enum EndpointExtractor {
     /// Kirim satu request yang terekam ke API Tester (v1.0.100, item 40):
     /// method + URL + query + header + body dari event, tersimpan sebagai
     /// request baru yang bisa langsung dikirim ulang dari tab API Tester.
+    @MainActor
     static func sendRequestToApiTester(_ event: ForensicEvent) -> ApiRequest {
         let store = ApiTesterStore()
         var req = ApiRequest.fresh(number: store.nextNumber)
@@ -1385,23 +1386,6 @@ enum CallGraph {
     }
 }
 
-/// Data dari string hex ("aabbcc" -> 3 byte). Dipakai challenge.bin di
-/// bundle DRM (event.hex adalah hex string).
-extension Data {
-    init?(hexString: String) {
-        let h = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard h.count % 2 == 0 else { return nil }
-        var data = Data(capacity: h.count / 2)
-        var idx = h.startIndex
-        while idx < h.endIndex {
-            let next = h.index(idx, offsetBy: 2)
-            guard let byte = UInt8(h[idx..<next], radix: 16) else { return nil }
-            data.append(byte)
-            idx = next
-        }
-        self = data
-    }
-}
 
 /// ZIP writer minimal (stored entries, tanpa kompresi) — untuk bundle
 /// bukti DRM. Format ZIP standar (local header + central directory +
