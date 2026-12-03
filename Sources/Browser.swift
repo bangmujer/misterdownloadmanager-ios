@@ -2063,6 +2063,41 @@ final class BrowserSession: ObservableObject {
         }
     }
 
+    // MARK: - Download website source (one page, offline copy)
+
+    /// The downloader for the in-progress (or last) source download, shown
+    /// by the SourceDownloadSheet. Set before the page scan runs, so the
+    /// sheet can show the collecting state.
+    @Published var sourceDownload: WebSourceDownloader?
+
+    /// Fired (on the main thread) when a source download starts, so the
+    /// view can present its sheet — the same shape as onMediaFound.
+    var onSourceDownloadStarted: (() -> Void)?
+
+    /// Scans the selected tab for its source files (live DOM + scripts,
+    /// stylesheets, images, fonts) and downloads them as an offline copy
+    /// with a ZIP in Downloads. Video/audio are skipped by design.
+    func startSourceDownload() {
+        let tabID = selectedID
+        guard let pageURL = selectedTab.flatMap({ URL(string: $0.urlString) }),
+              let webView = webViews[selectedID] else { return }
+        let downloader = WebSourceDownloader(pageURL: pageURL)
+        sourceDownload = downloader
+        onSourceDownloadStarted?()
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            guard let self else { return }
+            self.evaluateJS(WebSourceDownloader.collectScript) { [weak self] result, _ in
+                guard let self else { return }
+                guard self.selectedID == tabID else { return }
+                guard let collection = WebSourceDownloader.parse(result, baseURL: pageURL) else {
+                    downloader.fail("Tidak bisa membaca halaman ini.")
+                    return
+                }
+                downloader.start(from: collection, cookies: cookies)
+            }
+        }
+    }
+
     // MARK: DevTools logging
 
     func recordNavigation(tabID: UUID, url: URL, status: Int, responseHeaders: [String: String] = [:]) {
@@ -5411,6 +5446,7 @@ struct BrowserView: View {
     @State private var showingCookies = false
     @State private var showingSiteConfig = false
     @State private var showingMedia = false
+    @State private var showingSourceDownload = false
     @State private var showingTerabox = false
     @State private var teraboxPrefillURL = ""
     @State private var showingOverview = false
@@ -5564,6 +5600,7 @@ struct BrowserView: View {
         }
         tools.append(MenuGridItem(label: "Minta AI", systemImage: "sparkles") { openAI() })
         tools.append(MenuGridItem(label: "Cari video & media", systemImage: "play.rectangle.on.rectangle") { session.findMedia() })
+        tools.append(MenuGridItem(label: "Unduh Source Web", systemImage: "curlybraces", isEnabled: !isStart) { session.startSourceDownload() })
         tools.append(MenuGridItem(label: "Terabox", systemImage: "icloud.and.arrow.down") {
             teraboxPrefillURL = session.selectedTab?.urlString ?? ""
             showingTerabox = true
@@ -5837,6 +5874,7 @@ struct BrowserView: View {
                 showingMedia = urls.isEmpty ? false : true
                 if urls.isEmpty { capturedNotice = "No playable media found on this page." }
             }
+            session.onSourceDownloadStarted = { showingSourceDownload = true }
             session.onDevToolsMessage = { [weak session] tabID, body in
                 guard let session else { return }
                 DevToolsRouter.handle(session: session, tabID: tabID, body: body)
@@ -5990,6 +6028,11 @@ struct BrowserView: View {
         }
         .sheet(isPresented: $showingMedia) {
             DetectedMediaView(session: session, pageURL: session.selectedTab?.urlString ?? "")
+        }
+        .sheet(isPresented: $showingSourceDownload) {
+            if let downloader = session.sourceDownload {
+                SourceDownloadSheet(downloader: downloader)
+            }
         }
         .sheet(isPresented: $showingTerabox) {
             TeraboxView(initialLink: teraboxPrefillURL)
