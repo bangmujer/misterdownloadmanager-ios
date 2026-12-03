@@ -3633,6 +3633,20 @@ private struct ForensicDetailView: View {
         return (u.scheme ?? "https") + "://" + host + path
     }
 
+    /// Total byte segmen dari header content-length (dipakai section sesi
+    /// streaming). Fungsi biasa, bukan ViewBuilder — loop `for` tidak boleh
+    /// ada di dalam closure ViewBuilder.
+    private func streamByteTotals(for reqs: [ForensicEvent]) -> (bytes: Int, known: Bool) {
+        var bytes = 0
+        var known = false
+        for r in reqs {
+            for (k, v) in r.resHeaders where k.lowercased() == "content-length" {
+                if let n = Int(v) { bytes += n; known = true }
+            }
+        }
+        return (bytes, known)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             screenshotSection
@@ -3863,13 +3877,7 @@ private struct ForensicDetailView: View {
                 let apiReqs = hostEvents.filter { $0.kind == .request && !$0.resBody.isEmpty && $0.resBody.contains(event.url) }
                 let licReqs = hostEvents.filter { $0.kind == .request && $0.drmLicense && $0.time >= event.time }
                 let segs = streamReqs.filter { $0.url != event.url }
-                var bytes = 0
-                var bytesKnown = false
-                for r in streamReqs {
-                    for (k, v) in r.resHeaders where k.lowercased() == "content-length" {
-                        if let n = Int(v) { bytes += n; bytesKnown = true }
-                    }
-                }
+                let (bytes, bytesKnown) = streamByteTotals(for: streamReqs)
                 Text("Manifest: " + event.url).font(.caption2).textSelection(.enabled)
                 if !apiReqs.isEmpty {
                     Text("API pemutar yang mengeluarkan manifest ini:").font(.caption2).bold()
@@ -5226,16 +5234,20 @@ private struct DrmTimelineView: View {
             } else {
                 let tf: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
                 ForEach(Array(licReqs.enumerated()), id: \.offset) { i, r in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tf.string(from: r.time) + " · " + r.method + " " + (URL(string: r.url)?.host ?? r.url)).font(.caption).bold()
-                        if i > 0 {
-                            let gap = r.time.timeIntervalSince(licReqs[i - 1].time)
-                            Text("jeda " + Self.gapText(gap) + " dari lisensi sebelumnya").font(.caption2).foregroundStyle(.secondary)
-                        } else {
-                            Text("lisensi pertama di rekaman ini").font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
+                    licenseRefreshRow(i: i, r: r, licReqs: licReqs, tf: tf)
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func licenseRefreshRow(i: Int, r: ForensicEvent, licReqs: [ForensicEvent], tf: DateFormatter) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(tf.string(from: r.time) + " · " + r.method + " " + (URL(string: r.url)?.host ?? r.url)).font(.caption).bold()
+            if i > 0 {
+                let gap = r.time.timeIntervalSince(licReqs[i - 1].time)
+                Text("jeda " + Self.gapText(gap) + " dari lisensi sebelumnya").font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("lisensi pertama di rekaman ini").font(.caption2).foregroundStyle(.secondary)
             }
         }
     }
@@ -5244,14 +5256,17 @@ private struct DrmTimelineView: View {
         Section("DRM per situs (sesi ini)") {
             let byHost = Dictionary(grouping: allEvents.filter { $0.kind == .drm }, by: { URL(string: $0.url)?.host ?? "web" })
             ForEach(byHost.keys.sorted(), id: \.self) { h in
-                let evs = byHost[h] ?? []
-                let systems = Array(Set(evs.map { $0.keyInfo }.filter { !$0.isEmpty })).sorted()
-                let kids = Array(Set(evs.flatMap { $0.drmKids })).sorted()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(h).font(.caption).bold()
-                    Text("Sistem: " + (systems.isEmpty ? "—" : systems.joined(separator: ", ")) + " · \(evs.count) event" + (kids.isEmpty ? "" : " · KID: " + kids.joined(separator: ", "))).font(.caption2).foregroundStyle(.secondary)
-                }
+                perSiteRow(h: h, evs: byHost[h] ?? [])
             }
+        }
+    }
+
+    @ViewBuilder private func perSiteRow(h: String, evs: [ForensicEvent]) -> some View {
+        let systems = Array(Set(evs.map { $0.keyInfo }.filter { !$0.isEmpty })).sorted()
+        let kids = Array(Set(evs.flatMap { $0.drmKids })).sorted()
+        VStack(alignment: .leading, spacing: 2) {
+            Text(h).font(.caption).bold()
+            Text("Sistem: " + (systems.isEmpty ? "—" : systems.joined(separator: ", ")) + " · \(evs.count) event" + (kids.isEmpty ? "" : " · KID: " + kids.joined(separator: ", "))).font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -5264,23 +5279,26 @@ private struct DrmTimelineView: View {
                 ForEach(db.keys.sorted(), id: \.self) { h in
                     let perHost = db[h] ?? [:]
                     ForEach(perHost.keys.sorted(), id: \.self) { kid in
-                        let entry = perHost[kid]
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(h + " · " + kid).font(.caption).bold()
-                            Text((entry?.system ?? "") + " · pssh " + String((entry?.hex ?? "").prefix(64)) + ((entry?.hex ?? "").count > 64 ? "…" : "")).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                            Button("Ekspor .pssh") {
-                                guard let hex = entry?.hex, let data = Data(hexString: hex) else { return }
-                                let safeKid = kid.replacingOccurrences(of: "/", with: "-")
-                                let url = DownloadStore.downloadsDirectory().appendingPathComponent("pssh-" + safeKid + ".pssh")
-                                try? data.write(to: url)
-                                psshExports[kid] = url
-                            }
-                            .font(.caption2)
-                            if let u = psshExports[kid] { ShareLink("Bagikan .pssh", item: u).font(.caption2) }
-                        }
+                        psshRow(h: h, kid: kid, entry: perHost[kid])
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func psshRow(h: String, kid: String, entry: WebForensics.DrmPsshEntry?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(h + " · " + kid).font(.caption).bold()
+            Text((entry?.system ?? "") + " · pssh " + String((entry?.hex ?? "").prefix(64)) + ((entry?.hex ?? "").count > 64 ? "…" : "")).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+            Button("Ekspor .pssh") {
+                guard let hex = entry?.hex, let data = Data(hexString: hex) else { return }
+                let safeKid = kid.replacingOccurrences(of: "/", with: "-")
+                let url = DownloadStore.downloadsDirectory().appendingPathComponent("pssh-" + safeKid + ".pssh")
+                try? data.write(to: url)
+                psshExports[kid] = url
+            }
+            .font(.caption2)
+            if let u = psshExports[kid] { ShareLink("Bagikan .pssh", item: u).font(.caption2) }
         }
     }
 
@@ -5329,7 +5347,7 @@ private struct DrmGraphCanvas: View {
                 for (li, lane) in lanes.enumerated() {
                     let y = 12 + Double(li) * 22
                     ctx.stroke(Path { p in p.move(to: CGPoint(x: 8, y: y)); p.addLine(to: CGPoint(x: size.width - 8, y: y)) }, with: .color(.gray.opacity(0.25)), lineWidth: 1)
-                    ctx.draw(Text(lane).font(.caption2).foregroundStyle(.secondary), at: CGPoint(x: 8, y: y - 9), anchor: .leading)
+                    ctx.draw(Text(lane).font(.caption2).foregroundColor(.secondary), at: CGPoint(x: 8, y: y - 9), anchor: .leading)
                 }
                 for e in drm {
                     let lane = e.algo == "keysystem" ? 0 : (e.algo == "cenc" || e.algo == "generateRequest") ? 1 : (e.algo == "license" || e.algo == "license-response") ? 2 : e.algo == "keystatus" ? 3 : 4
