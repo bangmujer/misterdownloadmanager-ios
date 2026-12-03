@@ -36,6 +36,7 @@ final class WebSourceDownloader: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .collecting
+    @Published var beautifyJS = false
     let pageTitle: String
     let pageURL: URL
 
@@ -285,12 +286,16 @@ final class WebSourceDownloader: ObservableObject {
         html = header + html
 
         // 6. Write everything + ZIP.
+        let beautify = await MainActor.run { self.beautifyJS }
         do {
             let indexURL = folder.appendingPathComponent("index.html")
             try Data(html.utf8).write(to: indexURL)
             var written = 1
             for item in items + cssExtra {
-                guard let data = downloaded[item] else { continue }
+                guard var data = downloaded[item] else { continue }
+                if beautify, item.kind == .script, let text = String(data: data, encoding: .utf8) {
+                    data = Data(JSBeautifier.beautify(text).utf8)
+                }
                 let dest = folder.appendingPathComponent(item.local)
                 try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: dest)
@@ -413,18 +418,18 @@ final class WebSourceDownloader: ObservableObject {
     private static func rewriteCSSReferences(in css: String, baseURL: URL, localByAbsolute: [String: String]) -> String {
         var text = css
         let urlRegex = #/url\(\s*['"]?([^'")]+)['"]?\s*\)/#
-        text = text.replacing(urlRegex) { m in
+        for m in text.matches(of: urlRegex).reversed() {
             let ref = String(m.1)
             guard let abs = URL(string: ref, relativeTo: baseURL)?.absoluteURL.absoluteString,
-                  let local = localByAbsolute[abs] else { return String(m.0) }
-            return "url(\"" + local + "\")"
+                  let local = localByAbsolute[abs] else { continue }
+            text.replaceSubrange(m.range, with: "url(\"" + local + "\")")
         }
         let importRegex = #/@import\s+['"]([^'"]+)['"]/#
-        text = text.replacing(importRegex) { m in
+        for m in text.matches(of: importRegex).reversed() {
             let ref = String(m.1)
             guard let abs = URL(string: ref, relativeTo: baseURL)?.absoluteURL.absoluteString,
-                  let local = localByAbsolute[abs] else { return String(m.0) }
-            return "@import \"" + local + "\""
+                  let local = localByAbsolute[abs] else { continue }
+            text.replaceSubrange(m.range, with: "@import \"" + local + "\"")
         }
         return text
     }
@@ -435,47 +440,43 @@ final class WebSourceDownloader: ObservableObject {
         var text = html
         var map: [String: String] = [:]
         for (raw, local) in rawMap where map[raw] == nil { map[raw] = local }
-        func rewriteValue(_ value: String) -> String? {
-            let parts = value.split(separator: ",", omittingEmptySubsequences: false)
-            var changed = false
-            let rewritten = parts.map { part -> String in
-                var tokens = part.split(separator: " ", omittingEmptySubsequences: true)
-                guard let first = tokens.first, let local = map[String(first)] else { return String(part) }
-                tokens[0] = Substring(local)
-                changed = true
-                return tokens.joined(separator: " ")
-            }.joined(separator: ",")
-            return changed ? rewritten : nil
-        }
-        text = text.replacing(#/srcset="([^"]*)"/#) { m in
-            guard let rewritten = rewriteValue(String(m.1)) else { return String(m.0) }
-            return "srcset=\"" + rewritten + "\""
-        }
-        text = text.replacing(#/srcset='([^']*)'/#) { m in
-            guard let rewritten = rewriteValue(String(m.1)) else { return String(m.0) }
-            return "srcset='" + rewritten + "'"
+        for quote in ["\"", "'"] {
+            let pattern = quote == "\"" ? #/srcset="([^"]*)"/# : #/srcset='([^']*)'/#
+            for m in text.matches(of: pattern).reversed() {
+                let value = String(m.1)
+                let parts = value.split(separator: ",", omittingEmptySubsequences: false)
+                var changed = false
+                let rewritten = parts.map { part -> String in
+                    var tokens = part.split(separator: " ", omittingEmptySubsequences: true)
+                    guard let first = tokens.first, let local = map[String(first)] else { return String(part) }
+                    tokens[0] = Substring(local)
+                    changed = true
+                    return tokens.joined(separator: " ")
+                }.joined(separator: ",")
+                guard changed else { continue }
+                text.replaceSubrange(m.1.range, with: rewritten)
+            }
         }
         return text
     }
 
     /// Rewrites url(...) only inside <style> blocks and style="..."
     /// attributes, so url(...) strings inside <script> code are untouched.
-    /// (?s) lets the style-block match span multiple lines.
     private static func rewriteInlineStyleURLs(in html: String, pageURL: URL, localByAbsolute: [String: String]) -> String {
         var text = html
-        text = text.replacing(#/(?s)<style[^>]*>(.*?)</style>/#) { m in
+        let styleBlock = #/<style[^>]*>(.*?)</style>/#
+        for m in text.matches(of: styleBlock).reversed() {
             let inner = String(m.1)
             let rewritten = rewriteCSSReferences(in: inner, baseURL: pageURL, localByAbsolute: localByAbsolute)
-            guard rewritten != inner else { return String(m.0) }
-            let whole = String(m.0)
-            guard let gt = whole.firstIndex(of: ">") else { return String(m.0) }
-            return String(whole[whole.startIndex...gt]) + rewritten + "</style>"
+            guard rewritten != inner else { continue }
+            text.replaceSubrange(m.1.range, with: rewritten)
         }
-        text = text.replacing(#/style="([^"]*)"/#) { m in
+        let styleAttr = #/style="([^"]*)"/#
+        for m in text.matches(of: styleAttr).reversed() {
             let inner = String(m.1)
             let rewritten = rewriteCSSReferences(in: inner, baseURL: pageURL, localByAbsolute: localByAbsolute)
-            guard rewritten != inner else { return String(m.0) }
-            return "style=\"" + rewritten + "\""
+            guard rewritten != inner else { continue }
+            text.replaceSubrange(m.1.range, with: rewritten)
         }
         return text
     }
@@ -514,12 +515,14 @@ struct SourceDownloadSheet: View {
                 case .collecting:
                     Label("Mengumpulkan daftar file…", systemImage: "list.bullet")
                     ProgressView()
+                    Toggle("Rapikan file JS saat menyimpan", isOn: $downloader.beautifyJS)
                 case let .downloading(done, total):
                     Label("Mengunduh source…", systemImage: "arrow.down.doc")
                     ProgressView(value: Double(done), total: Double(max(total, 1)))
                     Text("\(done) dari \(total) file")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    Toggle("Rapikan file JS saat menyimpan", isOn: $downloader.beautifyJS)
                 case let .done(folderName, zipName, files, bytes, skipped):
                     Label("Source tersimpan", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)

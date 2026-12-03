@@ -36,7 +36,7 @@ import Foundation
 // MARK: - Models
 
 enum ForensicEventKind: String, Codable {
-    case request, hmac, key, hash
+    case request, hmac, key, hash, ws
 }
 
 struct TokenFinding: Identifiable, Codable {
@@ -76,6 +76,7 @@ struct ForensicEvent: Identifiable, Codable {
     var message: String = ""
     var hex: String = ""
     var b64: String = ""
+    var direction: String = ""
     var tokens: [TokenFinding] = []
     var m3u8: M3U8Info?
 }
@@ -313,6 +314,42 @@ enum WebForensics {
           } catch (e) {}
         }, 1000);
       };
+      // ---- WebSocket: log frames in and out ----
+      function hookWebSocket() {
+        try {
+          var OrigWS = window.WebSocket;
+          if (!OrigWS || OrigWS.__mdmFHooked) return;
+          OrigWS.__mdmFHooked = true;
+          window.WebSocket = function(url, protocols) {
+            var ws = protocols === undefined ? new OrigWS(url) : new OrigWS(url, protocols);
+            var wsUrl = String(url);
+            try {
+              var origSend = ws.send.bind(ws);
+              ws.send = function(data) {
+                if (on()) {
+                  var text = '';
+                  try { text = (typeof data === 'string') ? data : JSON.stringify(data); } catch (e) { text = '[binary]'; }
+                  post({kind: 'forensic', type: 'ws', direction: 'out', url: wsUrl, message: String(text).slice(0, 4000), stack: stackOf()});
+                }
+                return origSend(data);
+              };
+              ws.addEventListener('message', function(e) {
+                if (!on()) return;
+                var text = '';
+                try { text = (typeof e.data === 'string') ? e.data : JSON.stringify(e.data); } catch (e2) { text = '[binary]'; }
+                post({kind: 'forensic', type: 'ws', direction: 'in', url: wsUrl, message: String(text).slice(0, 4000), stack: ''});
+              });
+            } catch (e) {}
+            return ws;
+          };
+          window.WebSocket.prototype = OrigWS.prototype;
+          window.WebSocket.CONNECTING = OrigWS.CONNECTING;
+          window.WebSocket.OPEN = OrigWS.OPEN;
+          window.WebSocket.CLOSING = OrigWS.CLOSING;
+          window.WebSocket.CLOSED = OrigWS.CLOSED;
+        } catch (e) {}
+      }
+      hookWebSocket();
     })();
     """
 
@@ -456,7 +493,7 @@ extension BrowserSession {
         guard forensicRecording else { return }
         let type = body["type"] as? String ?? "request"
         var event = ForensicEvent(
-            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : .request,
+            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : .request,
             method: body["method"] as? String ?? "",
             url: body["url"] as? String ?? "",
             status: (body["status"] as? NSNumber)?.intValue ?? 0,
@@ -472,7 +509,8 @@ extension BrowserSession {
             keyInfo: body["key"] as? String ?? "",
             message: body["message"] as? String ?? "",
             hex: body["hex"] as? String ?? "",
-            b64: body["b64"] as? String ?? "")
+            b64: body["b64"] as? String ?? "",
+            direction: body["direction"] as? String ?? "")
         if event.kind == .request {
             let hmacs = forensicEvents.filter { $0.kind == .hmac }
             event.tokens = WebForensics.findTokens(in: event, hmacEvents: hmacs)
@@ -519,8 +557,16 @@ extension BrowserSession {
         webView.evaluateJavaScript(WebForensics.recordFlagOn, completionHandler: nil)
     }
 
-    func exportForensics() -> URL? {
-        struct Report: Codable {
+    func exportStorage(completion: @escaping (URL?) -> Void) {
+        let host = URL(string: selectedTab?.urlString ?? "")?.host ?? "web"
+        fetchStorageDump { cookies, local, session in
+            DispatchQueue.main.async {
+                completion(StorageExporter.export(cookies: cookies, local: local, session: session, host: host))
+            }
+        }
+    }
+
+    func exportForensics() -> URL? {        struct Report: Codable {
             var page: String
             var startedAt: Date
             var exportedAt: Date
@@ -559,8 +605,13 @@ struct ForensicsView: View {
     @State private var expanded: Set<UUID> = []
     @State private var exportURL: URL?
     @State private var showShare = false
+    @State private var sentEndpoints: Set<String> = []
 
-    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "Kunci"] }
+    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "Kunci"] }
+
+    private var endpoints: [ApiEndpoint] {
+        EndpointExtractor.extract(from: session.forensicEvents, pageHost: URL(string: session.selectedTab?.urlString ?? "")?.host)
+    }
 
     private var filtered: [ForensicEvent] {
         switch filter {
@@ -568,6 +619,7 @@ struct ForensicsView: View {
         case "Token": return session.forensicEvents.filter { !$0.tokens.isEmpty }
         case "HMAC": return session.forensicEvents.filter { $0.kind == .hmac }
         case "Media": return session.forensicEvents.filter { $0.m3u8 != nil || $0.url.contains(".m3u8") }
+        case "WebSocket": return session.forensicEvents.filter { $0.kind == .ws }
         case "Kunci": return session.forensicEvents.filter { $0.kind == .key || $0.kind == .hash }
         default: return session.forensicEvents
         }
@@ -627,14 +679,39 @@ struct ForensicsView: View {
                     }
                     Spacer()
                 } else {
-                    List(filtered) { event in
-                        DisclosureGroup(isExpanded: Binding(
-                            get: { expanded.contains(event.id) },
-                            set: { isOn in if isOn { expanded.insert(event.id) } else { expanded.remove(event.id) } }
-                        )) {
-                            ForensicDetailView(event: event)
-                        } label: {
-                            ForensicRowView(event: event)
+                    List {
+                        if !endpoints.isEmpty {
+                            Section("Endpoint API (\(endpoints.count))") {
+                                ForEach(endpoints) { ep in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(ep.method + " " + ep.baseURL).font(.caption).lineLimit(2).textSelection(.enabled)
+                                            Text((ep.queryNames.isEmpty ? "tanpa parameter" : "param: " + ep.queryNames.joined(separator: ", ")) + " · \(ep.count)x")
+                                                .font(.caption2).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Button(sentEndpoints.contains(ep.id) ? "Terkirim ✓" : "Ke API Tester") {
+                                            _ = EndpointExtractor.sendToApiTester(ep)
+                                            sentEndpoints.insert(ep.id)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .disabled(sentEndpoints.contains(ep.id))
+                                        .font(.caption)
+                                    }
+                                }
+                            }
+                        }
+                        Section("Timeline") {
+                            ForEach(filtered) { event in
+                                DisclosureGroup(isExpanded: Binding(
+                                    get: { expanded.contains(event.id) },
+                                    set: { isOn in if isOn { expanded.insert(event.id) } else { expanded.remove(event.id) } }
+                                )) {
+                                    ForensicDetailView(event: event)
+                                } label: {
+                                    ForensicRowView(event: event)
+                                }
+                            }
                         }
                     }
                     .listStyle(.plain)
@@ -644,6 +721,13 @@ struct ForensicsView: View {
                         Button("Ekspor JSON") {
                             exportURL = session.exportForensics()
                             showShare = exportURL != nil
+                        }
+                        .buttonStyle(.bordered)
+                        Button("Ekspor storage") {
+                            session.exportStorage { url in
+                                exportURL = url
+                                showShare = url != nil
+                            }
                         }
                         .buttonStyle(.bordered)
                         Spacer()
@@ -685,6 +769,7 @@ private struct ForensicRowView: View {
         case .hmac: return "key.fill"
         case .key: return "key"
         case .hash: return "number"
+        case .ws: return "cable.connector"
         }
     }
 
@@ -694,6 +779,7 @@ private struct ForensicRowView: View {
         case .hmac: return .orange
         case .key: return .green
         case .hash: return .gray
+        case .ws: return .teal
         }
     }
 
@@ -709,6 +795,9 @@ private struct ForensicRowView: View {
             return "Kunci diimpor · " + (event.algo.isEmpty ? "" : event.algo)
         case .hash:
             return "Hash · " + (event.algo.isEmpty ? "" : event.algo)
+        case .ws:
+            let arrow = event.direction == "out" ? "→" : "←"
+            return "WS " + arrow + " " + (URL(string: event.url)?.host ?? event.url)
         }
     }
 
@@ -726,6 +815,8 @@ private struct ForensicRowView: View {
             return String(event.keyInfo.prefix(90))
         case .hash:
             return String(event.hex.prefix(40))
+        case .ws:
+            return String(event.message.prefix(90))
         }
     }
 
@@ -769,6 +860,13 @@ private struct ForensicDetailView: View {
             if event.kind == .key {
                 DetailSection(title: "Kunci — dari mana") {
                     Text(event.keyInfo).font(.caption2).textSelection(.enabled)
+                }
+            }
+            if event.kind == .ws {
+                DetailSection(title: "Pesan WebSocket (\(event.direction == "out" ? "dikirim" : "diterima"))") {
+                    Text(event.url).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    if !event.message.isEmpty { Text(event.message).font(.caption2).textSelection(.enabled) }
+                    Button("Salin pesan") { UIPasteboard.general.string = event.message }
                 }
             }
             if let m = event.m3u8 {
