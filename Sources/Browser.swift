@@ -1926,9 +1926,11 @@ final class BrowserSession: ObservableObject {
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true))
         }
-        // Terabox "play in app" bypass: self-gated on the hostname
-        // inside the script, so it is present on every page but only
-        // acts on Terabox share pages.
+        // Web cleanup + Terabox "play in app" bypass: present on
+        // every page. The cleanup layer (ads, recommendations, app
+        // nags, promo popups) runs on every site; the Terabox inline
+        // player is self-gated on the hostname inside the script, so
+        // it only acts on Terabox share pages.
         ucc.addUserScript(WKUserScript(
             source: BrowserSession.teraboxAppBypassScript,
             injectionTime: .atDocumentEnd,
@@ -3718,7 +3720,13 @@ final class BrowserSession: ObservableObject {
     ///    or real download link inside);
     ///  - restores page scrolling if removing the overlay left the
     ///    body locked. No element is removed on text or size alone.
-    /// Terabox inline play: on Terabox share pages only, the script
+    /// Web cleanup on EVERY site, plus Terabox inline play.
+    /// Layer 1 (all hosts): hides ads, recommendations, app-install
+    /// nags and promo popups anywhere - Google ad slots, sponsored
+    /// boxes, Taboola/Outbrain widgets, ad iframes, "Open in App" /
+    /// "Get the App" banners, "Recommended for you" / "You may also
+    /// like" sections and app/Premium/upgrade modals. Layer 2
+    /// (Terabox hosts only): on Terabox share pages the script also
     /// makes the video play directly in the web view instead of
     /// pushing the user to the Terabox app.
     ///  - hides the app nags ("Putar di dalam App" / "Unduh TeraBox"
@@ -3775,7 +3783,7 @@ final class BrowserSession: ObservableObject {
       if (window.__mdmTeraboxBypass) return;
       window.__mdmTeraboxBypass = true;
       var host = (location.hostname || '').toLowerCase();
-      if (host.indexOf('terabox') < 0 && host.indexOf('mirrobox') < 0 && host.indexOf('1024tera') < 0) return;
+      var isTerabox = host.indexOf('terabox') >= 0 || host.indexOf('mirrobox') >= 0 || host.indexOf('1024tera') >= 0;
       var HMAC_KEY = 'iuuPc64E4Fhn0rTXEzrnbLph0o5qyEEa';
       var QUALITIES = ['M3U8_AUTO_480', 'M3U8_AUTO_360', 'M3U8_AUTO_720', 'M3U8_AUTO_1080'];
       var busy = false;
@@ -3838,7 +3846,7 @@ final class BrowserSession: ObservableObject {
       }
       function hasAppNag(el) {
         var t = textOf(el);
-        return t.indexOf('Putar di dalam App') !== -1 || t.indexOf('Unduh TeraBox') !== -1 || t.indexOf('Download TeraBox') !== -1 || t.indexOf('Buka App') !== -1 || t.indexOf('Lihat di TeraBox') !== -1;
+        return t.indexOf('Putar di dalam App') !== -1 || t.indexOf('Unduh TeraBox') !== -1 || t.indexOf('Download TeraBox') !== -1 || t.indexOf('Buka App') !== -1 || t.indexOf('Lihat di TeraBox') !== -1 || t.indexOf('Buka di Aplikasi') !== -1 || t.indexOf('Lihat di Aplikasi') !== -1 || t.indexOf('Open in App') !== -1 || t.indexOf('Open in the App') !== -1 || t.indexOf('Get the App') !== -1 || t.indexOf('Download the App') !== -1 || t.indexOf('Download Our App') !== -1 || t.indexOf('Install the App') !== -1 || t.indexOf('Install Our App') !== -1 || t.indexOf('Unduh Aplikasi') !== -1 || t.indexOf('Download Aplikasi') !== -1 || t.indexOf('Install Aplikasi') !== -1 || t.indexOf('Lanjutkan di Aplikasi') !== -1 || t.indexOf('Continue in the App') !== -1 || t.indexOf('Buka Aplikasi') !== -1;
       }
       function sweepNags() {
         try {
@@ -3960,6 +3968,7 @@ final class BrowserSession: ObservableObject {
         });
       }
       function tryInject() {
+        if (!isTerabox) return;
         if (busy) return;
         if (document.readyState !== 'complete') return;
         if (document.querySelector('video[data-mdm-tb="1"]')) return;
@@ -3977,9 +3986,9 @@ final class BrowserSession: ObservableObject {
           return tryQualities(j, file, box, 0, '0').then(function() { busy = false; }).catch(function() { busy = false; });
         }).catch(function() { infoFails++; busy = false; });
       }
-      var AD_SELECTORS = '.ad-container, .ad-box, .ad-mask, .ad-more, .ad-crumbs, .ad-eggplant, .ad-direct, .ad-btn, .adS, [class*="ading-"], [class*="ader-"], [class*="recommend"], .top-tooltip-upload-mask';
-      var PROMO_PHRASES = ['Bagikan dan dapatkan banyak uang', 'Premium Exclusive 50% OFF', 'Premium 50% OFF', 'Analisis Cerdas AI', 'Harap simpan terlebih dahulu, lalu putar video lengkapnya.', 'Pindai kode QR dengan ponsel Anda untuk melihat', 'Klien PC', 'Rekomendasi'];
-      var MODAL_PHRASES = ['Unduh TeraBox', 'Download TeraBox', 'Buka App', 'Premium', 'Unggah', 'upload'];
+      var AD_SELECTORS = '.ad-container, .ad-box, .ad-mask, .ad-more, .ad-crumbs, .ad-eggplant, .ad-direct, .ad-btn, .adS, [class*="ading-"], [class*="ader-"], [class*="recommend"], .top-tooltip-upload-mask, .adsbygoogle, ins.adsbygoogle, [id^="google_ads"], [id*="google_ads"], [class*="advertisement"], [id*="advertisement"], [class*="sponsored"], [id*="sponsored"], [aria-label*="Advertisement"], [aria-label*="Iklan"], [class^="ad-"], [class*=" ad-"], [class^="ads-"], [class*=" ads-"], [id^="ad-"], [id*="taboola"], [class*="taboola"], [id*="outbrain"], [class*="outbrain"], iframe[src*="doubleclick"], iframe[src*="googlesyndication"], iframe[src*="taboola"], iframe[src*="outbrain"]';
+      var PROMO_PHRASES = ['Bagikan dan dapatkan banyak uang', 'Premium Exclusive 50% OFF', 'Premium 50% OFF', 'Analisis Cerdas AI', 'Harap simpan terlebih dahulu, lalu putar video lengkapnya.', 'Pindai kode QR dengan ponsel Anda untuk melihat', 'Klien PC', 'Rekomendasi', 'Recommended', 'Recommended for you', 'You may also like', 'You might also like', 'Yang mungkin Anda suka', 'Video terkait', 'Related videos', 'Related articles', 'Artikel terkait', 'Lihat juga'];
+      var MODAL_PHRASES = ['Unduh TeraBox', 'Download TeraBox', 'Buka App', 'Premium', 'Unggah', 'upload', 'Get the App', 'Open in App', 'Download the App', 'Install the App', 'Download Our App', 'Install Our App', 'Unduh Aplikasi', 'Install Aplikasi', 'Buka di Aplikasi', 'Berlangganan'];
       function hideEl(el) { if (el && el.style && el.style.display !== 'none') el.style.display = 'none'; }
       function hasVideoExt(t) { var x = (t || '').trim().toLowerCase(); return x.indexOf('.mp4') >= 0 || x.indexOf('.mov') >= 0 || x.indexOf('.mkv') >= 0 || x.indexOf('.avi') >= 0 || x.indexOf('.m4v') >= 0 || x.indexOf('.webm') >= 0; }
       function isGuardedAncestor(el) {
