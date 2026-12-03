@@ -1,4 +1,4 @@
-name: MDM iOS IPA v1.0.77 — po-token attestation fix (unsigned)
+name: MDM iOS IPA v1.0.78 — merge video audio (unsigned)
 
 on:
   workflow_dispatch:
