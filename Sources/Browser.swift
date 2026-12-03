@@ -3739,6 +3739,25 @@ final class BrowserSession: ObservableObject {
     ///    controls playsinline> over the grey preview box (found by
     ///    its HH:MM:SS | size overlay). If the video later errors,
     ///    it advances to the next quality.
+    /// v1.0.91 cleanup: the same sweep also hides the page's ads,
+    ///    recommendations and app/promo popups so the web view is clean:
+    ///    WAP ad classes (.ad-container/.ad-box/.ad-mask/.ad-more/
+    ///    .ad-crumbs/.ad-eggplant/.ad-direct/.ad-btn/.adS and the
+    ///    ading-*/ader-* families), anything with "recommend" in its
+    ///    class, the upload tooltip (.top-tooltip-upload-mask), the
+    ///    promo cards found by their exact text ("Bagikan dan dapatkan
+    ///    banyak uang", "Premium Exclusive 50% OFF", "Premium 50% OFF",
+    ///    "Analisis Cerdas AI", "Klien PC", the "Harap simpan terlebih
+    ///    dahulu..." toast over the video, the "Pindai kode QR..."
+    ///    tooltip, any "Rekomendasi" section) and any modal/popup whose
+    ///    text pushes the app, Premium or an upload. The promo hiding
+    ///    takes the smallest element holding the phrase and walks up
+    ///    to its card, but never past an ancestor holding the video,
+    ///    a file link, or the Unduh / Simpan Ke TeraBox / Masuk buttons,
+    ///    and never hides a file name. Functional elements stay: the
+    ///    file list, names, sizes, durations, the preview/player and
+    ///    the Unduh and Simpan Ke TeraBox buttons. Cleanup runs once a
+    ///    second with the full sweep, never on the debounced light one.
     /// v1.0.90 hardening (v1.0.89 hung the page on load): the old
     /// script ran three full-DOM innerText scans on EVERY DOM
     /// mutation while the SPA was still mounting, which starves the
@@ -3958,9 +3977,78 @@ final class BrowserSession: ObservableObject {
           return tryQualities(j, file, box, 0, '0').then(function() { busy = false; }).catch(function() { busy = false; });
         }).catch(function() { infoFails++; busy = false; });
       }
+      var AD_SELECTORS = '.ad-container, .ad-box, .ad-mask, .ad-more, .ad-crumbs, .ad-eggplant, .ad-direct, .ad-btn, .adS, [class*="ading-"], [class*="ader-"], [class*="recommend"], .top-tooltip-upload-mask';
+      var PROMO_PHRASES = ['Bagikan dan dapatkan banyak uang', 'Premium Exclusive 50% OFF', 'Premium 50% OFF', 'Analisis Cerdas AI', 'Harap simpan terlebih dahulu, lalu putar video lengkapnya.', 'Pindai kode QR dengan ponsel Anda untuk melihat', 'Klien PC', 'Rekomendasi'];
+      var MODAL_PHRASES = ['Unduh TeraBox', 'Download TeraBox', 'Buka App', 'Premium', 'Unggah', 'upload'];
+      function hideEl(el) { if (el && el.style && el.style.display !== 'none') el.style.display = 'none'; }
+      function hasVideoExt(t) { var x = (t || '').trim().toLowerCase(); return x.indexOf('.mp4') >= 0 || x.indexOf('.mov') >= 0 || x.indexOf('.mkv') >= 0 || x.indexOf('.avi') >= 0 || x.indexOf('.m4v') >= 0 || x.indexOf('.webm') >= 0; }
+      function isGuardedAncestor(el) {
+        if (el.querySelector('video')) return true;
+        if (el.querySelector('a[href*="surl="]')) return true;
+        if (hasVideoExt(textOf(el))) return true;
+        var btns = el.querySelectorAll('button, a');
+        for (var i = 0; i < btns.length; i++) { var b = (btns[i].textContent || '').trim(); if (b === 'Masuk' || b === 'Simpan Ke TeraBox') return true; }
+        for (var k = 0; k < PROMO_PHRASES.length; k++) { if (textOf(el).indexOf(PROMO_PHRASES[k]) >= 0) return false; }
+        for (var j = 0; j < btns.length; j++) { var c = (btns[j].textContent || '').trim(); if (c === 'Unduh') return true; }
+        return false;
+      }
+      function hidePromoCard(smallest) {
+        var el = smallest;
+        for (var up = 0; up < 3; up++) {
+          var p = el.parentElement;
+          if (!p || p === document.body || p === document.documentElement) break;
+          if (textOf(p).trim().length > 600) break;
+          if (isGuardedAncestor(p)) break;
+          el = p;
+        }
+        if (el.querySelector && el.querySelector('video')) {
+          if (smallest.querySelector && smallest.querySelector('video')) return;
+          hideEl(smallest);
+          return;
+        }
+        hideEl(el);
+      }
+      function sweepClean() {
+        try {
+          var ads = document.querySelectorAll(AD_SELECTORS);
+          for (var i = 0; i < ads.length; i++) hideEl(ads[i]);
+          var cands = document.querySelectorAll('div, section, button, a, span, p, h1, h2, h3');
+          var best = {};
+          for (var j = 0; j < cands.length; j++) {
+            var el = cands[j];
+            if (!el.isConnected) continue;
+            if (el.style.display === 'none') continue;
+            var t = textOf(el);
+            if (!t) continue;
+            for (var k = 0; k < PROMO_PHRASES.length; k++) {
+              var ph = PROMO_PHRASES[k];
+              if (t.indexOf(ph) < 0) continue;
+              if (hasVideoExt(t) && t.trim().length < 200) continue;
+              var cur = best[ph];
+              if (!cur || t.trim().length < textOf(cur).trim().length || (t.trim().length === textOf(cur).trim().length && el.querySelectorAll('*').length < cur.querySelectorAll('*').length)) best[ph] = el;
+            }
+          }
+          for (var m = 0; m < PROMO_PHRASES.length; m++) {
+            var b = best[PROMO_PHRASES[m]];
+            if (b) hidePromoCard(b);
+          }
+          var mods = document.querySelectorAll('[class*="modal"], [class*="Modal"], [class*="popup"], [class*="Popup"]');
+          for (var n = 0; n < mods.length; n++) {
+            var me = mods[n];
+            if (!me.isConnected) continue;
+            if (me.style.display === 'none') continue;
+            if (me.querySelector('video[data-mdm-tb="1"]')) continue;
+            var mt = textOf(me);
+            var hit = false;
+            for (var q = 0; q < MODAL_PHRASES.length; q++) { if (mt.indexOf(MODAL_PHRASES[q]) >= 0) { hit = true; break; } }
+            if (hit) hideEl(me);
+          }
+        } catch (e) {}
+      }
       function sweepLight() { sweepNags(); }
       function sweepFull() {
         sweepNags();
+        sweepClean();
         if (current) {
           var head = String(current.file.server_filename || '').substring(0, 24);
           var bodyText = (document.body && document.body.textContent) || '';
