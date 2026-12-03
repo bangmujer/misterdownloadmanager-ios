@@ -282,6 +282,8 @@ enum DevToolsRouter {
                     responseBody: body["resBody"] as? String ?? "",
                     mimeType: body["mime"] as? String ?? "")
                 session.appendNetwork(tabID: tabID, entry: entry)
+            case "forensic":
+                session.appendForensic(body: body)
             case "inspect":
                 var style: [String: String] = [:]
                 if let s = body["style"] as? [String: Any] {

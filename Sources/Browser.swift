@@ -1345,6 +1345,11 @@ final class BrowserSession: ObservableObject {
     @Published var networkLogs: [UUID: [DevNetworkEntry]] = [:]
     @Published var inspectedElement: DevElementInfo?
     @Published var isInspecting: Bool = false
+    @Published var forensicRecording: Bool = false
+    @Published var forensicEvents: [ForensicEvent] = []
+    var forensicStartTime: Date?
+    var forensicStorageBefore: (String, [String: String], [String: String])?
+    @Published var forensicStorageDiff: [String] = []
 
     init() {
         // Restore the previous session: open tabs (URLs only, private
@@ -1885,6 +1890,12 @@ final class BrowserSession: ObservableObject {
         // activity can be shown in the F12 panel.
         ucc.addUserScript(WKUserScript(
             source: DevToolsBridge.script,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true))
+        // Forensics hook: always present so recording can start at any
+        // moment; it only logs while the user has recording on.
+        ucc.addUserScript(WKUserScript(
+            source: WebForensics.hookScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true))
         // Login capture: always present (even on compat hosts) so
@@ -4989,6 +5000,7 @@ struct BrowserWebView: UIViewRepresentable {
             session.refreshCompatibility(for: webView)
             installDocumentStartExtensions(into: webView)
             session.applyZoom(to: webView)
+            session.reapplyForensicsFlag(to: webView)
             session.installBottomBarLift(to: webView)
             session.scheduleMediaScan()
         }
@@ -5447,6 +5459,7 @@ struct BrowserView: View {
     @State private var showingSiteConfig = false
     @State private var showingMedia = false
     @State private var showingSourceDownload = false
+    @State private var showingForensics = false
     @State private var showingTerabox = false
     @State private var teraboxPrefillURL = ""
     @State private var showingOverview = false
@@ -5601,6 +5614,7 @@ struct BrowserView: View {
         tools.append(MenuGridItem(label: "Minta AI", systemImage: "sparkles") { openAI() })
         tools.append(MenuGridItem(label: "Cari video & media", systemImage: "play.rectangle.on.rectangle") { session.findMedia() })
         tools.append(MenuGridItem(label: "Unduh Source Web", systemImage: "curlybraces", isEnabled: !isStart) { session.startSourceDownload() })
+        tools.append(MenuGridItem(label: "Rekam Forensik", systemImage: "magnifyingglass.circle", isEnabled: !isStart) { showingForensics = true })
         tools.append(MenuGridItem(label: "Terabox", systemImage: "icloud.and.arrow.down") {
             teraboxPrefillURL = session.selectedTab?.urlString ?? ""
             showingTerabox = true
@@ -6033,6 +6047,9 @@ struct BrowserView: View {
             if let downloader = session.sourceDownload {
                 SourceDownloadSheet(downloader: downloader)
             }
+        }
+        .sheet(isPresented: $showingForensics) {
+            ForensicsView(session: session)
         }
         .sheet(isPresented: $showingTerabox) {
             TeraboxView(initialLink: teraboxPrefillURL)
