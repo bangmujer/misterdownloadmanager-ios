@@ -5751,8 +5751,8 @@ struct BrowserView: View {
 
     /// Power item 5: all images -> one ZIP.
     private func downloadAllImages() {
-        session.downloadAllImages { [weak self] msg in
-            self?.capturedNotice = msg
+        session.downloadAllImages { msg in
+            self.capturedNotice = msg
         }
     }
 
@@ -5764,14 +5764,12 @@ struct BrowserView: View {
         let stamp = f.string(from: Date())
         let dir = DownloadStore.downloadsDirectory()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        webView.createPDF { [weak self] result in
-            guard let self else { return }
+        webView.createPDF { result in
             switch result {
             case .success(let data):
                 let pdfURL = dir.appendingPathComponent("Halaman-" + stamp + ".pdf")
                 try? data.write(to: pdfURL)
-                webView.takeSnapshot(with: nil) { [weak self] image, _ in
-                    guard let self else { return }
+                webView.takeSnapshot(with: nil) { image, _ in
                     var note = "Tersimpan: " + pdfURL.lastPathComponent
                     if let image, let png = image.pngData() {
                         let pngURL = dir.appendingPathComponent("Halaman-" + stamp + ".png")
@@ -5792,8 +5790,7 @@ struct BrowserView: View {
     /// Power item 2: export this tab's own login session (cookies +
     /// local/session storage) as an importable JSON file.
     private func exportSession() {
-        session.exportStorage { [weak self] url in
-            guard let self else { return }
+        session.exportStorage { url in
             if let url {
                 self.sessionExportURL = url
                 self.showingSessionExport = true
@@ -10509,13 +10506,12 @@ private struct CaptureAllView: View {
     }
 
     private func scan() {
-        session.evaluateJS(MediaDetector.scanScript) { [weak self] result, _ in
-            guard let self else { return }
+        session.evaluateJS(MediaDetector.scanScript) { result, _ in
             let found = MediaDetector.parse(result, baseURL: URL(string: pageURL))
             DispatchQueue.main.async { self.media = found; self.loading = false }
         }
-        session.evaluateJS("(function(){ var urls=[]; document.querySelectorAll('img').forEach(function(i){ if(i.currentSrc) urls.push(i.currentSrc); }); return JSON.stringify(urls); })();") { [weak self] result, _ in
-            guard let self, let json = result as? String, let data = json.data(using: .utf8),
+        session.evaluateJS("(function(){ var urls=[]; document.querySelectorAll('img').forEach(function(i){ if(i.currentSrc) urls.push(i.currentSrc); }); return JSON.stringify(urls); })();") { result, _ in
+            guard let json = result as? String, let data = json.data(using: .utf8),
                   let raw = try? JSONSerialization.jsonObject(with: data) as? [String] else { return }
             DispatchQueue.main.async { self.images = Array(Set(raw)).sorted() }
         }
@@ -10633,10 +10629,10 @@ private struct ViewSourceView: View {
     }
 
     private func load() {
-        session.evaluateJS("(function(){ if (document.contentType.indexOf('json') !== -1) return document.body.innerText; return document.documentElement.outerHTML; })();") { [weak self] result, _ in
+        session.evaluateJS("(function(){ if (document.contentType.indexOf('json') !== -1) return document.body.innerText; return document.documentElement.outerHTML; })();") { result, _ in
             DispatchQueue.main.async {
-                self?.source = result as? String ?? "(tidak bisa membaca source)"
-                self?.loading = false
+                self.source = result as? String ?? "(tidak bisa membaca source)"
+                self.loading = false
             }
         }
     }

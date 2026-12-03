@@ -1278,7 +1278,7 @@ enum WebForensics {
             if let m = hostEvents.last(where: { $0.kind == .request && $0.resBody.contains(key) }) { return m }
         }
         let hints = ["login", "token", "auth", "oauth", "session", "signin", "sign-in"]
-        return hostEvents.last(where: { $0.kind == .request && hints.contains { $0.url.lowercased().contains($0) } })
+        return hostEvents.last(where: { event in event.kind == .request && hints.contains { hint in event.url.lowercased().contains(hint) } })
     }
 }
 
