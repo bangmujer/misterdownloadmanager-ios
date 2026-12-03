@@ -3718,14 +3718,30 @@ final class BrowserSession: ObservableObject {
     ///    or real download link inside);
     ///  - restores page scrolling if removing the overlay left the
     ///    body locked. No element is removed on text or size alone.
-    /// Terabox "play in app" bypass: on Terabox share pages only, the
-    /// script removes the smallest element carrying the
-    /// "Putar di dalam App" / "Unduh TeraBox" nag (the pill button and
-    /// the promo banner in the user's screenshot) and gives any real
-    /// <video> the page renders native controls. It never invents a
-    /// stream: Terabox only renders a <video> for some shares, and
-    /// when it does not, playback comes from TeraboxView's Putar
-    /// button, which streams the resolved CDN link in AVPlayer.
+    /// Terabox inline play: on Terabox share pages only, the script
+    /// makes the video play directly in the web view instead of
+    /// pushing the user to the Terabox app.
+    ///  - removes the app nags ("Putar di dalam App" / "Unduh TeraBox"
+    ///    / "Buka App" / "Lihat di TeraBox" and the "Nikmati kontrol
+    ///    kecepatan..." promo bar);
+    ///  - builds the stream itself, the way Terabox's own WAP player
+    ///    does: same host + /share/streaming.m3u8, type M3U8_AUTO_480
+    ///    on Safari (WKWebView), sign = HMAC-SHA1(clienttype + channel
+    ///    + browserid + timestamp) with Terabox's public key, browserid
+    ///    read from document.cookie (it is not HttpOnly) and jsToken
+    ///    from window.jsToken. The share (shareid/uk/file list) comes
+    ///    from a same-origin /api/shorturlinfo fetch;
+    ///  - probes qualities 480 -> 360 -> 720 -> 1080 (clienttype 0,
+    ///    then 5) by fetching each .m3u8 and taking the first whose
+    ///    body starts with #EXTM3U, then injects a native <video
+    ///    controls playsinline> over the grey preview box (found by
+    ///    its HH:MM:SS | size overlay). If the video later errors,
+    ///    it advances to the next quality.
+    /// The old version only removed the nags and never built a
+    /// stream, so on shares where Terabox renders no <video> the
+    /// preview stayed a dead grey box — that is why it "did not
+    /// work". Needs crypto.subtle (HTTPS, iOS 16+) and a readable
+    /// browserid cookie; without either it leaves the page alone.
     /// Self-gated on the hostname, so it is a no-op everywhere else.
     static let teraboxAppBypassScript = """
     (function() {
@@ -3733,11 +3749,67 @@ final class BrowserSession: ObservableObject {
       window.__mdmTeraboxBypass = true;
       var host = (location.hostname || '').toLowerCase();
       if (host.indexOf('terabox') < 0 && host.indexOf('mirrobox') < 0 && host.indexOf('1024tera') < 0) return;
+      var HMAC_KEY = 'iuuPc64E4Fhn0rTXEzrnbLph0o5qyEEa';
+      var QUALITIES = ['M3U8_AUTO_480', 'M3U8_AUTO_360', 'M3U8_AUTO_720', 'M3U8_AUTO_1080'];
+      var busy = false;
+      var info = null;
+      var current = null;
+      function cookieVal(name) {
+        var parts = (document.cookie || '').split(';');
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i].trim();
+          if (p.indexOf(name + '=') === 0) return p.substring(name.length + 1);
+        }
+        return '';
+      }
+      function getSurl() {
+        try {
+          var q = new URLSearchParams(location.search).get('surl');
+          if (q) return q;
+        } catch (e) {}
+        var links = document.querySelectorAll('a[href*="surl="]');
+        for (var i = 0; i < links.length; i++) {
+          var h = links[i].getAttribute('href') || '';
+          var k = h.indexOf('surl=');
+          if (k >= 0) {
+            var v = h.substring(k + 5).split('&')[0].split('#')[0];
+            if (v) { try { return decodeURIComponent(v); } catch (e2) { return v; } }
+          }
+        }
+        return '';
+      }
+      function isNumStr(s) {
+        if (!s || s.length === 0 || s.length > 2) return false;
+        for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); if (c < 48 || c > 57) return false; }
+        return true;
+      }
+      function hasDuration(t) {
+        var segs = (t || '').split('|');
+        for (var i = 0; i < segs.length; i++) {
+          var p = segs[i].trim().split(':');
+          if (p.length === 3 && isNumStr(p[0]) && isNumStr(p[1]) && isNumStr(p[2])) return true;
+        }
+        return false;
+      }
+      function findPreviewBox() {
+        var els = document.querySelectorAll('div, section');
+        var best = null;
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          if (el.querySelector('video[data-mdm-tb="1"]')) return el;
+          if (!hasDuration(el.innerText || '')) continue;
+          if (el.querySelector('video')) continue;
+          var w = el.offsetWidth || 0, h = el.offsetHeight || 0;
+          if (w < 240 || h < 100) continue;
+          if (!best || (w * h) < (best.offsetWidth * best.offsetHeight)) best = el;
+        }
+        return best;
+      }
       function hasAppNag(el) {
         var t = (el.innerText || '');
-        return t.indexOf('Putar di dalam App') !== -1 || t.indexOf('Unduh TeraBox') !== -1 || t.indexOf('Download TeraBox') !== -1;
+        return t.indexOf('Putar di dalam App') !== -1 || t.indexOf('Unduh TeraBox') !== -1 || t.indexOf('Download TeraBox') !== -1 || t.indexOf('Buka App') !== -1 || t.indexOf('Lihat di TeraBox') !== -1;
       }
-      function sweep() {
+      function sweepNags() {
         try {
           var cands = document.querySelectorAll('div, section, button, a');
           var removed = [];
@@ -3758,9 +3830,133 @@ final class BrowserSession: ObservableObject {
           for (var j = 0; j < removed.length; j++) {
             if (removed[j].parentNode) removed[j].parentNode.removeChild(removed[j]);
           }
-          var videos = document.querySelectorAll('video');
+          var bars = document.querySelectorAll('div, section');
+          for (var b = 0; b < bars.length; b++) {
+            var be = bars[b];
+            if (!be.isConnected) continue;
+            var bt = be.innerText || '';
+            if (bt.indexOf('Nikmati kontrol kecepatan') < 0) continue;
+            if (be.querySelector('video')) continue;
+            if (bt.trim().length > 500) continue;
+            be.style.display = 'none';
+          }
+          var videos = document.querySelectorAll('video:not([data-mdm-tb="1"])');
           for (var v = 0; v < videos.length; v++) { videos[v].controls = true; }
         } catch (e) {}
+      }
+      function hmacHex(key, msg) {
+        if (!window.crypto || !crypto.subtle || !window.TextEncoder) return Promise.reject(new Error('no subtle crypto'));
+        var enc = new TextEncoder();
+        return crypto.subtle.importKey('raw', enc.encode(key), {name: 'HMAC', hash: 'SHA-1'}, false, ['sign']).then(function(k) {
+          return crypto.subtle.sign('HMAC', k, enc.encode(msg));
+        }).then(function(sig) {
+          var bytes = new Uint8Array(sig), hex = '';
+          for (var i = 0; i < bytes.length; i++) { var h = bytes[i].toString(16); hex += (h.length === 1 ? '0' : '') + h; }
+          return hex;
+        });
+      }
+      function resolveInfo(s) {
+        if (info) return Promise.resolve(info);
+        var jsT = window.jsToken || '';
+        var url = '/api/shorturlinfo?app_id=250528&web=1&channel=dubox&clienttype=0&shorturl=' + encodeURIComponent(s) + '&root=1&scene=' + (jsT ? '&jsToken=' + encodeURIComponent(jsT) : '');
+        return fetch(url, {credentials: 'same-origin'}).then(function(r) { return r.json(); }).then(function(j) {
+          if (!j || j.errno !== 0 || !j.list) return null;
+          info = j;
+          return j;
+        }).catch(function() { return null; });
+      }
+      function pickFile(list) {
+        var bodyText = (document.body && document.body.innerText) || '';
+        var videos = [];
+        for (var i = 0; i < list.length; i++) {
+          var f = list[i];
+          if (String(f.isdir) === '1') continue;
+          var nm = String(f.server_filename || '').toLowerCase();
+          if (nm.indexOf('.mp4') >= 0 || nm.indexOf('.mov') >= 0 || nm.indexOf('.mkv') >= 0 || nm.indexOf('.avi') >= 0 || nm.indexOf('.m4v') >= 0 || nm.indexOf('.webm') >= 0) videos.push(f);
+        }
+        for (var j = 0; j < videos.length; j++) {
+          var head = String(videos[j].server_filename || '').substring(0, 24);
+          if (head && bodyText.indexOf(head) >= 0) return videos[j];
+        }
+        return videos.length ? videos[0] : null;
+      }
+      function streamUrl(file, shareid, uk, quality, ct) {
+        var ts = String(Math.floor(Date.now() / 1000));
+        var bid = cookieVal('browserid');
+        if (!bid) return Promise.reject(new Error('no browserid'));
+        var jsT = window.jsToken || '';
+        return hmacHex(HMAC_KEY, ct + 'dubox' + bid + ts).then(function(sign) {
+          return location.protocol + '//' + location.host + '/share/streaming.m3u8?uk=' + uk + '&shareid=' + shareid + '&type=' + quality + '&fid=' + file.fs_id + '&sign=' + sign + '&timestamp=' + ts + '&esl=1&isplayer=1&ehps=1&clienttype=' + ct + '&app_id=250528&web=1&channel=dubox&jsToken=' + encodeURIComponent(jsT);
+        });
+      }
+      function probe(url) {
+        return fetch(url, {credentials: 'same-origin'}).then(function(r) { return r.text(); }).then(function(t) {
+          return t.indexOf('#EXTM3U') === 0;
+        }).catch(function() { return false; });
+      }
+      function tryQualities(j, file, box, qi, ct) {
+        if (qi >= QUALITIES.length) {
+          if (ct === '0') return tryQualities(j, file, box, 0, '5');
+          return Promise.reject(new Error('no quality'));
+        }
+        return streamUrl(file, j.shareid, j.uk, QUALITIES[qi], ct).then(function(url) {
+          return probe(url).then(function(ok) {
+            if (ok) { injectVideo(box, url, j, file, qi, ct); return; }
+            return tryQualities(j, file, box, qi + 1, ct);
+          });
+        }).catch(function(e) {
+          if (e && e.message && (e.message.indexOf('browserid') >= 0 || e.message.indexOf('subtle') >= 0)) throw e;
+          return tryQualities(j, file, box, qi + 1, ct);
+        });
+      }
+      function injectVideo(box, url, j, file, qi, ct) {
+        var v = document.createElement('video');
+        v.setAttribute('data-mdm-tb', '1');
+        v.src = url;
+        v.controls = true;
+        v.playsInline = true;
+        v.preload = 'metadata';
+        v.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain;background:#000;display:block;z-index:5;';
+        if (box.style.position === '' || box.style.position === 'static') box.style.position = 'relative';
+        box.appendChild(v);
+        current = {box: box, j: j, file: file, qi: qi, ct: ct};
+        v.addEventListener('error', function() {
+          if (!v.isConnected) return;
+          var next = current;
+          if (!next) return;
+          current = null;
+          if (v.parentNode) v.parentNode.removeChild(v);
+          busy = true;
+          tryQualities(next.j, next.file, next.box, next.qi + 1, next.ct).catch(function() {}).then(function() { busy = false; });
+        });
+      }
+      function tryInject() {
+        if (busy) return;
+        if (document.querySelector('video[data-mdm-tb="1"]')) return;
+        var box = findPreviewBox();
+        if (!box) return;
+        var s = getSurl();
+        if (!s) return;
+        busy = true;
+        resolveInfo(s).then(function(j) {
+          if (!j) { busy = false; return; }
+          var file = pickFile(j.list || []);
+          if (!file) { busy = false; return; }
+          return tryQualities(j, file, box, 0, '0').then(function() { busy = false; }).catch(function() { busy = false; });
+        }).catch(function() { busy = false; });
+      }
+      function sweep() {
+        sweepNags();
+        if (current) {
+          var head = String(current.file.server_filename || '').substring(0, 24);
+          var bodyText = (document.body && document.body.innerText) || '';
+          if (head && bodyText.indexOf(head) < 0) {
+            var old = document.querySelector('video[data-mdm-tb="1"]');
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+            current = null;
+          }
+        }
+        tryInject();
       }
       try {
         var obs = new MutationObserver(function() { sweep(); });
