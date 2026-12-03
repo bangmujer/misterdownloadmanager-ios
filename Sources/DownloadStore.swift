@@ -1225,7 +1225,12 @@ final class DownloadStore: ObservableObject {
         // both finished in the queue (the download-time mux failed and
         // fell back to two separate files) are joined automatically,
         // so the user never has to tap "Gabung dengan audio" by hand.
-        if let done = item(id) {
+        // NOTE: do NOT call item(id) here — `item` is the local
+        // DownloadItem bound by the guard at the top of this
+        // function, so item(id) does not resolve to the lookup
+        // method (v1.0.84 build #357 failed on exactly this line).
+        // Read the fresh stored item from the array instead.
+        if let done = items.first(where: { $0.id == id }) {
             await autoMergeYouTubePair(for: done)
         }
         notify(title: "Download selesai", body: item.fileName)
