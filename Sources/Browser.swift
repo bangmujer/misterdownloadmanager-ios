@@ -2608,6 +2608,9 @@ final class BrowserSession: ObservableObject {
   var LIFT_KIND_SHEET = 'data-mdm-lift-sheet';
   var LIFT_BOTTOM = 'data-mdm-lift-bottom';
   var RELEASE_VOTES = 'data-mdm-release-votes';
+  var DRAWER_PAD = 'data-mdm-drawer-pad';
+  var DRAWER_PAD_TARGET = 'data-mdm-pad-target';
+  var ORIG_PAD_BOTTOM = 'data-mdm-orig-pad-bottom';
   var lastScrollAt = 0;
   var lastPostedClearance = null;
   var noBarPosted = false;
@@ -2629,6 +2632,7 @@ final class BrowserSession: ObservableObject {
   var ORIG_RIGHT = 'data-mdm-orig-right';
   var ORIG_WIDTH = 'data-mdm-orig-width';
   var lifted = [];
+  var paddedDrawers = [];
   var scheduled = false;
   var lastApply = 0;
   var hadBar = false;
@@ -2861,6 +2865,88 @@ final class BrowserSession: ObservableObject {
     var found = null;
     while (node && node !== document.documentElement) {
       if (node instanceof HTMLElement && (isBottomBar(node, px, 70, z) || isBottomSheet(node, px, z) || isOccludedDialog(node, px, z))) found = node;
+      node = parentOf(node);
+    }
+    return found;
+  }
+  // v1.1.5: panel setinggi layar yang nempel ke atas (drawer navigasi)
+  // tidak boleh diangkat (v1.1.3/v1.1.4), TAPI isinya bisa ketutup chrome
+  // bawah MDM: area scroll-nya (DialogOverflowWrapper GitHub, tinggi 729,
+  // scrollHeight == clientHeight) tidak bisa di-scroll, jadi repo paling
+  // bawah (top 692-724) duduk di belakang chrome (120px) dan tidak bisa
+  // diklik. Solusinya bukan geser panelnya, melainkan beri padding-bottom
+  // pada area scroll-nya sebesar tinggi chrome + 24: scrollHeight
+  // bertambah, drawer jadi bisa di-scroll sampai konten terakhir naik ke
+  // atas chrome. Header tetap di tempat.
+  function isDrawerPanelGeometry(el, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    var vh = window.innerHeight;
+    var vw = window.innerWidth;
+    var r = cssRect(el, z);
+    if (r.height <= 0 || r.width < 40) return false;
+    if (r.top > 8 || r.height < vh * 0.9 || r.width >= vw * 0.95) return false;
+    return true;
+  }
+  function isDrawerPanel(el, px, z) {
+    if (!isDrawerPanelGeometry(el, z)) return false;
+    var vh = window.innerHeight;
+    var occludeLine = vh - px - 8;
+    var ctrls = el.querySelectorAll('button, a[href], input, select, textarea, [role="button"]');
+    for (var i = 0; i < ctrls.length; i++) {
+      var c = ctrls[i];
+      var ccs = window.getComputedStyle(c);
+      if (ccs.display === 'none' || ccs.visibility === 'hidden') continue;
+      var cr = cssRect(c, z);
+      if (cr.height <= 0 || cr.width <= 0) continue;
+      if (cr.bottom > occludeLine) return true;
+    }
+    return false;
+  }
+  function drawerScrollTarget(el, z) {
+    var best = null;
+    var bestH = 0;
+    var selfCs = window.getComputedStyle(el);
+    if ((selfCs.overflowY === 'auto' || selfCs.overflowY === 'scroll') && el.clientHeight > bestH) { best = el; bestH = el.clientHeight; }
+    var all = el.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var c = all[i];
+      var cs = window.getComputedStyle(c);
+      if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') continue;
+      if (c.clientHeight > bestH) { bestH = c.clientHeight; best = c; }
+    }
+    return best;
+  }
+  function padDrawer(el, px, z) {
+    var target = drawerScrollTarget(el, z);
+    if (!target) return 0;
+    var pad = Math.max(0, px + 24);
+    if (!target.hasAttribute(ORIG_PAD_BOTTOM)) target.setAttribute(ORIG_PAD_BOTTOM, target.style.paddingBottom || '');
+    target.style.paddingBottom = pad + 'px';
+    target.setAttribute(DRAWER_PAD_TARGET, '1');
+    el.setAttribute(DRAWER_PAD, String(pad));
+    return pad;
+  }
+  function restoreDrawerPad(el) {
+    var t = null;
+    if (el.hasAttribute(DRAWER_PAD_TARGET)) t = el;
+    else {
+      try { t = el.querySelector('[' + DRAWER_PAD_TARGET + ']'); } catch (e) { t = null; }
+    }
+    if (t) {
+      t.style.paddingBottom = t.getAttribute(ORIG_PAD_BOTTOM) || '';
+      t.removeAttribute(ORIG_PAD_BOTTOM);
+      t.removeAttribute(DRAWER_PAD_TARGET);
+    }
+    el.removeAttribute(DRAWER_PAD);
+    el.removeAttribute(RELEASE_VOTES);
+  }
+  function drawerFromHit(el, px, z) {
+    var node = el;
+    var found = null;
+    while (node && node !== document.documentElement) {
+      if (node instanceof HTMLElement && isDrawerPanel(node, px, z)) found = node;
       node = parentOf(node);
     }
     return found;
@@ -3317,6 +3403,23 @@ final class BrowserSession: ObservableObject {
       else { kept.push(prev); }
     }
     lifted = kept;
+    // v1.1.5: drawer yang sudah diberi padding dipertahankan selama
+    // panelnya masih terbuka; padding ditegaskan ulang tiap pass
+    // (React bisa me-render ulang area scroll dan menghapus inline
+    // style). Occlusion tidak dicek ulang di sini: posisi konten
+    // berubah saat drawer di-scroll, dan itu bukan alasan melepas
+    // padding.
+    var keptDrawers = [];
+    for (var d = 0; d < paddedDrawers.length; d++) {
+      var pd = paddedDrawers[d];
+      var dcs = window.getComputedStyle(pd);
+      if (pd.isConnected && dcs.display !== 'none' && dcs.visibility !== 'hidden' && isDrawerPanelGeometry(pd, z)) {
+        padDrawer(pd, px, z); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
+      }
+      else if (voteToRelease(pd)) { restoreDrawerPad(pd); log('unpad drawer ' + describe(pd)); }
+      else { keptDrawers.push(pd); }
+    }
+    paddedDrawers = keptDrawers;
     var w = window.innerWidth;
     var xs = [w * 0.1, w * 0.5, w * 0.9];
     var ys = [vh - 2, vh - 30, vh - 60, vh - 90];
@@ -3327,6 +3430,8 @@ final class BrowserSession: ObservableObject {
         hit = deepestAtPoint(hit, xs[k], ys[a]);
         var bar = barFromHit(hit, px, z);
         if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); if (sheet) bar.setAttribute(LIFT_KIND_SHEET, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
+        var drawer = drawerFromHit(hit, px, z);
+        if (drawer && paddedDrawers.indexOf(drawer) === -1) { paddedDrawers.push(drawer); var padAmt = padDrawer(drawer, px, z); log('padDrawer ' + describe(drawer) + ' px=' + px + ' pad=' + padAmt); }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
