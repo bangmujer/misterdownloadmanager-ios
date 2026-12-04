@@ -4009,6 +4009,7 @@ final class BrowserSession: ObservableObject {
               if (kids[k] !== el && kids[k].style.display !== 'none' && hasAppNag(kids[k])) { childNag = true; break; }
             }
             if (childNag) continue;
+            if (inDialog(el)) continue;
             el.style.display = 'none';
           }
           var bars = document.querySelectorAll('div, section');
@@ -4020,6 +4021,7 @@ final class BrowserSession: ObservableObject {
             if (bt.indexOf('Nikmati kontrol kecepatan') < 0) continue;
             if (be.querySelector('video')) continue;
             if (bt.trim().length > 500) continue;
+            if (inDialog(be)) continue;
             be.style.display = 'none';
           }
           var videos = document.querySelectorAll('video:not([data-mdm-tb="1"])');
@@ -4140,10 +4142,26 @@ final class BrowserSession: ObservableObject {
       var TB_AD_SELECTORS = '[class*="ading-"], [class*="ader-"], [class*="recommend"]';
       var PROMO_PHRASES = ['Bagikan dan dapatkan banyak uang', 'Premium Exclusive 50% OFF', 'Premium 50% OFF', 'Analisis Cerdas AI', 'Harap simpan terlebih dahulu, lalu putar video lengkapnya.', 'Pindai kode QR dengan ponsel Anda untuk melihat', 'Klien PC', 'Rekomendasi', 'Recommended', 'Recommended for you', 'You may also like', 'You might also like', 'Yang mungkin Anda suka', 'Video terkait', 'Related videos', 'Related articles', 'Artikel terkait', 'Lihat juga'];
       var MODAL_PHRASES = ['Unduh TeraBox', 'Download TeraBox', 'Buka App', 'Premium', 'Unggah', 'upload', 'Get the App', 'Open in App', 'Download the App', 'Install the App', 'Download Our App', 'Install Our App', 'Unduh Aplikasi', 'Install Aplikasi', 'Buka di Aplikasi', 'Berlangganan'];
+      function inDialog(el) {
+        // Pengaman v1.1.2: elemen di dalam <dialog> (atau role="dialog") tidak boleh
+        // disembunyikan — dialog adalah menu/popup milik situs (mis. drawer navigasi
+        // GitHub: logo + tombol tutup + Home/Feed hilang di v1.1.1 padahal selector
+        // ader-/ading- sudah diperbaiki; penyebab pastinya class drawer yang tidak
+        // bisa dibaca, jadi lindungi semua isi dialog apa pun class-nya).
+        var n = el;
+        while (n) {
+          if (!n.tagName) return false;
+          if (n.tagName.toUpperCase() === 'DIALOG') return true;
+          if (n.getAttribute && (n.getAttribute('role') || '') === 'dialog') return true;
+          n = n.parentElement;
+        }
+        return false;
+      }
       function hideEl(el) {
         if (!el || !el.style || el.style.display === 'none') return;
         // Pengaman: chrome halaman (header/nav/sidebar) tidak boleh disembunyikan
         // oleh cleanup apa pun — ini yang bikin header GitHub hilang di v1.1.0.
+        if (inDialog(el)) return;
         var tag = (el.tagName || '').toUpperCase();
         if (tag === 'HEADER' || tag === 'NAV' || tag === 'MAIN' || tag === 'BODY' || tag === 'HTML') return;
         var role = (el.getAttribute && el.getAttribute('role')) || '';
