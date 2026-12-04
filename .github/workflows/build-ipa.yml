@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.1.1 — Header hilang + tab YouTube + MEGA"
+name: "MDM iOS IPA v1.1.2 — Dialog guard + sidebar GitHub"
 
 on:
   workflow_dispatch:
