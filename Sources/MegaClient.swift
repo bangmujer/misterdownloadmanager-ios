@@ -70,6 +70,7 @@ enum MegaCrypto {
         guard data.count % 16 == 0, !data.isEmpty else { return nil }
         var out = [UInt8](repeating: 0, count: data.count)
         var moved = 0
+        let outCapacity = out.count
         let options: CCOptions = ecb ? CCOptions(kCCOptionECBMode) : 0
         let status = key.withUnsafeBytes { keyPtr in
             data.withUnsafeBytes { dataPtr in
@@ -80,7 +81,7 @@ enum MegaCrypto {
                             keyPtr.baseAddress, 16,
                             ecb ? nil : ivPtr.baseAddress,
                             dataPtr.baseAddress, data.count,
-                            outPtr.baseAddress, out.count, &moved
+                            outPtr.baseAddress, outCapacity, &moved
                         )
                     }
                 }

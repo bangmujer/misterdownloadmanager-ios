@@ -23,13 +23,14 @@ enum MediaEngine {
     static func decryptSegment(_ data: Data, key: Data, iv: Data) -> Data? {
         var out = Data(count: data.count + kCCBlockSizeAES128)
         var outLen = 0
+        let outCapacity = out.count
         let status = out.withUnsafeMutableBytes { outPtr in
             data.withUnsafeBytes { dataPtr in
                 key.withUnsafeBytes { keyPtr in
                     iv.withUnsafeBytes { ivPtr in
                         CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
                                 keyPtr.baseAddress, key.count, ivPtr.baseAddress,
-                                dataPtr.baseAddress, data.count, outPtr.baseAddress, out.count, &outLen)
+                                dataPtr.baseAddress, data.count, outPtr.baseAddress, outCapacity, &outLen)
                     }
                 }
             }
