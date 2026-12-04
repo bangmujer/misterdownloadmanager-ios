@@ -122,3 +122,8 @@ Downloads and browsing stay on the device. There is no account, no analytics and
 ## License
 
 GPL-3.0, like the original. See `LICENSE`.
+
+## v1.1.3 — Drawer GitHub tidak terangkat lagi
+
+- **Akar masalah sidebar (FINAL):** bukan script bersih-bersih, melainkan `bottomBarLiftScript` — script pengangkat bilah bawah MDM. Drawer GitHub (panel setinggi layar, nempel ke atas, di dalam backdrop fixed) lolos sebagai "dialog terhalang" (`isOccludedDialog`) lalu diangkat `translateY(-158px)` supaya tombol bawahnya lepas dari pil alamat — akibatnya header + Home + Feed terdorong ke atas layar. Bukti dari HP Ruslim (konsol F12): `transform=matrix(1, 0, 0, 1, 0, -158)` pada `prc-Dialog-Dialog-G8cDF`, rect Home `top=-70`, dan tidak ada elemen `<dialog>`.
+- **Perbaikan:** `isOccludedDialog` kini menolak panel setinggi layar yang nempel ke atas (`r.top <= 8 && r.height >= vh * 0.9`) — isinya bisa di-scroll sendiri, jadi tidak perlu diangkat. Modal tengah layar dan bottom sheet tidak berubah perilakunya.

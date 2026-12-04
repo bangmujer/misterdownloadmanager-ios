@@ -2778,6 +2778,10 @@ final class BrowserSession: ObservableObject {
     var r = cssRect(el, z);
     if (r.height <= 0 || r.width < 40) return false;
     if (r.height >= vh * 0.95 && r.width >= vw * 0.95) return false;
+    // v1.1.3: panel setinggi layar yang nempel ke atas (drawer navigasi,
+    // mis. drawer GitHub) jangan diangkat: isinya bisa di-scroll sendiri,
+    // dan mengangkatnya justru mendorong header + item atas keluar viewport.
+    if (r.top <= 8 && r.height >= vh * 0.9) return false;
     if (r.top >= vh || r.bottom <= 0) return false;
     var occludeLine = vh - px - 8;
     if (r.bottom <= occludeLine || r.bottom > vh + 70) return false;
