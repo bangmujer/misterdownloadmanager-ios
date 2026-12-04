@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import WebKit
 import NaturalLanguage
 import Translation
+import ZIPFoundation
 
 // MARK: - Browser, ad-block, tab groups & "Ask AI"
 //
@@ -689,6 +690,12 @@ struct BrowserSettings: Codable {
     /// existing installs (see loadBrowserSettings). The switch itself
     /// stays fully user-controllable afterwards.
     var skipTimersDefaultApplied: Bool = false
+    /// Mode timer bypass (v1.0.70, lihat TimerBypassMenuView).
+    /// Default .virtualClock = perilaku v1.0.69 persis.
+    var timerBypassMode: TimerBypassMode = .virtualClock
+    /// Otomatis klik tombol "Get Link" setelah timer dilewati (v1.0.70).
+    /// Default false — Ruslim mengetuk Get Link sendiri.
+    var autoClickGetLink: Bool = false
     // Freeze timers: on these hosts, page timers (setTimeout/setInterval)
     // never fire — countdown/trial timers stop instead of speeding up.
     // Hosts, e.g. ["example.com"]; subdomains match too.
@@ -1339,6 +1346,30 @@ final class BrowserSession: ObservableObject {
     @Published var networkLogs: [UUID: [DevNetworkEntry]] = [:]
     @Published var inspectedElement: DevElementInfo?
     @Published var isInspecting: Bool = false
+    @Published var forensicRecording: Bool = false
+    /// Mode "rekam DRM saja" (item 36) — hanya event DRM + request yang
+    /// berhubungan dengan DRM yang disimpan; hemat memori di sesi panjang.
+    @Published var forensicDRMOnly: Bool = UserDefaults.standard.bool(forKey: "mdm-forensic-drm-only") {
+        didSet { UserDefaults.standard.set(forensicDRMOnly, forKey: "mdm-forensic-drm-only") }
+    }
+    /// Forensic events, separated per website (keyed by host) — recordings
+    /// from different sites never mix. v1.0.97.
+    @Published var forensicEvents: [String: [ForensicEvent]] = [:]
+
+    /// Item 20: halaman ini memakai DRM (ada event DRM yang terekam untuk host tab aktif).
+    var pageUsesDRM: Bool {
+        let host = URL(string: selectedTab?.urlString ?? "")?.host ?? "web"
+        return (forensicEvents[host] ?? []).contains { $0.kind == .drm }
+    }
+    var forensicStartTime: Date?
+    var forensicStorageBefore: (String, [String: String], [String: String])?
+    @Published var forensicStorageDiff: [String] = []
+    /// Intercept & breakpoint rules (v1.0.98) — persisted to
+    /// mdm-intercept-rules.json; pushed to the page via applyInterceptRules().
+    @Published var interceptRules: [InterceptRule] = []
+    @Published var interceptEnabled = false
+    /// The breakpoint currently waiting for the user's decision (nil when none).
+    @Published var pendingBreakpoint: ForensicEvent?
 
     init() {
         // Restore the previous session: open tabs (URLs only, private
@@ -1881,6 +1912,12 @@ final class BrowserSession: ObservableObject {
             source: DevToolsBridge.script,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true))
+        // Forensics hook: always present so recording can start at any
+        // moment; it only logs while the user has recording on.
+        ucc.addUserScript(WKUserScript(
+            source: WebForensics.hookScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true))
         // Login capture: always present (even on compat hosts) so
         // save prompts and autofill keep working there.
         ucc.addUserScript(WKUserScript(
@@ -1920,9 +1957,11 @@ final class BrowserSession: ObservableObject {
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true))
         }
-        // Terabox "play in app" bypass: self-gated on the hostname
-        // inside the script, so it is present on every page but only
-        // acts on Terabox share pages.
+        // Web cleanup + Terabox "play in app" bypass: present on
+        // every page. The cleanup layer (ads, recommendations, app
+        // nags, promo popups) runs on every site; the Terabox inline
+        // player is self-gated on the hostname inside the script, so
+        // it only acts on Terabox share pages.
         ucc.addUserScript(WKUserScript(
             source: BrowserSession.teraboxAppBypassScript,
             injectionTime: .atDocumentEnd,
@@ -1991,7 +2030,7 @@ final class BrowserSession: ObservableObject {
                     // pages, link shorteners) when enabled.
                     if settings.skipTimers {
                         ucc.addUserScript(WKUserScript(
-                            source: BrowserSession.timerBypassScript,
+                            source: BrowserSession.timerBypassScript(mode: settings.timerBypassMode, autoGetLink: settings.autoClickGetLink),
                             injectionTime: .atDocumentStart,
                             forMainFrameOnly: true))
                     }
@@ -2051,6 +2090,108 @@ final class BrowserSession: ObservableObject {
                 self.detectedMedia = found
                 self.onMediaFound?(found)
                 self.scanMediaDeep(tabID: tabID, baseURL: baseURL)
+            }
+        }
+    }
+
+    // MARK: - Download website source (one page, offline copy)
+
+    /// The downloader for the in-progress (or last) source download, shown
+    /// by the SourceDownloadSheet. Set before the page scan runs, so the
+    /// sheet can show the collecting state.
+    @Published var sourceDownload: WebSourceDownloader?
+
+    /// Fired (on the main thread) when a source download starts, so the
+    /// view can present its sheet — the same shape as onMediaFound.
+    var onSourceDownloadStarted: (() -> Void)?
+
+    /// Scans the selected tab for its source files (live DOM + scripts,
+    /// stylesheets, images, fonts) and downloads them as an offline copy
+    /// with a ZIP in Downloads. Video/audio are skipped by design.
+    /// Download every image on the page (with page cookies) into one ZIP
+    /// in Downloads (v1.0.99, power item 5).
+    func downloadAllImages(completion: @escaping (String) -> Void) {
+        let collect = "(function(){ var urls=[]; document.querySelectorAll('img').forEach(function(i){ if(i.currentSrc) urls.push(i.currentSrc); }); return JSON.stringify(urls); })();"
+        evaluateJS(collect) { [weak self] result, _ in
+            guard let self, let json = result as? String, let data = json.data(using: .utf8),
+                  let raw = try? JSONSerialization.jsonObject(with: data) as? [String] else {
+                DispatchQueue.main.async { completion("Tidak ada gambar ditemukan.") }
+                return
+            }
+            let urls = raw.compactMap { URL(string: $0) }.filter { $0.scheme?.hasPrefix("http") == true }
+            guard !urls.isEmpty else {
+                DispatchQueue.main.async { completion("Tidak ada gambar ditemukan.") }
+                return
+            }
+            let webView = self.webViews[self.selectedID]
+            webView?.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                Task.detached {
+                    let fm = FileManager.default
+                    let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try? fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+                    let urlSession = URLSession(configuration: .default)
+                    var saved = 0
+                    for (i, url) in urls.prefix(200).enumerated() {
+                        var req = URLRequest(url: url, timeoutInterval: 30)
+                        let matching = cookies.filter { c in
+                            guard let host = url.host else { return false }
+                            return host == c.domain || host.hasSuffix(c.domain) || c.domain.hasSuffix(host)
+                        }
+                        if !matching.isEmpty {
+                            req.setValue(matching.map { $0.name + "=" + $0.value }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+                        }
+                        guard let (data, resp) = try? await urlSession.data(for: req),
+                              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode), !data.isEmpty else { continue }
+                        let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+                        let name = "gambar-" + String(format: "%03d", i + 1) + "." + ext
+                        try? data.write(to: tmp.appendingPathComponent(name))
+                        saved += 1
+                    }
+                    guard saved > 0 else {
+                        DispatchQueue.main.async { completion("Gagal mengunduh gambar.") }
+                        return
+                    }
+                    let f = DateFormatter()
+                    f.dateFormat = "yyyyMMdd-HHmm"
+                    let dir = DownloadStore.downloadsDirectory()
+                    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let zipURL = dir.appendingPathComponent("Gambar-" + f.string(from: Date()) + ".zip")
+                    do {
+                        try? fm.removeItem(at: zipURL)
+                        let archive = try Archive(url: zipURL, accessMode: .create)
+                        let files = try fm.subpathsOfDirectory(atPath: tmp.path)
+                        for rel in files.sorted() {
+                            let fileURL = tmp.appendingPathComponent(rel)
+                            try archive.addEntry(with: rel, fileURL: fileURL, compressionMethod: .deflate)
+                        }
+                        try? fm.removeItem(at: tmp)
+                        let msg = "Tersimpan: " + zipURL.lastPathComponent + " (" + String(saved) + " gambar)"
+                        DispatchQueue.main.async { completion(msg) }
+                    } catch {
+                        DispatchQueue.main.async { completion("Gagal membuat ZIP: " + error.localizedDescription) }
+                    }
+                }
+            }
+        }
+    }
+
+    func startSourceDownload() {
+        let tabID = selectedID
+        guard let pageURL = selectedTab.flatMap({ URL(string: $0.urlString) }),
+              let webView = webViews[selectedID] else { return }
+        let downloader = WebSourceDownloader(pageURL: pageURL)
+        sourceDownload = downloader
+        onSourceDownloadStarted?()
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            guard let self else { return }
+            self.evaluateJS(WebSourceDownloader.collectScript) { [weak self] result, _ in
+                guard let self else { return }
+                guard self.selectedID == tabID else { return }
+                guard let collection = WebSourceDownloader.parse(result, baseURL: pageURL) else {
+                    downloader.fail("Tidak bisa membaca halaman ini.")
+                    return
+                }
+                downloader.start(from: collection, cookies: cookies)
             }
         }
     }
@@ -2467,6 +2608,9 @@ final class BrowserSession: ObservableObject {
   var LIFT_KIND_SHEET = 'data-mdm-lift-sheet';
   var LIFT_BOTTOM = 'data-mdm-lift-bottom';
   var RELEASE_VOTES = 'data-mdm-release-votes';
+  var DRAWER_PAD = 'data-mdm-drawer-pad';
+  var DRAWER_PAD_TARGET = 'data-mdm-pad-target';
+  var ORIG_PAD_BOTTOM = 'data-mdm-orig-pad-bottom';
   var lastScrollAt = 0;
   var lastPostedClearance = null;
   var noBarPosted = false;
@@ -2488,6 +2632,7 @@ final class BrowserSession: ObservableObject {
   var ORIG_RIGHT = 'data-mdm-orig-right';
   var ORIG_WIDTH = 'data-mdm-orig-width';
   var lifted = [];
+  var paddedDrawers = [];
   var scheduled = false;
   var lastApply = 0;
   var hadBar = false;
@@ -2637,6 +2782,10 @@ final class BrowserSession: ObservableObject {
     var r = cssRect(el, z);
     if (r.height <= 0 || r.width < 40) return false;
     if (r.height >= vh * 0.95 && r.width >= vw * 0.95) return false;
+    // v1.1.3: panel setinggi layar yang nempel ke atas (drawer navigasi,
+    // mis. drawer GitHub) jangan diangkat: isinya bisa di-scroll sendiri,
+    // dan mengangkatnya justru mendorong header + item atas keluar viewport.
+    if (r.top <= 8 && r.height >= vh * 0.9) return false;
     if (r.top >= vh || r.bottom <= 0) return false;
     var occludeLine = vh - px - 8;
     if (r.bottom <= occludeLine || r.bottom > vh + 70) return false;
@@ -2659,6 +2808,20 @@ final class BrowserSession: ObservableObject {
     var tall = r.height > vh * 0.45;
     if (tall) { if (!selfAnchored && !overlayAncestor) return false; }
     else { if (!modalRole && !overlayAncestor) return false; }
+    // v1.1.4: tolak juga bila elemen ini berada di dalam panel setinggi
+    // layar yang nempel ke atas (drawer navigasi, mis. drawer GitHub).
+    // v1.1.3 hanya menolak dialognya sendiri, padahal script lalu
+    // mengangkat wadah di dalamnya (ScrollableRegion) — geserannya sama.
+    // Syarat lebar < 95% membedakan panel drawer dari backdrop modal
+    // (selebar layar) dan dari html/body, jadi modal tengah tetap terangkat.
+    var anc = el.parentElement;
+    var adepth = 0;
+    while (anc && adepth < 6) {
+      var ar = cssRect(anc, z);
+      if (ar.top <= 8 && ar.height >= vh * 0.9 && ar.width < vw * 0.95) return false;
+      anc = anc.parentElement;
+      adepth++;
+    }
     var ctrls = el.querySelectorAll('button, a[href], input, select, textarea, [role="button"]');
     for (var i = 0; i < ctrls.length; i++) {
       var c = ctrls[i];
@@ -2702,6 +2865,88 @@ final class BrowserSession: ObservableObject {
     var found = null;
     while (node && node !== document.documentElement) {
       if (node instanceof HTMLElement && (isBottomBar(node, px, 70, z) || isBottomSheet(node, px, z) || isOccludedDialog(node, px, z))) found = node;
+      node = parentOf(node);
+    }
+    return found;
+  }
+  // v1.1.5: panel setinggi layar yang nempel ke atas (drawer navigasi)
+  // tidak boleh diangkat (v1.1.3/v1.1.4), TAPI isinya bisa ketutup chrome
+  // bawah MDM: area scroll-nya (DialogOverflowWrapper GitHub, tinggi 729,
+  // scrollHeight == clientHeight) tidak bisa di-scroll, jadi repo paling
+  // bawah (top 692-724) duduk di belakang chrome (120px) dan tidak bisa
+  // diklik. Solusinya bukan geser panelnya, melainkan beri padding-bottom
+  // pada area scroll-nya sebesar tinggi chrome + 24: scrollHeight
+  // bertambah, drawer jadi bisa di-scroll sampai konten terakhir naik ke
+  // atas chrome. Header tetap di tempat.
+  function isDrawerPanelGeometry(el, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    var vh = window.innerHeight;
+    var vw = window.innerWidth;
+    var r = cssRect(el, z);
+    if (r.height <= 0 || r.width < 40) return false;
+    if (r.top > 8 || r.height < vh * 0.9 || r.width >= vw * 0.95) return false;
+    return true;
+  }
+  function isDrawerPanel(el, px, z) {
+    if (!isDrawerPanelGeometry(el, z)) return false;
+    var vh = window.innerHeight;
+    var occludeLine = vh - px - 8;
+    var ctrls = el.querySelectorAll('button, a[href], input, select, textarea, [role="button"]');
+    for (var i = 0; i < ctrls.length; i++) {
+      var c = ctrls[i];
+      var ccs = window.getComputedStyle(c);
+      if (ccs.display === 'none' || ccs.visibility === 'hidden') continue;
+      var cr = cssRect(c, z);
+      if (cr.height <= 0 || cr.width <= 0) continue;
+      if (cr.bottom > occludeLine) return true;
+    }
+    return false;
+  }
+  function drawerScrollTarget(el, z) {
+    var best = null;
+    var bestH = 0;
+    var selfCs = window.getComputedStyle(el);
+    if ((selfCs.overflowY === 'auto' || selfCs.overflowY === 'scroll') && el.clientHeight > bestH) { best = el; bestH = el.clientHeight; }
+    var all = el.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var c = all[i];
+      var cs = window.getComputedStyle(c);
+      if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') continue;
+      if (c.clientHeight > bestH) { bestH = c.clientHeight; best = c; }
+    }
+    return best;
+  }
+  function padDrawer(el, px, z) {
+    var target = drawerScrollTarget(el, z);
+    if (!target) return 0;
+    var pad = Math.max(0, px + 24);
+    if (!target.hasAttribute(ORIG_PAD_BOTTOM)) target.setAttribute(ORIG_PAD_BOTTOM, target.style.paddingBottom || '');
+    target.style.paddingBottom = pad + 'px';
+    target.setAttribute(DRAWER_PAD_TARGET, '1');
+    el.setAttribute(DRAWER_PAD, String(pad));
+    return pad;
+  }
+  function restoreDrawerPad(el) {
+    var t = null;
+    if (el.hasAttribute(DRAWER_PAD_TARGET)) t = el;
+    else {
+      try { t = el.querySelector('[' + DRAWER_PAD_TARGET + ']'); } catch (e) { t = null; }
+    }
+    if (t) {
+      t.style.paddingBottom = t.getAttribute(ORIG_PAD_BOTTOM) || '';
+      t.removeAttribute(ORIG_PAD_BOTTOM);
+      t.removeAttribute(DRAWER_PAD_TARGET);
+    }
+    el.removeAttribute(DRAWER_PAD);
+    el.removeAttribute(RELEASE_VOTES);
+  }
+  function drawerFromHit(el, px, z) {
+    var node = el;
+    var found = null;
+    while (node && node !== document.documentElement) {
+      if (node instanceof HTMLElement && isDrawerPanel(node, px, z)) found = node;
       node = parentOf(node);
     }
     return found;
@@ -3158,6 +3403,23 @@ final class BrowserSession: ObservableObject {
       else { kept.push(prev); }
     }
     lifted = kept;
+    // v1.1.5: drawer yang sudah diberi padding dipertahankan selama
+    // panelnya masih terbuka; padding ditegaskan ulang tiap pass
+    // (React bisa me-render ulang area scroll dan menghapus inline
+    // style). Occlusion tidak dicek ulang di sini: posisi konten
+    // berubah saat drawer di-scroll, dan itu bukan alasan melepas
+    // padding.
+    var keptDrawers = [];
+    for (var d = 0; d < paddedDrawers.length; d++) {
+      var pd = paddedDrawers[d];
+      var dcs = window.getComputedStyle(pd);
+      if (pd.isConnected && dcs.display !== 'none' && dcs.visibility !== 'hidden' && isDrawerPanelGeometry(pd, z)) {
+        padDrawer(pd, px, z); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
+      }
+      else if (voteToRelease(pd)) { restoreDrawerPad(pd); log('unpad drawer ' + describe(pd)); }
+      else { keptDrawers.push(pd); }
+    }
+    paddedDrawers = keptDrawers;
     var w = window.innerWidth;
     var xs = [w * 0.1, w * 0.5, w * 0.9];
     var ys = [vh - 2, vh - 30, vh - 60, vh - 90];
@@ -3168,6 +3430,8 @@ final class BrowserSession: ObservableObject {
         hit = deepestAtPoint(hit, xs[k], ys[a]);
         var bar = barFromHit(hit, px, z);
         if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); if (sheet) bar.setAttribute(LIFT_KIND_SHEET, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
+        var drawer = drawerFromHit(hit, px, z);
+        if (drawer && paddedDrawers.indexOf(drawer) === -1) { paddedDrawers.push(drawer); var padAmt = padDrawer(drawer, px, z); log('padDrawer ' + describe(drawer) + ' px=' + px + ' pad=' + padAmt); }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
@@ -3528,202 +3792,6 @@ final class BrowserSession: ObservableObject {
     })()
     """
 
-    /// Timer bypass (on by default since v1.0.65): countdown waits on
-    /// download / link-shortener pages are usually plain
-    /// setTimeout/setInterval counters in page JavaScript. This runs at
-    /// document start, before page scripts, and divides timer delays by
-    /// 50 while a download countdown is plausibly running, so a
-    /// 10-second countdown finishes in ~0.2s; a scanner also re-enables
-    /// download buttons that a countdown left disabled or hidden.
-    /// Scaling is ARMED only around download triggers and visible
-    /// countdowns — ordinary pages keep native timing. A countdown that
-    /// stays gated long after its scaled timers are exhausted is
-    /// enforced server-side (or by a wall-clock deadline): the bypass
-    /// stands down for that episode so the page proceeds with normal
-    /// timing instead of being hammered. It cannot beat
-    /// human-verification gates like Cloudflare.
-    /// Experimental (v1.0.69): while armed, page code also sees a
-    /// virtual clock running 50x faster, so wall-clock-deadline
-    /// countdowns expire quickly; the native clock returns when the
-    /// episode ends or stands down.
-    static let timerBypassScript = """
-    (function() {
-      if (window.__mdmTimerBypass) return;
-      window.__mdmTimerBypass = true;
-      var SPEED = 50;
-      var ARM_WINDOW = 30000;
-      var SERVER_WAIT_CAP = 15000;
-      var nativeSetTimeout = window.setTimeout.bind(window);
-      var nativeSetInterval = window.setInterval.bind(window);
-      // Virtual clock (experimental, episode-scoped): deadline-based
-      // countdowns recompute `deadline - Date.now()`, so scaling
-      // setTimeout/setInterval cannot shorten them. While an episode
-      // is armed, page code sees a clock running SPEED times faster;
-      // this script's own bookkeeping always uses the captured
-      // natives below, never the patched clock. When the episode
-      // ends or stands down, the native clock is restored.
-      var nativeDateNow = Date.now;
-      var NativeDate = window.Date;
-      var nativePerfNow = null;
-      try { nativePerfNow = performance.now.bind(performance); } catch (e) {}
-      var timeOriginMs = 0;
-      try { timeOriginMs = nativeDateNow() - nativePerfNow(); } catch (e) {}
-      var clockActive = false;
-      var clockBase = 0;
-      var virtualBase = 0;
-      function virtualNow() {
-        if (!clockActive) return nativeDateNow();
-        return virtualBase + (nativeDateNow() - clockBase) * SPEED;
-      }
-      function activateClock() {
-        if (clockActive) return;
-        clockBase = nativeDateNow();
-        virtualBase = clockBase;
-        clockActive = true;
-      }
-      function deactivateClock() {
-        clockActive = false;
-      }
-      try {
-        var PatchedDate = function() {
-          var args = Array.prototype.slice.call(arguments);
-          if (!(this instanceof PatchedDate)) {
-            return new NativeDate(virtualNow()).toString();
-          }
-          if (args.length === 0) return new NativeDate(virtualNow());
-          var Bound = Function.prototype.bind.apply(NativeDate, [null].concat(args));
-          return new Bound();
-        };
-        PatchedDate.prototype = NativeDate.prototype;
-        PatchedDate.now = function() { return virtualNow(); };
-        PatchedDate.parse = NativeDate.parse;
-        PatchedDate.UTC = NativeDate.UTC;
-        window.Date = PatchedDate;
-      } catch (e) {}
-      try {
-        performance.now = function() {
-          if (!clockActive || !nativePerfNow) return nativePerfNow();
-          return virtualNow() - timeOriginMs;
-        };
-      } catch (e) {}
-      // Scaling is ARMED only while a download countdown is plausibly
-      // running. Otherwise page timers run at native speed, so
-      // ordinary pages are untouched. A countdown that stays gated
-      // long after its scaled timers are exhausted is enforced
-      // server-side (or by a wall-clock deadline): scaling can never
-      // reveal its link, so the bypass stands down for that episode
-      // and the page proceeds with normal timing. A fresh tap starts
-      // a fresh episode.
-      // No arm at load: arming here would scale every timer on
-      // every page for the first 30s, so ordinary pages break
-      // (carousels/sliders race, polling spins). Arming happens
-      // only on a download tap, or when the scanner sights a
-      // gated countdown already on the page.
-      var armedUntil = 0;
-      var episodeStart = 0;
-      var stoodDown = false;
-      function isArmed() { return !stoodDown && nativeDateNow() < armedUntil; }
-      function scaleDelay(d) {
-        d = Number(d) || 0;
-        if (d <= 0) return d;
-        return Math.max(0, Math.floor(d / SPEED));
-      }
-      function wrap(native) {
-        return function(fn, delay) {
-          if (window.__mdmTimerFrozen) return 0;
-          var args = Array.prototype.slice.call(arguments, 2);
-          var d = isArmed() ? scaleDelay(delay) : (Number(delay) || 0);
-          return native.apply(window, [fn, d].concat(args));
-        };
-      }
-      window.setTimeout = wrap(nativeSetTimeout);
-      window.setInterval = wrap(nativeSetInterval);
-      var DOWNLOAD_RE = /(download|unduh|get\\s*link|continue|lanjutkan|free\\s*download)/i;
-      var COUNT_RE = /(\\d+)\\s*(seconds?|secs?|detik)/i;
-      var WAIT_RE = /please\\s*wait|mohon\\s*tunggu|waiting|preparing/i;
-      function isHidden(el) {
-        var s = window.getComputedStyle(el);
-        return s.display === 'none' || s.visibility === 'hidden';
-      }
-      function enable(el) {
-        try {
-          el.removeAttribute('disabled');
-          el.removeAttribute('aria-disabled');
-          el.classList.remove('disabled');
-          el.style.pointerEvents = 'auto';
-          el.style.opacity = '';
-          if (isHidden(el)) el.style.setProperty('display', 'inline-block', 'important');
-        } catch (e) {}
-      }
-      function nearbyText(el) {
-        var text = '';
-        var node = el;
-        for (var level = 0; level < 2 && node; level++) {
-          node = node.parentElement;
-          if (!node) break;
-          text += ' ' + (node.innerText || '');
-        }
-        return text;
-      }
-      // A tap on a download trigger re-arms: the page handler is
-      // about to create the countdown timers, and they must be
-      // scaled. This listener never prevents or stops anything.
-      document.addEventListener('click', function(ev) {
-        if (window.__mdmTimerFrozen) return;
-        var t = ev.target;
-        var el = t && t.closest ? t.closest('a[href], button, [role="button"]') : null;
-        if (!el) return;
-        var text = el.innerText || el.value || '';
-        var href = '';
-        try { href = el.getAttribute('href') || ''; } catch (e) {}
-        if (DOWNLOAD_RE.test(text) || href.trim().indexOf('javascript:') === 0) {
-          armedUntil = nativeDateNow() + ARM_WINDOW;
-          episodeStart = 0;
-          stoodDown = false;
-          activateClock();
-        }
-      }, true);
-      function scan() {
-        if (window.__mdmTimerFrozen) { deactivateClock(); return; }
-        try {
-          if (!document.body) return;
-          var now = nativeDateNow();
-          var gatedSeen = false;
-          var els = document.querySelectorAll('a, button, input[type="button"], input[type="submit"]');
-          for (var i = 0; i < els.length; i++) {
-            var el = els[i];
-            var text = (el.innerText || el.value || el.getAttribute('aria-label') || '');
-            if (!DOWNLOAD_RE.test(text)) continue;
-            var gated = el.disabled || el.getAttribute('aria-disabled') === 'true' ||
-              el.classList.contains('disabled') || isHidden(el);
-            if (!gated) continue;
-            var near = nearbyText(el);
-            if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near))) continue;
-            gatedSeen = true;
-            if (stoodDown) continue;
-            if (!episodeStart) episodeStart = now;
-            armedUntil = now + ARM_WINDOW;
-            activateClock();
-            if (now - episodeStart > SERVER_WAIT_CAP) {
-              stoodDown = true;
-              episodeStart = 0;
-              deactivateClock();
-              continue;
-            }
-            enable(el);
-          }
-          if (!gatedSeen) { episodeStart = 0; if (clockActive && now >= armedUntil) deactivateClock(); }
-        } catch (e) {}
-      }
-      nativeSetInterval(scan, 500);
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', scan);
-      } else {
-        scan();
-      }
-    })()
-    """
-
     /// Freeze timers, per site (opt-in, document start, before page
     /// scripts run): on a listed host, setTimeout/setInterval are
     /// replaced with no-ops, so countdown and trial timers never tick
@@ -3908,56 +3976,498 @@ final class BrowserSession: ObservableObject {
     ///    or real download link inside);
     ///  - restores page scrolling if removing the overlay left the
     ///    body locked. No element is removed on text or size alone.
-    /// Terabox "play in app" bypass: on Terabox share pages only, the
-    /// script removes the smallest element carrying the
-    /// "Putar di dalam App" / "Unduh TeraBox" nag (the pill button and
-    /// the promo banner in the user's screenshot) and gives any real
-    /// <video> the page renders native controls. It never invents a
-    /// stream: Terabox only renders a <video> for some shares, and
-    /// when it does not, playback comes from TeraboxView's Putar
-    /// button, which streams the resolved CDN link in AVPlayer.
+    /// Web cleanup on EVERY site, plus Terabox inline play.
+    /// Layer 1 (all hosts): hides ads, recommendations, app-install
+    /// nags and promo popups anywhere - Google ad slots, sponsored
+    /// boxes, Taboola/Outbrain widgets, ad iframes, "Open in App" /
+    /// "Get the App" banners, "Recommended for you" / "You may also
+    /// like" sections and app/Premium/upgrade modals. Layer 2
+    /// (Terabox hosts only): on Terabox share pages the script also
+    /// makes the video play directly in the web view instead of
+    /// pushing the user to the Terabox app. Layer 3 (every other
+    /// host): automatic stream detection - when a page shows a dead
+    /// video preview (a box with a duration overlay and a poster,
+    /// an app nag or a play label, but no working video) and the
+    /// page itself already exposes a playable stream URL (a video
+    /// tag, an og:video / twitter:player:stream meta, or a .m3u8 /
+    /// .mp4 URL inside an inline script), the script injects a
+    /// native video player over the preview with the first working
+    /// URL, trying the next one if it errors. Ad hosts are skipped.
+    /// It cannot conjure access: login walls, DRM and paid
+    /// subscriptions (Vidio, Maxstream) still need an account or a
+    /// subscription, because their streams refuse to play without
+    /// one - no script can invent that permission.
+    ///  - hides the app nags ("Putar di dalam App" / "Unduh TeraBox"
+    ///    / "Buka App" / "Lihat di TeraBox" and the "Nikmati kontrol
+    ///    kecepatan..." promo bar) with display:none instead of
+    ///    removing them, so the page cannot fight back by re-adding
+    ///    a removed node;
+    ///  - builds the stream itself, the way Terabox's own WAP player
+    ///    does: same host + /share/streaming.m3u8, type M3U8_AUTO_480
+    ///    on Safari (WKWebView), sign = HMAC-SHA1(clienttype + channel
+    ///    + browserid + timestamp) with Terabox's public key, browserid
+    ///    read from document.cookie (it is not HttpOnly) and jsToken
+    ///    from window.jsToken. The share (shareid/uk/file list) comes
+    ///    from a same-origin /api/shorturlinfo fetch;
+    ///  - probes qualities 480 -> 360 -> 720 -> 1080 (clienttype 0,
+    ///    then 5) by fetching each .m3u8 and taking the first whose
+    ///    body starts with #EXTM3U, then injects a native <video
+    ///    controls playsinline> over the grey preview box (found by
+    ///    its HH:MM:SS | size overlay). If the video later errors,
+    ///    it advances to the next quality.
+    /// v1.0.91 cleanup: the same sweep also hides the page's ads,
+    ///    recommendations and app/promo popups so the web view is clean:
+    ///    WAP ad classes (.ad-container/.ad-box/.ad-mask/.ad-more/
+    ///    .ad-crumbs/.ad-eggplant/.ad-direct/.ad-btn/.adS and the
+    ///    ading-*/ader-* families), anything with "recommend" in its
+    ///    class, the upload tooltip (.top-tooltip-upload-mask), the
+    ///    promo cards found by their exact text ("Bagikan dan dapatkan
+    ///    banyak uang", "Premium Exclusive 50% OFF", "Premium 50% OFF",
+    ///    "Analisis Cerdas AI", "Klien PC", the "Harap simpan terlebih
+    ///    dahulu..." toast over the video, the "Pindai kode QR..."
+    ///    tooltip, any "Rekomendasi" section) and any modal/popup whose
+    ///    text pushes the app, Premium or an upload. The promo hiding
+    ///    takes the smallest element holding the phrase and walks up
+    ///    to its card, but never past an ancestor holding the video,
+    ///    a file link, or the Unduh / Simpan Ke TeraBox / Masuk buttons,
+    ///    and never hides a file name. Functional elements stay: the
+    ///    file list, names, sizes, durations, the preview/player and
+    ///    the Unduh and Simpan Ke TeraBox buttons. Cleanup runs once a
+    ///    second with the full sweep, never on the debounced light one.
+    /// v1.0.90 hardening (v1.0.89 hung the page on load): the old
+    /// script ran three full-DOM innerText scans on EVERY DOM
+    /// mutation while the SPA was still mounting, which starves the
+    /// page's own load. Now the MutationObserver only schedules a
+    /// debounced light sweep (nags only, 400 ms trailing), the
+    /// expensive preview search runs at most once a second, all
+    /// text checks use textContent (no layout), injection waits
+    /// until document.readyState is complete, and a failing
+    /// shorturlinfo resolve gives up after 3 tries per link.
+    /// Needs crypto.subtle (HTTPS, iOS 16+) and a readable
+    /// browserid cookie; without either it leaves the page alone.
     /// Self-gated on the hostname, so it is a no-op everywhere else.
     static let teraboxAppBypassScript = """
     (function() {
       if (window.__mdmTeraboxBypass) return;
       window.__mdmTeraboxBypass = true;
       var host = (location.hostname || '').toLowerCase();
-      if (host.indexOf('terabox') < 0 && host.indexOf('mirrobox') < 0 && host.indexOf('1024tera') < 0) return;
-      function hasAppNag(el) {
-        var t = (el.innerText || '');
-        return t.indexOf('Putar di dalam App') !== -1 || t.indexOf('Unduh TeraBox') !== -1 || t.indexOf('Download TeraBox') !== -1;
+      var isTerabox = host.indexOf('terabox') >= 0 || host.indexOf('mirrobox') >= 0 || host.indexOf('1024tera') >= 0;
+      var HMAC_KEY = 'iuuPc64E4Fhn0rTXEzrnbLph0o5qyEEa';
+      var QUALITIES = ['M3U8_AUTO_480', 'M3U8_AUTO_360', 'M3U8_AUTO_720', 'M3U8_AUTO_1080'];
+      var busy = false;
+      var info = null;
+      var infoSurl = '';
+      var infoFails = 0;
+      var current = null;
+      var sweepTimer = null;
+      function textOf(el) { return el.textContent || ''; }
+      function cookieVal(name) {
+        var parts = (document.cookie || '').split(';');
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i].trim();
+          if (p.indexOf(name + '=') === 0) return p.substring(name.length + 1);
+        }
+        return '';
       }
-      function sweep() {
+      function getSurl() {
+        try {
+          var q = new URLSearchParams(location.search).get('surl');
+          if (q) return q;
+        } catch (e) {}
+        var links = document.querySelectorAll('a[href*="surl="]');
+        for (var i = 0; i < links.length; i++) {
+          var h = links[i].getAttribute('href') || '';
+          var k = h.indexOf('surl=');
+          if (k >= 0) {
+            var v = h.substring(k + 5).split('&')[0].split('#')[0];
+            if (v) { try { return decodeURIComponent(v); } catch (e2) { return v; } }
+          }
+        }
+        return '';
+      }
+      function isNumStr(s) {
+        if (!s || s.length === 0 || s.length > 2) return false;
+        for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); if (c < 48 || c > 57) return false; }
+        return true;
+      }
+      function hasDuration(t) {
+        var segs = (t || '').split('|');
+        for (var i = 0; i < segs.length; i++) {
+          var p = segs[i].trim().split(':');
+          if (p.length === 3 && isNumStr(p[0]) && isNumStr(p[1]) && isNumStr(p[2])) return true;
+        }
+        return false;
+      }
+      function findPreviewBox() {
+        var els = document.querySelectorAll('div, section');
+        var best = null;
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          if (el.querySelector('video[data-mdm-tb="1"]')) return el;
+          if (!hasDuration(textOf(el))) continue;
+          if (el.querySelector('video')) continue;
+          var w = el.offsetWidth || 0, h = el.offsetHeight || 0;
+          if (w < 240 || h < 100) continue;
+          if (!best || (w * h) < (best.offsetWidth * best.offsetHeight)) best = el;
+        }
+        return best;
+      }
+      function hasAppNag(el) {
+        var t = textOf(el);
+        return t.indexOf('Putar di dalam App') !== -1 || t.indexOf('Unduh TeraBox') !== -1 || t.indexOf('Download TeraBox') !== -1 || t.indexOf('Buka App') !== -1 || t.indexOf('Lihat di TeraBox') !== -1 || t.indexOf('Buka di Aplikasi') !== -1 || t.indexOf('Lihat di Aplikasi') !== -1 || t.indexOf('Open in App') !== -1 || t.indexOf('Open in the App') !== -1 || t.indexOf('Get the App') !== -1 || t.indexOf('Download the App') !== -1 || t.indexOf('Download Our App') !== -1 || t.indexOf('Install the App') !== -1 || t.indexOf('Install Our App') !== -1 || t.indexOf('Unduh Aplikasi') !== -1 || t.indexOf('Download Aplikasi') !== -1 || t.indexOf('Install Aplikasi') !== -1 || t.indexOf('Lanjutkan di Aplikasi') !== -1 || t.indexOf('Continue in the App') !== -1 || t.indexOf('Buka Aplikasi') !== -1;
+      }
+      function sweepNags() {
         try {
           var cands = document.querySelectorAll('div, section, button, a');
-          var removed = [];
           for (var i = 0; i < cands.length; i++) {
             var el = cands[i];
             if (!el.isConnected) continue;
+            if (el.style.display === 'none') continue;
             if (!hasAppNag(el)) continue;
             if (el.querySelector('video, form, input')) continue;
-            if ((el.innerText || '').trim().length > 120) continue;
+            if (textOf(el).trim().length > 120) continue;
             var childNag = false;
             var kids = el.querySelectorAll('div, section, button, a');
             for (var k = 0; k < kids.length; k++) {
-              if (kids[k] !== el && hasAppNag(kids[k])) { childNag = true; break; }
+              if (kids[k] !== el && kids[k].style.display !== 'none' && hasAppNag(kids[k])) { childNag = true; break; }
             }
             if (childNag) continue;
-            removed.push(el);
+            if (inDialog(el)) continue;
+            el.style.display = 'none';
           }
-          for (var j = 0; j < removed.length; j++) {
-            if (removed[j].parentNode) removed[j].parentNode.removeChild(removed[j]);
+          var bars = document.querySelectorAll('div, section');
+          for (var b = 0; b < bars.length; b++) {
+            var be = bars[b];
+            if (!be.isConnected) continue;
+            if (be.style.display === 'none') continue;
+            var bt = textOf(be);
+            if (bt.indexOf('Nikmati kontrol kecepatan') < 0) continue;
+            if (be.querySelector('video')) continue;
+            if (bt.trim().length > 500) continue;
+            if (inDialog(be)) continue;
+            be.style.display = 'none';
           }
-          var videos = document.querySelectorAll('video');
+          var videos = document.querySelectorAll('video:not([data-mdm-tb="1"])');
           for (var v = 0; v < videos.length; v++) { videos[v].controls = true; }
         } catch (e) {}
       }
+      function hmacHex(key, msg) {
+        if (!window.crypto || !crypto.subtle || !window.TextEncoder) return Promise.reject(new Error('no subtle crypto'));
+        var enc = new TextEncoder();
+        return crypto.subtle.importKey('raw', enc.encode(key), {name: 'HMAC', hash: 'SHA-1'}, false, ['sign']).then(function(k) {
+          return crypto.subtle.sign('HMAC', k, enc.encode(msg));
+        }).then(function(sig) {
+          var bytes = new Uint8Array(sig), hex = '';
+          for (var i = 0; i < bytes.length; i++) { var h = bytes[i].toString(16); hex += (h.length === 1 ? '0' : '') + h; }
+          return hex;
+        });
+      }
+      function resolveInfo(s) {
+        if (info) return Promise.resolve(info);
+        var jsT = window.jsToken || '';
+        var url = '/api/shorturlinfo?app_id=250528&web=1&channel=dubox&clienttype=0&shorturl=' + encodeURIComponent(s) + '&root=1&scene=' + (jsT ? '&jsToken=' + encodeURIComponent(jsT) : '');
+        return fetch(url, {credentials: 'same-origin'}).then(function(r) { return r.json(); }).then(function(j) {
+          if (!j || j.errno !== 0 || !j.list) return null;
+          info = j;
+          return j;
+        }).catch(function() { return null; });
+      }
+      function pickFile(list) {
+        var bodyText = (document.body && document.body.textContent) || '';
+        var videos = [];
+        for (var i = 0; i < list.length; i++) {
+          var f = list[i];
+          if (String(f.isdir) === '1') continue;
+          var nm = String(f.server_filename || '').toLowerCase();
+          if (nm.indexOf('.mp4') >= 0 || nm.indexOf('.mov') >= 0 || nm.indexOf('.mkv') >= 0 || nm.indexOf('.avi') >= 0 || nm.indexOf('.m4v') >= 0 || nm.indexOf('.webm') >= 0) videos.push(f);
+        }
+        for (var j = 0; j < videos.length; j++) {
+          var head = String(videos[j].server_filename || '').substring(0, 24);
+          if (head && bodyText.indexOf(head) >= 0) return videos[j];
+        }
+        return videos.length ? videos[0] : null;
+      }
+      function streamUrl(file, shareid, uk, quality, ct) {
+        var ts = String(Math.floor(Date.now() / 1000));
+        var bid = cookieVal('browserid');
+        if (!bid) return Promise.reject(new Error('no browserid'));
+        var jsT = window.jsToken || '';
+        return hmacHex(HMAC_KEY, ct + 'dubox' + bid + ts).then(function(sign) {
+          return location.protocol + '//' + location.host + '/share/streaming.m3u8?uk=' + uk + '&shareid=' + shareid + '&type=' + quality + '&fid=' + file.fs_id + '&sign=' + sign + '&timestamp=' + ts + '&esl=1&isplayer=1&ehps=1&clienttype=' + ct + '&app_id=250528&web=1&channel=dubox&jsToken=' + encodeURIComponent(jsT);
+        });
+      }
+      function probe(url) {
+        return fetch(url, {credentials: 'same-origin'}).then(function(r) { return r.text(); }).then(function(t) {
+          return t.indexOf('#EXTM3U') === 0;
+        }).catch(function() { return false; });
+      }
+      function tryQualities(j, file, box, qi, ct) {
+        if (qi >= QUALITIES.length) {
+          if (ct === '0') return tryQualities(j, file, box, 0, '5');
+          return Promise.reject(new Error('no quality'));
+        }
+        return streamUrl(file, j.shareid, j.uk, QUALITIES[qi], ct).then(function(url) {
+          return probe(url).then(function(ok) {
+            if (ok) { injectVideo(box, url, j, file, qi, ct); return; }
+            return tryQualities(j, file, box, qi + 1, ct);
+          });
+        }).catch(function(e) {
+          if (e && e.message && (e.message.indexOf('browserid') >= 0 || e.message.indexOf('subtle') >= 0)) throw e;
+          return tryQualities(j, file, box, qi + 1, ct);
+        });
+      }
+      function injectVideo(box, url, j, file, qi, ct) {
+        var v = document.createElement('video');
+        v.setAttribute('data-mdm-tb', '1');
+        v.src = url;
+        v.controls = true;
+        v.playsInline = true;
+        v.preload = 'metadata';
+        v.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain;background:#000;display:block;z-index:5;';
+        if (box.style.position === '' || box.style.position === 'static') box.style.position = 'relative';
+        box.appendChild(v);
+        current = {box: box, j: j, file: file, qi: qi, ct: ct};
+        v.addEventListener('error', function() {
+          if (!v.isConnected) return;
+          var next = current;
+          if (!next) return;
+          current = null;
+          if (v.parentNode) v.parentNode.removeChild(v);
+          busy = true;
+          tryQualities(next.j, next.file, next.box, next.qi + 1, next.ct).catch(function() {}).then(function() { busy = false; });
+        });
+      }
+      function tryInject() {
+        if (!isTerabox) return;
+        if (busy) return;
+        if (document.readyState !== 'complete') return;
+        if (document.querySelector('video[data-mdm-tb="1"]')) return;
+        var box = findPreviewBox();
+        if (!box) return;
+        var s = getSurl();
+        if (!s) return;
+        if (s !== infoSurl) { infoSurl = s; infoFails = 0; info = null; }
+        if (infoFails >= 3) return;
+        busy = true;
+        resolveInfo(s).then(function(j) {
+          if (!j) { infoFails++; busy = false; return; }
+          var file = pickFile(j.list || []);
+          if (!file) { busy = false; return; }
+          return tryQualities(j, file, box, 0, '0').then(function() { busy = false; }).catch(function() { busy = false; });
+        }).catch(function() { infoFails++; busy = false; });
+      }
+      var AD_SELECTORS = '.ad-container, .ad-box, .ad-mask, .ad-more, .ad-crumbs, .ad-eggplant, .ad-direct, .ad-btn, .adS, .top-tooltip-upload-mask, .adsbygoogle, ins.adsbygoogle, [id^="google_ads"], [id*="google_ads"], [class*="advertisement"], [id*="advertisement"], [class*="sponsored"], [id*="sponsored"], [aria-label*="Advertisement"], [aria-label*="Iklan"], [class^="ad-"], [class*=" ad-"], [class^="ads-"], [class*=" ads-"], [id^="ad-"], [id*="taboola"], [class*="taboola"], [id*="outbrain"], [class*="outbrain"], iframe[src*="doubleclick"], iframe[src*="googlesyndication"], iframe[src*="taboola"], iframe[src*="outbrain"]';
+      // Selector jebakan substring: HANYA aman di Terabox. Di web lain mereka
+      // cocok dengan UI asli — [class*="ader-"] cocok dengan semua class
+      // "header-*" (header GitHub hilang), [class*="ading-"] cocok dengan
+      // "leading-*" Tailwind (nav + konten Vidio hilang), [class*="recommend"]
+      // cocok dengan section "Recommended" yang sah. (v1.1.1)
+      var TB_AD_SELECTORS = '[class*="ading-"], [class*="ader-"], [class*="recommend"]';
+      var PROMO_PHRASES = ['Bagikan dan dapatkan banyak uang', 'Premium Exclusive 50% OFF', 'Premium 50% OFF', 'Analisis Cerdas AI', 'Harap simpan terlebih dahulu, lalu putar video lengkapnya.', 'Pindai kode QR dengan ponsel Anda untuk melihat', 'Klien PC', 'Rekomendasi', 'Recommended', 'Recommended for you', 'You may also like', 'You might also like', 'Yang mungkin Anda suka', 'Video terkait', 'Related videos', 'Related articles', 'Artikel terkait', 'Lihat juga'];
+      var MODAL_PHRASES = ['Unduh TeraBox', 'Download TeraBox', 'Buka App', 'Premium', 'Unggah', 'upload', 'Get the App', 'Open in App', 'Download the App', 'Install the App', 'Download Our App', 'Install Our App', 'Unduh Aplikasi', 'Install Aplikasi', 'Buka di Aplikasi', 'Berlangganan'];
+      function inDialog(el) {
+        // Pengaman v1.1.2: elemen di dalam <dialog> (atau role="dialog") tidak boleh
+        // disembunyikan — dialog adalah menu/popup milik situs (mis. drawer navigasi
+        // GitHub: logo + tombol tutup + Home/Feed hilang di v1.1.1 padahal selector
+        // ader-/ading- sudah diperbaiki; penyebab pastinya class drawer yang tidak
+        // bisa dibaca, jadi lindungi semua isi dialog apa pun class-nya).
+        var n = el;
+        while (n) {
+          if (!n.tagName) return false;
+          if (n.tagName.toUpperCase() === 'DIALOG') return true;
+          if (n.getAttribute && (n.getAttribute('role') || '') === 'dialog') return true;
+          n = n.parentElement;
+        }
+        return false;
+      }
+      function hideEl(el) {
+        if (!el || !el.style || el.style.display === 'none') return;
+        // Pengaman: chrome halaman (header/nav/sidebar) tidak boleh disembunyikan
+        // oleh cleanup apa pun — ini yang bikin header GitHub hilang di v1.1.0.
+        if (inDialog(el)) return;
+        var tag = (el.tagName || '').toUpperCase();
+        if (tag === 'HEADER' || tag === 'NAV' || tag === 'MAIN' || tag === 'BODY' || tag === 'HTML') return;
+        var role = (el.getAttribute && el.getAttribute('role')) || '';
+        if (role === 'banner' || role === 'navigation' || role === 'main') return;
+        el.style.display = 'none';
+      }
+      function hasVideoExt(t) { var x = (t || '').trim().toLowerCase(); return x.indexOf('.mp4') >= 0 || x.indexOf('.mov') >= 0 || x.indexOf('.mkv') >= 0 || x.indexOf('.avi') >= 0 || x.indexOf('.m4v') >= 0 || x.indexOf('.webm') >= 0; }
+      function isGuardedAncestor(el) {
+        if (el.querySelector('video')) return true;
+        if (el.querySelector('a[href*="surl="]')) return true;
+        if (hasVideoExt(textOf(el))) return true;
+        var btns = el.querySelectorAll('button, a');
+        for (var i = 0; i < btns.length; i++) { var b = (btns[i].textContent || '').trim(); if (b === 'Masuk' || b === 'Simpan Ke TeraBox') return true; }
+        for (var k = 0; k < PROMO_PHRASES.length; k++) { if (textOf(el).indexOf(PROMO_PHRASES[k]) >= 0) return false; }
+        for (var j = 0; j < btns.length; j++) { var c = (btns[j].textContent || '').trim(); if (c === 'Unduh') return true; }
+        return false;
+      }
+      function hidePromoCard(smallest) {
+        var el = smallest;
+        for (var up = 0; up < 3; up++) {
+          var p = el.parentElement;
+          if (!p || p === document.body || p === document.documentElement) break;
+          if (textOf(p).trim().length > 600) break;
+          if (isGuardedAncestor(p)) break;
+          el = p;
+        }
+        if (el.querySelector && el.querySelector('video')) {
+          if (smallest.querySelector && smallest.querySelector('video')) return;
+          hideEl(smallest);
+          return;
+        }
+        hideEl(el);
+      }
+      function sweepClean() {
+        try {
+          var sel = isTerabox ? AD_SELECTORS + ', ' + TB_AD_SELECTORS : AD_SELECTORS;
+          var ads = document.querySelectorAll(sel);
+          for (var i = 0; i < ads.length; i++) hideEl(ads[i]);
+          var cands = document.querySelectorAll('div, section, button, a, span, p, h1, h2, h3');
+          var best = {};
+          for (var j = 0; j < cands.length; j++) {
+            var el = cands[j];
+            if (!el.isConnected) continue;
+            if (el.style.display === 'none') continue;
+            var t = textOf(el);
+            if (!t) continue;
+            for (var k = 0; k < PROMO_PHRASES.length; k++) {
+              var ph = PROMO_PHRASES[k];
+              if (t.indexOf(ph) < 0) continue;
+              if (hasVideoExt(t) && t.trim().length < 200) continue;
+              var cur = best[ph];
+              if (!cur || t.trim().length < textOf(cur).trim().length || (t.trim().length === textOf(cur).trim().length && el.querySelectorAll('*').length < cur.querySelectorAll('*').length)) best[ph] = el;
+            }
+          }
+          for (var m = 0; m < PROMO_PHRASES.length; m++) {
+            var b = best[PROMO_PHRASES[m]];
+            if (b) hidePromoCard(b);
+          }
+          var mods = document.querySelectorAll('[class*="modal"], [class*="Modal"], [class*="popup"], [class*="Popup"]');
+          for (var n = 0; n < mods.length; n++) {
+            var me = mods[n];
+            if (!me.isConnected) continue;
+            if (me.style.display === 'none') continue;
+            if (me.querySelector('video[data-mdm-tb="1"]')) continue;
+            var mt = textOf(me);
+            var hit = false;
+            for (var q = 0; q < MODAL_PHRASES.length; q++) { if (mt.indexOf(MODAL_PHRASES[q]) >= 0) { hit = true; break; } }
+            if (hit) hideEl(me);
+          }
+        } catch (e) {}
+      }
+      var AD_URL_PARTS = ['doubleclick', 'googlesyndication', 'taboola', 'outbrain', 'adnxs', 'criteo', 'adsrvr', 'moatads', 'scorecardresearch', 'amazon-adsystem'];
+      var genericDone = null;
+      function isDigits(s) { if (!s || s.length === 0 || s.length > 3) return false; for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); if (c < 48 || c > 57) return false; } return true; }
+      function isDurationToken(tok) { var p = tok.split(':'); if (p.length !== 2 && p.length !== 3) return false; for (var i = 0; i < p.length; i++) { if (!isDigits(p[i])) return false; } return parseInt(p[p.length - 1], 10) < 60; }
+      function hasDurationToken(t) { var toks = (t || '').split(' '); for (var i = 0; i < toks.length; i++) { var tok = toks[i].split('|').join('').split(',').join('').trim(); if (isDurationToken(tok)) return true; } return false; }
+      function isBadUrl(u) { var l = (u || '').toLowerCase(); for (var i = 0; i < AD_URL_PARTS.length; i++) { if (l.indexOf(AD_URL_PARTS[i]) >= 0) return true; } return false; }
+      function normUrl(u) { u = (u || '').trim(); if (u.indexOf('//') === 0) u = location.protocol + u; return u; }
+      function isVideoUrl(u) {
+        if (!u || u.indexOf('http') !== 0) return false;
+        if (isBadUrl(u)) return false;
+        if (u.indexOf('.m3u8') >= 0) return true;
+        var base = u.split('?')[0].split('#')[0].toLowerCase();
+        return base.indexOf('.mp4') === base.length - 4 || base.indexOf('.mov') === base.length - 4 || base.indexOf('.m4v') === base.length - 4;
+      }
+      function scanChunk(p, m3u8s, mp4s) {
+        p = normUrl(p);
+        if (p.indexOf('http') !== 0) return;
+        if (!isVideoUrl(p)) return;
+        if (p.indexOf('.m3u8') >= 0) { if (m3u8s.indexOf(p) < 0) m3u8s.push(p); }
+        else if (mp4s.indexOf(p) < 0) mp4s.push(p);
+      }
+      function collectStreamUrls() {
+        var out = [];
+        function add(u) { u = normUrl(u); if (!isVideoUrl(u)) return; if (out.indexOf(u) >= 0) return; out.push(u); }
+        var metas = document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
+        for (var j = 0; j < metas.length; j++) add(metas[j].getAttribute('content') || '');
+        var m3u8s = [], mp4s = [];
+        var scripts = document.querySelectorAll('script');
+        for (var k = 0; k < scripts.length; k++) {
+          var txt = scripts[k].textContent || '';
+          if (!txt) continue;
+          var c1 = txt.split('"');
+          for (var a = 0; a < c1.length; a++) scanChunk(c1[a], m3u8s, mp4s);
+          var c2 = txt.split("'");
+          for (var b = 0; b < c2.length; b++) scanChunk(c2[b], m3u8s, mp4s);
+        }
+        for (var m = 0; m < m3u8s.length; m++) add(m3u8s[m]);
+        for (var n = 0; n < mp4s.length; n++) add(mp4s[n]);
+        return out;
+      }
+      function findGenericPreviewBox() {
+        var els = document.querySelectorAll('div, section');
+        var best = null;
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          if (el.querySelector('video')) continue;
+          if (!hasDurationToken(textOf(el))) continue;
+          var w = el.offsetWidth || 0, h = el.offsetHeight || 0;
+          if (w < 240 || h < 100) continue;
+          var t = textOf(el);
+          var hasPoster = !!el.querySelector('img');
+          var hasNag = hasAppNag(el);
+          var hasPlay = t.indexOf('Play') >= 0 || t.indexOf('Putar') >= 0 || t.indexOf('▶') >= 0;
+          if (!hasPoster && !hasNag && !hasPlay) continue;
+          if (!best || (w * h) < (best.offsetWidth * best.offsetHeight)) best = el;
+        }
+        return best;
+      }
+      function injectGenericVideo(box, urls, idx) {
+        if (idx >= urls.length) return;
+        var v = document.createElement('video');
+        v.setAttribute('data-mdm-tb', '1');
+        v.src = urls[idx];
+        v.controls = true;
+        v.playsInline = true;
+        v.preload = 'metadata';
+        v.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain;background:#000;display:block;z-index:5;';
+        if (box.style.position === '' || box.style.position === 'static') box.style.position = 'relative';
+        box.appendChild(v);
+        v.addEventListener('error', function() {
+          if (!v.isConnected) return;
+          if (v.parentNode) v.parentNode.removeChild(v);
+          injectGenericVideo(box, urls, idx + 1);
+        });
+      }
+      function tryInjectGeneric() {
+        if (isTerabox) return;
+        if (document.readyState !== 'complete') return;
+        if (document.querySelector('video[data-mdm-tb="1"]')) return;
+        var box = findGenericPreviewBox();
+        if (!box) { genericDone = null; return; }
+        if (genericDone === box) return;
+        var urls = collectStreamUrls();
+        if (!urls.length) return;
+        genericDone = box;
+        injectGenericVideo(box, urls, 0);
+      }
+      function sweepLight() { sweepNags(); }
+      function sweepFull() {
+        sweepNags();
+        sweepClean();
+        tryInjectGeneric();
+        if (current) {
+          var head = String(current.file.server_filename || '').substring(0, 24);
+          var bodyText = (document.body && document.body.textContent) || '';
+          if (head && bodyText.indexOf(head) < 0) {
+            var old = document.querySelector('video[data-mdm-tb="1"]');
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+            current = null;
+          }
+        }
+        tryInject();
+      }
       try {
-        var obs = new MutationObserver(function() { sweep(); });
+        var obs = new MutationObserver(function() {
+          if (sweepTimer) return;
+          sweepTimer = setTimeout(function() { sweepTimer = null; sweepLight(); }, 400);
+        });
         obs.observe(document.documentElement, { childList: true, subtree: true });
       } catch (e) {}
-      sweep();
-      setInterval(sweep, 1000);
+      sweepFull();
+      setInterval(sweepFull, 1000);
     })()
     """
 
@@ -4734,6 +5244,7 @@ struct BrowserWebView: UIViewRepresentable {
             session.refreshCompatibility(for: webView)
             installDocumentStartExtensions(into: webView)
             session.applyZoom(to: webView)
+            session.reapplyForensicsFlag(to: webView)
             session.installBottomBarLift(to: webView)
             session.scheduleMediaScan()
         }
@@ -5191,6 +5702,14 @@ struct BrowserView: View {
     @State private var showingCookies = false
     @State private var showingSiteConfig = false
     @State private var showingMedia = false
+    @State private var showingSourceDownload = false
+    @State private var showingForensics = false
+    @State private var showingCaptureAll = false
+    @State private var showingViewSource = false
+    @State private var sessionExportURL: URL?
+    @State private var showingSessionExport = false
+    @State private var pageCaptureURL: URL?
+    @State private var showingPageCapture = false
     @State private var showingTerabox = false
     @State private var teraboxPrefillURL = ""
     @State private var showingOverview = false
@@ -5344,6 +5863,13 @@ struct BrowserView: View {
         }
         tools.append(MenuGridItem(label: "Minta AI", systemImage: "sparkles") { openAI() })
         tools.append(MenuGridItem(label: "Cari video & media", systemImage: "play.rectangle.on.rectangle") { session.findMedia() })
+        tools.append(MenuGridItem(label: "Unduh Source Web", systemImage: "curlybraces", isEnabled: !isStart) { session.startSourceDownload() })
+        tools.append(MenuGridItem(label: "Rekam Forensik", systemImage: "magnifyingglass.circle", isEnabled: !isStart) { showingForensics = true })
+        tools.append(MenuGridItem(label: "Tangkap Semua", systemImage: "square.and.arrow.down.on.square", isEnabled: !isStart) { showingCaptureAll = true })
+        tools.append(MenuGridItem(label: "Unduh Semua Gambar", systemImage: "photo.on.rectangle", isEnabled: !isStart) { downloadAllImages() })
+        tools.append(MenuGridItem(label: "Screenshot Halaman", systemImage: "camera.viewfinder", isEnabled: !isStart) { capturePage() })
+        tools.append(MenuGridItem(label: "Ekspor Sesi", systemImage: "person.crop.circle.badge.checkmark", isEnabled: !isStart) { exportSession() })
+        tools.append(MenuGridItem(label: "Lihat Source", systemImage: "doc.text", isEnabled: !isStart) { showingViewSource = true })
         tools.append(MenuGridItem(label: "Terabox", systemImage: "icloud.and.arrow.down") {
             teraboxPrefillURL = session.selectedTab?.urlString ?? ""
             showingTerabox = true
@@ -5389,6 +5915,57 @@ struct BrowserView: View {
 
     private var isNightMode: Bool {
         ["dark", "metro", "breeze", "highContrast", "premiumDark"].contains(store.settings.themeName)
+    }
+
+    /// Power item 5: all images -> one ZIP.
+    private func downloadAllImages() {
+        session.downloadAllImages { msg in
+            self.capturedNotice = msg
+        }
+    }
+
+    /// Power item 4: full-page PDF (createPDF) + visible-area PNG.
+    private func capturePage() {
+        guard let webView = session.webViews[session.selectedID] else { return }
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmm"
+        let stamp = f.string(from: Date())
+        let dir = DownloadStore.downloadsDirectory()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        webView.createPDF { result in
+            switch result {
+            case .success(let data):
+                let pdfURL = dir.appendingPathComponent("Halaman-" + stamp + ".pdf")
+                try? data.write(to: pdfURL)
+                webView.takeSnapshot(with: nil) { image, _ in
+                    var note = "Tersimpan: " + pdfURL.lastPathComponent
+                    if let image, let png = image.pngData() {
+                        let pngURL = dir.appendingPathComponent("Halaman-" + stamp + ".png")
+                        try? png.write(to: pngURL)
+                        note += " + " + pngURL.lastPathComponent + " (PNG = tampilan saat ini)"
+                    }
+                    note += " (tab Files → Downloads)"
+                    self.capturedNotice = note
+                    self.pageCaptureURL = pdfURL
+                    self.showingPageCapture = true
+                }
+            case .failure:
+                self.capturedNotice = "Gagal membuat PDF halaman."
+            }
+        }
+    }
+
+    /// Power item 2: export this tab's own login session (cookies +
+    /// local/session storage) as an importable JSON file.
+    private func exportSession() {
+        session.exportStorage { url in
+            if let url {
+                self.sessionExportURL = url
+                self.showingSessionExport = true
+            } else {
+                self.capturedNotice = "Gagal mengekspor sesi."
+            }
+        }
     }
 
     private func toggleNightMode() {
@@ -5617,6 +6194,7 @@ struct BrowserView: View {
                 showingMedia = urls.isEmpty ? false : true
                 if urls.isEmpty { capturedNotice = "No playable media found on this page." }
             }
+            session.onSourceDownloadStarted = { showingSourceDownload = true }
             session.onDevToolsMessage = { [weak session] tabID, body in
                 guard let session else { return }
                 DevToolsRouter.handle(session: session, tabID: tabID, body: body)
@@ -5770,6 +6348,26 @@ struct BrowserView: View {
         }
         .sheet(isPresented: $showingMedia) {
             DetectedMediaView(session: session, pageURL: session.selectedTab?.urlString ?? "")
+        }
+        .sheet(isPresented: $showingSourceDownload) {
+            if let downloader = session.sourceDownload {
+                SourceDownloadSheet(downloader: downloader)
+            }
+        }
+        .sheet(isPresented: $showingForensics) {
+            ForensicsView(session: session)
+        }
+        .sheet(isPresented: $showingCaptureAll) {
+            CaptureAllView(session: session, pageURL: session.selectedTab?.urlString ?? "")
+        }
+        .sheet(isPresented: $showingViewSource) {
+            ViewSourceView(session: session)
+        }
+        .sheet(isPresented: $showingSessionExport) {
+            if let url = sessionExportURL { ShareLink(item: url) { Label("Bagikan sesi", systemImage: "square.and.arrow.up") }.presentationDetents([.medium]) }
+        }
+        .sheet(isPresented: $showingPageCapture) {
+            if let url = pageCaptureURL { ShareLink(item: url) { Label("Bagikan hasil tangkapan", systemImage: "square.and.arrow.up") }.presentationDetents([.medium]) }
         }
         .sheet(isPresented: $showingTerabox) {
             TeraboxView(initialLink: teraboxPrefillURL)
@@ -6030,6 +6628,18 @@ struct BrowserView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .font(.footnote)
+            }
+            if session.pageUsesDRM {
+                Button { showingForensics = true } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "lock.fill")
+                        Text("DRM")
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(Color.purple, in: Capsule())
+                }
             }
             TextField("Cari atau masukkan alamat", text: $addressDraft, onEditingChanged: { editing in
                 isEditingAddress = editing
@@ -9171,12 +9781,26 @@ struct AdBlockPanelView: View {
                     Toggle("Background playback", isOn: binding(\.backgroundPlayback))
                     Toggle("Picture in Picture", isOn: binding(\.pictureInPicture))
                 }
+                Section("Lewati Timer") {
+                    Toggle("Lewati timer", isOn: binding(\.skipTimers))
+                    NavigationLink {
+                        TimerBypassMenuView()
+                    } label: {
+                        HStack {
+                            Text("Mode & auto-klik Get Link")
+                            Spacer()
+                            Text(store.browserSettings.timerBypassMode.title)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!store.browserSettings.skipTimers)
+                }
                 Section("Konten") {
                     Toggle("Blokir popup", isOn: binding(\.blockPopups))
                     Toggle("Pratinjau link", isOn: binding(\.linkPreview))
                     Toggle("Deteksi alamat", isOn: binding(\.detectAddresses))
                     Toggle("Web Inspector", isOn: binding(\.webInspector))
-                    Toggle("Lewati timer", isOn: binding(\.skipTimers))
                     Toggle("Tanpa redirect", isOn: binding(\.noRedirects))
                 }
                 Section("Gestur") {
@@ -9990,6 +10614,205 @@ struct EditExtensionView: View {
                         dismiss()
                     }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Power browser (v1.0.99)
+
+/// "Tangkap Semua": every downloadable item on the page + download-all.
+private struct CaptureAllView: View {
+    @ObservedObject var session: BrowserSession
+    var pageURL: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var media: [GrabbedMedia] = []
+    @State private var images: [String] = []
+    @State private var loading = true
+    @State private var savedNote: String?
+    @State private var downloadingIDs: Set<UUID> = []
+    @State private var cookieHeader = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if loading { Text("Memindai halaman…").foregroundStyle(.secondary) }
+                Section("Media (\(media.count))") {
+                    ForEach(media) { m in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.label.isEmpty ? m.url : m.label).font(.caption).lineLimit(2)
+                                Text(kindLabel(m.kind) + " · " + m.url).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Button(downloadingIDs.contains(m.id) ? "…" : "Unduh") { download(m) }
+                                .disabled(downloadingIDs.contains(m.id))
+                                .font(.caption)
+                        }
+                    }
+                    if !media.isEmpty {
+                        Button("Unduh semua media") { downloadAllMedia() }.font(.caption)
+                    }
+                }
+                Section("Gambar (\(images.count))") {
+                    ForEach(images.prefix(100), id: \.self) { src in
+                        Text(src).font(.caption2).lineLimit(1).textSelection(.enabled)
+                    }
+                    if !images.isEmpty {
+                        Button("Unduh semua gambar (ZIP)") {
+                            session.downloadAllImages { msg in savedNote = msg }
+                        }
+                        .font(.caption)
+                    }
+                }
+                if let note = savedNote { Text(note).font(.caption).foregroundStyle(.green) }
+            }
+            .navigationTitle("Tangkap Semua")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+            .onAppear { scan() }
+        }
+    }
+
+    private func kindLabel(_ kind: GrabbedMedia.Kind) -> String {
+        switch kind {
+        case .video: return "Video"
+        case .playlist: return "HLS playlist"
+        case .image: return "Gambar"
+        case .audio: return "Audio"
+        case .dash: return "DASH"
+        case .youtube: return "YouTube"
+        }
+    }
+
+    private func scan() {
+        session.evaluateJS(MediaDetector.scanScript) { result, _ in
+            let found = MediaDetector.parse(result, baseURL: URL(string: pageURL))
+            DispatchQueue.main.async { self.media = found; self.loading = false }
+        }
+        session.evaluateJS("(function(){ var urls=[]; document.querySelectorAll('img').forEach(function(i){ if(i.currentSrc) urls.push(i.currentSrc); }); return JSON.stringify(urls); })();") { result, _ in
+            guard let json = result as? String, let data = json.data(using: .utf8),
+                  let raw = try? JSONSerialization.jsonObject(with: data) as? [String] else { return }
+            DispatchQueue.main.async { self.images = Array(Set(raw)).sorted() }
+        }
+        if let webView = session.webViews[session.selectedID] {
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                DispatchQueue.main.async {
+                    self.cookieHeader = cookies.map { $0.name + "=" + $0.value }.joined(separator: "; ")
+                }
+            }
+        }
+    }
+
+    private func headers() -> [String: String] {
+        cookieHeader.isEmpty ? [:] : ["Cookie": cookieHeader]
+    }
+
+    private func download(_ m: GrabbedMedia) {
+        guard let url = URL(string: m.url) else { return }
+        if m.kind == .youtube {
+            UIPasteboard.general.string = DownloadScriptBuilder.scripts(for: m.url, headers: headers()).sh
+            savedNote = "Script yt-dlp disalin — jalankan di terminal (YouTube tidak bisa curl langsung)."
+            return
+        }
+        downloadingIDs.insert(m.id)
+        Task {
+            do {
+                let saved: URL
+                if m.url.lowercased().contains(".m3u8") || m.kind == .playlist {
+                    saved = try await MediaEngine.saveHLS(playlistURL: url, headers: headers())
+                } else {
+                    saved = try await MediaEngine.saveDirect(url: url, headers: headers())
+                }
+                await MainActor.run { savedNote = "Tersimpan: " + saved.lastPathComponent; downloadingIDs.remove(m.id) }
+            } catch {
+                await MainActor.run { savedNote = "Gagal (" + m.url + "): " + error.localizedDescription; downloadingIDs.remove(m.id) }
+            }
+        }
+    }
+
+    private func downloadAllMedia() {
+        Task {
+            var done = 0
+            for m in media where m.kind != .youtube {
+                guard let url = URL(string: m.url) else { continue }
+                do {
+                    if m.url.lowercased().contains(".m3u8") || m.kind == .playlist {
+                        _ = try await MediaEngine.saveHLS(playlistURL: url, headers: headers())
+                    } else {
+                        _ = try await MediaEngine.saveDirect(url: url, headers: headers())
+                    }
+                    done += 1
+                } catch { continue }
+            }
+            await MainActor.run { savedNote = "Selesai: " + String(done) + " dari " + String(media.count) + " media tersimpan." }
+        }
+    }
+}
+
+/// "Lihat Source": raw page source + pretty JSON (v1.0.99, power item 6).
+private struct ViewSourceView: View {
+    @ObservedObject var session: BrowserSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var source = ""
+    @State private var loading = true
+    @State private var shareURL: URL?
+    @State private var showingShare = false
+
+    private var isJSON: Bool {
+        let t = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("{") || t.hasPrefix("[")
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if loading {
+                    ProgressView("Mengambil source…").padding()
+                } else {
+                    TextEditor(text: $source)
+                        .font(.system(.caption, design: .monospaced))
+                        .autocapitalization(.none)
+                    HStack(spacing: 12) {
+                        Button("Salin") { UIPasteboard.general.string = source }
+                        Button("Simpan (.html)") {
+                            let f = DateFormatter()
+                            f.dateFormat = "yyyyMMdd-HHmm"
+                            let url = DownloadStore.downloadsDirectory().appendingPathComponent("source-" + f.string(from: Date()) + ".html")
+                            try? source.write(to: url, atomically: true, encoding: .utf8)
+                            shareURL = url
+                            showingShare = true
+                        }
+                        if isJSON {
+                            Button("Rapikan JSON") {
+                                if let data = source.data(using: .utf8),
+                                   let obj = try? JSONSerialization.jsonObject(with: data),
+                                   let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+                                   let text = String(data: pretty, encoding: .utf8) {
+                                    source = text
+                                }
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    .padding()
+                }
+            }
+            .navigationTitle("Lihat Source")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
+            .sheet(isPresented: $showingShare) {
+                if let u = shareURL { ShareLink(item: u) { Label("Bagikan source", systemImage: "square.and.arrow.up") } }
+            }
+            .onAppear { load() }
+        }
+    }
+
+    private func load() {
+        session.evaluateJS("(function(){ if (document.contentType.indexOf('json') !== -1) return document.body.innerText; return document.documentElement.outerHTML; })();") { result, _ in
+            DispatchQueue.main.async {
+                self.source = result as? String ?? "(tidak bisa membaca source)"
+                self.loading = false
             }
         }
     }

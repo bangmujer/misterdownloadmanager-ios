@@ -282,6 +282,8 @@ enum DevToolsRouter {
                     responseBody: body["resBody"] as? String ?? "",
                     mimeType: body["mime"] as? String ?? "")
                 session.appendNetwork(tabID: tabID, entry: entry)
+            case "forensic":
+                session.appendForensic(body: body)
             case "inspect":
                 var style: [String: String] = [:]
                 if let s = body["style"] as? [String: Any] {
@@ -400,6 +402,8 @@ struct DevToolsView: View {
     @State private var consoleFilter = 0
     @State private var netFilter = ""
     @State private var selectedEntry: DevNetworkEntry?
+    @State private var harURL: URL?
+    @State private var showHarShare = false
     @State private var domText = ""
     @State private var domFilter = ""
     @State private var domLoaded = false
@@ -733,6 +737,12 @@ struct DevToolsView: View {
             .padding(12)
             HStack(spacing: 8) {
                 Button("Muat resource timing") { loadResources() }
+                Button("Ekspor HAR") {
+                    let host = URL(string: session.selectedTab?.urlString ?? "")?.host ?? "web"
+                    harURL = HARBuilder.export(entries: netLogs, host: host)
+                    showHarShare = harURL != nil
+                }
+                .disabled(netLogs.isEmpty)
                 Spacer()
                 Text("\(filteredNetLogs.count) dari \(netLogs.count) entri").font(.caption).foregroundStyle(.secondary)
             }
@@ -780,6 +790,9 @@ struct DevToolsView: View {
             .listStyle(.plain)
         }
         .sheet(item: $selectedEntry) { entry in NetworkDetailView(entry: entry) }
+        .sheet(isPresented: $showHarShare) {
+            if let url = harURL { ShareLink(item: url) { Label("Bagikan file HAR", systemImage: "square.and.arrow.up") }.presentationDetents([.medium]) }
+        }
     }
 
     func statusBadge(_ status: Int) -> some View {
@@ -899,6 +912,15 @@ struct DevToolsView: View {
 struct NetworkDetailView: View {
     var entry: DevNetworkEntry
     @Environment(\.dismiss) var dismiss
+    @State private var curlCopied = false
+    @State private var savedName: String?
+    @State private var beautified = false
+    @State private var beautifiedBody: String?
+
+    private var isBeautifiable: Bool {
+        let m = entry.mimeType.lowercased()
+        return m.contains("javascript") || m.contains("json") || entry.url.hasSuffix(".js") || entry.url.hasSuffix(".json")
+    }
 
     var body: some View {
         NavigationStack {
@@ -943,7 +965,37 @@ struct NetworkDetailView: View {
                     } else if entry.responseBody.isEmpty {
                         Text("(badan respons kosong atau tidak tertangkap — mis. respons streaming, biner, atau opaque)").foregroundStyle(.secondary)
                     } else {
-                        Text(entry.responseBody).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        Text(beautified ? (beautifiedBody ?? entry.responseBody) : entry.responseBody).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    }
+                    Button(curlCopied ? "cURL disalin ✓" : "Salin sebagai cURL") {
+                        UIPasteboard.general.string = CurlBuilder.command(for: entry)
+                        curlCopied = true
+                    }
+                    Button("Simpan respons ke Downloads") {
+                        if let url = ResponseSaver.save(entry: entry) { savedName = url.lastPathComponent }
+                    }
+                    .disabled(entry.responseBody.isEmpty)
+                    if let saved = savedName {
+                        Text("Tersimpan: \(saved) (tab Files → Downloads)").font(.caption).foregroundStyle(.green)
+                    }
+                    if isBeautifiable {
+                        Button(beautified ? "Tampilkan asli" : "Rapikan (JS/JSON)") {
+                            if beautifiedBody == nil { beautifiedBody = JSBeautifier.beautify(entry.responseBody) }
+                            beautified.toggle()
+                        }
+                        .disabled(entry.responseBody.isEmpty)
+                    }
+                    if entry.responseBody.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") || entry.responseBody.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[") {
+                        Button("Rapikan JSON") {
+                            if let data = entry.responseBody.data(using: .utf8),
+                               let obj = try? JSONSerialization.jsonObject(with: data),
+                               let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+                               let text = String(data: pretty, encoding: .utf8) {
+                                beautifiedBody = text
+                                beautified = true
+                            }
+                        }
+                        .disabled(entry.responseBody.isEmpty)
                     }
                     Button("Salin badan respons") {
                         UIPasteboard.general.string = entry.responseBody

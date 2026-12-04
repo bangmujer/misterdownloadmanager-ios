@@ -1221,7 +1221,63 @@ final class DownloadStore: ObservableObject {
                 $0.fileName = dest.lastPathComponent
             }
         }
+        // Auto-merge: a YouTube video + its same-base-name audio that
+        // both finished in the queue (the download-time mux failed and
+        // fell back to two separate files) are joined automatically,
+        // so the user never has to tap "Gabung dengan audio" by hand.
+        // NOTE: do NOT call item(id) here — `item` is the local
+        // DownloadItem bound by the guard at the top of this
+        // function, so item(id) does not resolve to the lookup
+        // method (v1.0.84 build #357 failed on exactly this line).
+        // Read the fresh stored item from the array instead.
+        if let done = items.first(where: { $0.id == id }) {
+            await autoMergeYouTubePair(for: done)
+        }
         notify(title: "Download selesai", body: item.fileName)
+    }
+
+    /// Auto-merge for YouTube pairs: when a video file and its
+    /// same-base-name audio file have BOTH finished downloading in
+    /// the queue (the download-time mux failed and fell back to two
+    /// separate files), join them into one "(gabung).mp4"
+    /// automatically — the same merge as the manual "Gabung dengan
+    /// audio" button, without the user having to tap it. Runs on
+    /// every queue completion, in both directions (video completes
+    /// first or audio completes first); skips when the merged file
+    /// already exists, and keeps both source files, like the manual
+    /// merge. VP9/AV1 pairs go through the same remux (transcode to
+    /// H.264) as the download-time merge.
+    private func autoMergeYouTubePair(for done: DownloadItem) async {
+        let fm = FileManager.default
+        let ext = (done.fileName as NSString).pathExtension.lowercased()
+        let base = (done.fileName as NSString).deletingPathExtension
+        let videoExts = ["mp4", "mov", "m4v"]
+        let audioExts = ["m4a", "aac", "mp3"]
+        let isVideo = videoExts.contains(ext)
+        let isAudio = audioExts.contains(ext)
+        guard isVideo || isAudio else { return }
+        let partnerExts = isVideo ? audioExts : videoExts
+        // The merged file already exists (this hook ran when the
+        // partner completed first) — nothing to do.
+        let mergedName = uniqueDownloadFileName("\(base) (gabung).mp4")
+        guard mergedName == "\(base) (gabung).mp4" else { return }
+        guard let partner = items.first(where: {
+            $0.state == .completed && $0.id != done.id &&
+            ($0.fileName as NSString).deletingPathExtension == base &&
+            partnerExts.contains(($0.fileName as NSString).pathExtension.lowercased())
+        }) else { return }
+        let videoURL = downloadsDir.appendingPathComponent(isVideo ? done.fileName : partner.fileName)
+        let audioURL = downloadsDir.appendingPathComponent(isVideo ? partner.fileName : done.fileName)
+        guard fm.fileExists(atPath: videoURL.path), fm.fileExists(atPath: audioURL.path) else { return }
+        let dest = downloadsDir.appendingPathComponent(mergedName)
+        MDMLog("[YT] gabung otomatis mulai: \(base)")
+        do {
+            try await MediaMuxer.muxOrTranscode(videoFile: videoURL, audioFile: audioURL, outputFile: dest)
+            registerCompletedFile(at: dest, sourceURL: done.url, fileName: mergedName)
+            MDMLog("[YT] gabung otomatis selesai: \(mergedName)")
+        } catch {
+            MDMLog("[YT] gabung otomatis gagal: \(error.localizedDescription)")
+        }
     }
 
     private func removeSegmentFiles(id: UUID) {

@@ -18,9 +18,25 @@ enum MediaMuxer {
     /// only — other CDNs are untouched. The download runs in 1 MB
     /// segments with resume, so a large track survives slow links
     /// that a single 180-second request cannot.
-    static func downloadFile(url: URL, referer: String?, userAgent: String, poToken: String? = nil, videoID: String? = nil) async throws -> URL {
-        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tmp")
-        try await downloadTrack(url: url, videoID: videoID, referer: referer, userAgent: userAgent, poToken: poToken, destination: destination, onBytes: nil)
+    static func downloadFile(url: URL, referer: String?, userAgent: String, poToken: String? = nil, videoID: String? = nil, onProgress: ((Double) -> Void)? = nil) async throws -> URL {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tmp")
+        let mime = try await downloadTrack(url: url, videoID: videoID, referer: referer, userAgent: userAgent, poToken: poToken, destination: tmp, onBytes: onProgress.map { report in { (bytes: Int64, total: Int64) in if total > 0 { report(Double(bytes) / Double(total)) } } })
+        // AVFoundation identifies a file's container from its
+        // extension: a ".tmp" track throws "Tidak Dapat Membuka"
+        // (cannotOpen) on load even when the bytes are a perfectly
+        // valid MP4 — that is why every download-time mux failed
+        // while the manual merge (real .mp4/.m4a files) worked.
+        // Rename the finished track to the extension matching the
+        // response MIME type before returning it.
+        let ext: String
+        switch mime {
+        case "video/mp4": ext = "mp4"
+        case "audio/mp4": ext = "m4a"
+        case "video/webm", "audio/webm": ext = "webm"
+        default: ext = "mp4"
+        }
+        let destination = tmp.deletingPathExtension().appendingPathExtension(ext)
+        try FileManager.default.moveItem(at: tmp, to: destination)
         return destination
     }
 
@@ -36,6 +52,9 @@ enum MediaMuxer {
     /// per segment, one signed-URL refresh + re-mint on 403/410.
     /// The `itag` is read from the URL itself, so it stays correct
     /// across a refresh.
+    /// Downloads one track; returns the MIME type of the last
+    /// non-error response (e.g. "video/mp4"), so the caller can
+    /// give the finished file its real extension.
     static func downloadTrack(
         url: URL,
         videoID: String?,
@@ -43,8 +62,8 @@ enum MediaMuxer {
         userAgent: String,
         poToken: String?,
         destination: URL,
-        onBytes: (@Sendable (Int64) -> Void)?
-    ) async throws {
+        onBytes: ((Int64, Int64) -> Void)?
+    ) async throws -> String? {
         let chunk: Int64 = 1_048_576
         let maxRetries = 3
         var currentURL = url
@@ -53,6 +72,7 @@ enum MediaMuxer {
         var offset: Int64 = 0
         var total: Int64 = -1
         var attempt = 0
+        var mimeType: String?
 
         try? FileManager.default.removeItem(at: destination)
         _ = FileManager.default.createFile(atPath: destination.path, contents: nil)
@@ -76,6 +96,7 @@ enum MediaMuxer {
             do {
                 let (data, response) = try await Self.segmentSession.data(for: request)
                 let http = response as? HTTPURLResponse
+                if let m = http?.mimeType { mimeType = m }
                 let status = http?.statusCode ?? -1
 
                 if status == 403 || status == 410 {
@@ -114,7 +135,7 @@ enum MediaMuxer {
                     total = parsed
                 }
                 attempt = 0
-                onBytes?(offset)
+                onBytes?(offset, total)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -124,12 +145,13 @@ enum MediaMuxer {
             }
         }
         MDMLog("[DL] track selesai bytes=\(offset) host=\(currentURL.host ?? "-") pot=\(token == nil ? 0 : 1)")
+        return mimeType
     }
 
-    /// Combines a video-only file and an audio-only file into one
-    /// .mp4 at `outputFile` (which must not exist yet). Pass nil
-    /// audio to just rewrap the video.
-    static func mux(videoFile: URL, audioFile: URL?, outputFile: URL) async throws {
+    /// Builds the video+audio composition shared by `mux` and
+    /// `transcodeMux`: the video track (full duration) plus the audio
+    /// track trimmed to the shorter of the two.
+    private static func composition(videoFile: URL, audioFile: URL?) async throws -> AVMutableComposition {
         let videoAsset = AVURLAsset(url: videoFile)
         let duration = try await videoAsset.load(.duration)
         guard duration.seconds > 0 else {
@@ -152,10 +174,69 @@ enum MediaMuxer {
                 try compAudio.insertTimeRange(CMTimeRange(start: .zero, duration: usable), of: audioTrack, at: .zero)
             }
         }
+        return composition
+    }
+
+    /// Combines a video-only file and an audio-only file into one
+    /// .mp4 at `outputFile` (which must not exist yet). Pass nil
+    /// audio to just rewrap the video.
+    static func mux(videoFile: URL, audioFile: URL?, outputFile: URL) async throws {
+        let composition = try await composition(videoFile: videoFile, audioFile: audioFile)
         guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
             throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Export video tidak tersedia."])
         }
         exporter.shouldOptimizeForNetworkUse = true
         try await exporter.export(to: outputFile, as: .mp4)
+    }
+
+    /// Merges video + audio, transcoding the video to H.264 when the
+    /// passthrough mux cannot carry it (VP9/AV1 video cannot go into
+    /// an MP4 container). Tries passthrough first (fast, no quality
+    /// loss); on failure, re-encodes the video to H.264 at source
+    /// resolution (slower — minutes for a long 1080p video — small
+    /// quality loss). Throws when neither works — e.g. when
+    /// AVFoundation cannot even decode the input (some devices lack
+    /// a VP9/AV1 decoder) — and the caller falls back to two
+    /// separate files, as before.
+    static func muxOrTranscode(videoFile: URL, audioFile: URL?, outputFile: URL) async throws {
+        do {
+            try await mux(videoFile: videoFile, audioFile: audioFile, outputFile: outputFile)
+        } catch {
+            MDMLog("[YT] mux passthrough gagal: \(error.localizedDescription), coba remux ke H.264")
+            try await transcodeMux(videoFile: videoFile, audioFile: audioFile, outputFile: outputFile)
+        }
+    }
+
+    /// Re-encodes the video track to H.264 (highest quality, source
+    /// resolution) and copies the audio into one .mp4.
+    static func transcodeMux(videoFile: URL, audioFile: URL?, outputFile: URL) async throws {
+        let composition = try await composition(videoFile: videoFile, audioFile: audioFile)
+        // Only presets the device can actually run for this asset:
+        // when AVFoundation cannot decode the input (no VP9/AV1
+        // decoder on this device) the list is empty and the remux
+        // is skipped instead of failing mid-export.
+        let presets = AVAssetExportSession.exportPresets(compatibleWith: composition)
+        guard presets.contains(AVAssetExportPresetHighestQuality) else {
+            throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Perangkat ini tidak bisa membaca codec video ini (tidak ada decoder VP9/AV1)."])
+        }
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+            throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Export video tidak tersedia."])
+        }
+        exporter.shouldOptimizeForNetworkUse = true
+        MDMLog("[YT] remux mulai (VP9/AV1 → H.264, resolusi asli)")
+        let progressTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                MDMLog("[YT] remux progres=\(Int(exporter.progress * 100))%")
+            }
+        }
+        do {
+            try await exporter.export(to: outputFile, as: .mp4)
+        } catch {
+            progressTask.cancel()
+            throw error
+        }
+        progressTask.cancel()
+        MDMLog("[YT] remux selesai")
     }
 }

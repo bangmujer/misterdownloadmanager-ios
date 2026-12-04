@@ -25,9 +25,11 @@ struct ToolsHubView: View {
     @State private var showingAdBlock = false
     @State private var showingFileSharing = false
     @State private var showingTerabox = false
+    @State private var showingYouTube = false
+    @State private var showingMega = false
 
-    fileprivate enum HubSheet { case grabber, torrent, adBlock, fileSharing, terabox }
-    fileprivate enum HubDestination: Hashable { case apiTester, devTools, passwords, diagnosticLog, settings(SettingsFocus?) }
+    fileprivate enum HubSheet { case grabber, torrent, adBlock, fileSharing, terabox, youtube, mega }
+    fileprivate enum HubDestination: Hashable { case apiTester, devTools, passwords, diagnosticLog, settings(SettingsFocus?), music }
 
     private enum HubCategory: String, CaseIterable, Identifiable {
         case unduhan, developer, privasi, jaringan
@@ -96,6 +98,8 @@ struct ToolsHubView: View {
             switch destination {
             case .apiTester:
                 ApiTesterView()
+            case .music:
+                MusicLibraryView()
             case .devTools:
                 if let session = store.browserSession {
                     DevToolsView(session: session)
@@ -122,6 +126,8 @@ struct ToolsHubView: View {
         .sheet(isPresented: $showingAdBlock) { AdBlockPanelView() }
         .sheet(isPresented: $showingFileSharing) { FileSharingView() }
         .sheet(isPresented: $showingTerabox) { TeraboxView() }
+        .sheet(isPresented: $showingYouTube) { YouTubeView() }
+        .sheet(isPresented: $showingMega) { MegaView() }
     }
 
     // MARK: - Search + categories
@@ -241,8 +247,11 @@ struct ToolsHubView: View {
         let storedDebrid = DebridService.allCases.filter { MDMSecrets.hasDebridKey(for: $0) }.count
         let remoteOn = store.settings.remoteControlEnabled
         return [
+            HubCard(icon: "music.note", iconText: nil, accent: .mdmAccent, title: "Musik", subtitle: "Putar lagu & video yang sudah diunduh", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .music, sheet: nil, disabled: false),
             HubCard(icon: "play.rectangle", iconText: nil, accent: .mdmAccent, title: "Video Grabber", subtitle: "Temukan link media langsung di HTML", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .grabber, disabled: false),
             HubCard(icon: "icloud.and.arrow.down", iconText: nil, accent: .mdmAccent2, title: "Terabox", subtitle: "Unduh video & gambar dari link Terabox", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .terabox, disabled: false),
+            HubCard(icon: "play.circle.fill", iconText: nil, accent: .red, title: "YouTube", subtitle: "Unduh video dari link YouTube", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .youtube, disabled: false),
+            HubCard(icon: "m.circle.fill", iconText: nil, accent: .mdmAccent2, title: "MEGA", subtitle: "Unduh file & folder dari link MEGA", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .mega, disabled: false),
             HubCard(icon: "magnet.fill", iconText: nil, accent: .mdmWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", pillTint: .mdmWarning, fullWidth: false, destination: nil, sheet: .torrent, disabled: false),
             HubCard(icon: "key.fill", iconText: nil, accent: .mdmSuccess, title: "Debrid", subtitle: "Akses premium & link debrid", pill: "\(storedDebrid)/5 Key", pillTint: .mdmSuccess, fullWidth: false, destination: .settings(.debrid), sheet: nil, disabled: false),
             HubCard(icon: "wifi", iconText: nil, accent: .mdmAccent2, title: "Remote Control", subtitle: remoteOn ? "Aktif — \(store.remoteAddress ?? "")" : "Kontrol unduhan via jaringan lokal • Atur di Pengaturan", pill: remoteOn ? "Aktif" : "Mati", pillTint: remoteOn ? .mdmSuccess : .mdmMuted, fullWidth: true, destination: .settings(.remote), sheet: nil, disabled: false),
@@ -333,6 +342,8 @@ struct ToolsHubView: View {
         case .adBlock: showingAdBlock = true
         case .fileSharing: showingFileSharing = true
         case .terabox: showingTerabox = true
+        case .youtube: showingYouTube = true
+        case .mega: showingMega = true
         }
     }
 }

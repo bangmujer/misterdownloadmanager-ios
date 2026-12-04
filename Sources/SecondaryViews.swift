@@ -363,9 +363,9 @@ struct SettingsView: View {
                     Toggle("Web Inspector (periksa dari Safari di Mac)", isOn: $store.browserSettings.webInspector)
                     Toggle("Tampilkan tombol DevTools di browser", isOn: $store.browserSettings.showDevToolsButton)
                     Text("Kalau aktif, tombol DevTools melayang di atas halaman dan entri DevTools muncul di menu ⋯. Panelnya tampil sebagai sheet bawah gaya DevSnoop (Console, Network, Elements, Storage).").font(.caption).foregroundStyle(.secondary)
-                    Toggle("Lewati timer tunggu (countdown download)", isOn: $store.browserSettings.skipTimers)
+                    NavigationLink("Lewati timer (mode & auto-klik Get Link)") { TimerBypassMenuView() }
                     Toggle("Tanpa redirect (klik download langsung ke link final)", isOn: $store.browserSettings.noRedirects)
-                    Text("Blokir popup menahan jendela yang dibuka script (window.open); tautan yang diketuk tetap dibuka. Lewati timer mempercepat hitung mundur di halaman download sampai 50x dan mengaktifkan tombol download yang dikunci timer; timer yang ditegakkan server dan verifikasi manusia (mis. Cloudflare) tidak bisa dilewati; kalau hitung mundurnya ternyata dikunci server, bypass berhenti sendiri supaya halaman berjalan normal. Jam halaman dipercepat 50x selama episode countdown (jam virtual) dan kembali normal setelahnya. Tanpa redirect membuat klik tombol download langsung membuka link finalnya dan membuang popup ke situs lain; popup login/pembayaran yang sah bisa ikut tertahan, matikan kalau perlu.").font(.caption).foregroundStyle(.secondary)
+                    Text("Blokir popup menahan jendela yang dibuka script (window.open); tautan yang diketuk tetap dibuka. Lewati timer mempercepat hitung mundur di halaman download sampai 50x (atau mode Resolver — lihat menu) dan mengaktifkan tombol download yang dikunci timer; timer yang ditegakkan server dan verifikasi manusia (mis. Cloudflare) tidak bisa dilewati; kalau hitung mundurnya ternyata dikunci server, bypass berhenti sendiri supaya halaman berjalan normal. Jam halaman dipercepat 50x selama episode countdown (jam virtual) dan kembali normal setelahnya. Tanpa redirect membuat klik tombol download langsung membuka link finalnya dan membuang popup ke situs lain; popup login/pembayaran yang sah bisa ikut tertahan, matikan kalau perlu.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if focus == .about {
@@ -1692,20 +1692,33 @@ struct DetectedMediaView: View {
                     do {
                         if let vData = await session.fetchBlobMedia(media),
                            let aData = await session.fetchBlobMedia(GrabbedMedia(url: audioString, kind: .youtube, label: media.label)) {
+                            // Real extensions, not ".tmp": AVFoundation
+                            // identifies the container from the extension
+                            // and throws "Tidak Dapat Membuka" on a .tmp
+                            // file even when the bytes are valid MP4.
+                            // YouTube rows are H.264 video + AAC audio
+                            // (v1.0.83 hides VP9/AV1 rows), so .mp4/.m4a.
                             let tmp = FileManager.default.temporaryDirectory
-                            let vFile = tmp.appendingPathComponent(UUID().uuidString + ".tmp")
-                            let aFile = tmp.appendingPathComponent(UUID().uuidString + ".tmp")
+                            let vFile = tmp.appendingPathComponent(UUID().uuidString + ".mp4")
+                            let aFile = tmp.appendingPathComponent(UUID().uuidString + ".m4a")
                             try vData.write(to: vFile)
                             try aData.write(to: aFile)
                             let name = store.uniqueDownloadFileName(fileName(for: media))
                             let dest = store.downloadsDir.appendingPathComponent(name)
-                            try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
+                            try await MediaMuxer.muxOrTranscode(videoFile: vFile, audioFile: aFile, outputFile: dest)
                             try? FileManager.default.removeItem(at: vFile)
                             try? FileManager.default.removeItem(at: aFile)
                             await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
                             muxed = true
+                        } else {
+                            // fetchBlobMedia returns nil instead of
+                            // throwing when the page fetch yields
+                            // nothing — previously silent, so a failed
+                            // in-page attempt left no trace at all.
+                            MDMLog("[YT] in-page fetch kosong (video/audio tidak didapat dari halaman)")
                         }
                     } catch {
+                        MDMLog("[YT] mux gagal (in-page): \(error.localizedDescription)")
                         muxed = false
                     }
                     // 2) Direct download + mux, as before. The PO
@@ -1731,12 +1744,13 @@ struct DetectedMediaView: View {
                             let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: pageURL, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
                             let name = store.uniqueDownloadFileName(fileName(for: media))
                             let dest = store.downloadsDir.appendingPathComponent(name)
-                            try await MediaMuxer.mux(videoFile: vFile, audioFile: aFile, outputFile: dest)
+                            try await MediaMuxer.muxOrTranscode(videoFile: vFile, audioFile: aFile, outputFile: dest)
                             try? FileManager.default.removeItem(at: vFile)
                             try? FileManager.default.removeItem(at: aFile)
                             await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
                             muxed = true
                         } catch {
+                            MDMLog("[YT] mux gagal (direct): \(error.localizedDescription)")
                             muxed = false
                         }
                     }
@@ -1811,6 +1825,7 @@ struct DetectedMediaView: View {
                         await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
                         muxed = true
                     } catch {
+                        MDMLog("[DASH] mux gagal: \(error.localizedDescription)")
                         muxed = false
                     }
                 }

@@ -10,6 +10,7 @@ enum AppTab: Hashable {
 
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
+    @StateObject private var player = MediaPlayer()
     @Environment(\.mdmScale) var scale
     @State private var selectedTab: AppTab = .downloads
     @State private var showingAdd = false
@@ -44,6 +45,7 @@ struct ContentView: View {
                     .navigationTitle("Mister Download Manager")
                 } detail: {
                     detailView(for: selectedTab)
+                        .safeAreaInset(edge: .bottom) { MiniPlayerView() }
                 }
             } else {
                 // The system tab bar: on iOS 26 it renders as the floating
@@ -70,6 +72,7 @@ struct ContentView: View {
                         .tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }
                         .tag(AppTab.tools)
                 }
+                .safeAreaInset(edge: .bottom) { MiniPlayerView() }
             }
         }
         .onChange(of: store.aiHandoff) { handoff in
@@ -82,6 +85,9 @@ struct ContentView: View {
             Text(store.lastImportMessage ?? "")
         }
         .onAppear { KeyboardDismissTap.installOnce() }
+        .environmentObject(player)
+        .fullScreenCover(item: $player.videoTrack) { track in NativeVideoPlayerView(url: track.url) }
+        .sheet(isPresented: $player.showFullPlayer) { FullPlayerView() }
     }
 
     /// One source for the five root views, shared by the iPhone tab bar
@@ -629,6 +635,7 @@ struct AddURLView: View {
 
 struct DownloadDetailView: View {
     @EnvironmentObject var store: DownloadStore
+    @EnvironmentObject var player: MediaPlayer
     var item: DownloadItem
     @State private var extracted: [URL] = []
     @State private var extractMessage = ""
@@ -636,6 +643,8 @@ struct DownloadDetailView: View {
     @State private var relinkURL = ""
     @State private var relinkMessage = ""
     @State private var relinkBusy = false
+    @State private var mergeMessage = ""
+    @State private var mergeBusy = false
 
     var body: some View {
         Form {
@@ -686,12 +695,21 @@ struct DownloadDetailView: View {
                     }
                 }
                 if item.state == .completed {
+                    if let kind = playableKind {
+                        Button("Putar") { player.playFile(url: store.downloadsDir.appendingPathComponent(item.fileName), kind: kind) }
+                    }
                     ShareLink(item: store.downloadsDir.appendingPathComponent(item.fileName)) { Label("Share file", systemImage: "square.and.arrow.up") }
                     if ArchiveExtractor.isSupportedArchive(item.fileName) {
                         Button("Extract ZIP here") { extract() }
                     }
                     if (item.fileName as NSString).pathExtension.lowercased() == "rar" || (item.fileName as NSString).pathExtension.lowercased() == "7z" {
                         Text("7z / RAR extraction needs the 7-Zip helper on desktop and is not available on iOS.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let audioURL = mergeAudioURL {
+                        Button("Gabung dengan audio") { mergeWithAudio(audioURL) }
+                            .disabled(mergeBusy)
+                        if mergeBusy { ProgressView() }
+                        if !mergeMessage.isEmpty { Text(mergeMessage).font(.caption) }
                     }
                 }
                 if !extractMessage.isEmpty { Text(extractMessage).font(.caption) }
@@ -766,6 +784,57 @@ struct DownloadDetailView: View {
         case .paused: return .warning
         case .queued: return .muted
         case .verifying: return .teal
+        }
+    }
+
+    /// The matching completed audio file for this video, if one
+    /// shares the video's base name (the fallback queue names the
+    /// audio after the video title, e.g. "Judul Video.m4a"). Only
+    /// MP4-family audio is offered: AVFoundation's MP4 passthrough
+    /// cannot carry Opus/WebM audio either.
+    /// Audio/video kind of this file, if the player can open it.
+    private var playableKind: MediaTrack.Kind? {
+        let ext = (item.fileName as NSString).pathExtension.lowercased()
+        if MediaPlayer.audioExtensions.contains(ext) { return .audio }
+        if MediaPlayer.videoExtensions.contains(ext) { return .video }
+        return nil
+    }
+
+    private var mergeAudioURL: URL? {
+        guard item.state == .completed else { return nil }
+        let ext = (item.fileName as NSString).pathExtension.lowercased()
+        guard ["mp4", "mov", "m4v"].contains(ext) else { return nil }
+        let base = (item.fileName as NSString).deletingPathExtension
+        let files = (try? FileManager.default.contentsOfDirectory(at: store.downloadsDir, includingPropertiesForKeys: nil)) ?? []
+        for audioExt in ["m4a", "aac", "mp3"] {
+            if let match = files.first(where: { $0.lastPathComponent == "\(base).\(audioExt)" }) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    /// Merges this completed video with its matching audio into one
+    /// .mp4 (AVFoundation passthrough, no re-encoding — original
+    /// quality, seconds). The merged file is registered as a new
+    /// download; the two sources are kept.
+    private func mergeWithAudio(_ audioURL: URL) {
+        mergeBusy = true
+        mergeMessage = ""
+        let videoURL = store.downloadsDir.appendingPathComponent(item.fileName)
+        let base = (item.fileName as NSString).deletingPathExtension
+        let name = store.uniqueDownloadFileName("\(base) (gabung).mp4")
+        let dest = store.downloadsDir.appendingPathComponent(name)
+        Task {
+            do {
+                try await MediaMuxer.mux(videoFile: videoURL, audioFile: audioURL, outputFile: dest)
+                await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: item.url, fileName: name) }
+                await MainActor.run { mergeMessage = "Berhasil digabung: \(name)" }
+            } catch {
+                try? FileManager.default.removeItem(at: dest)
+                await MainActor.run { mergeMessage = "Gagal gabung: \(error.localizedDescription)" }
+            }
+            await MainActor.run { mergeBusy = false }
         }
     }
 
