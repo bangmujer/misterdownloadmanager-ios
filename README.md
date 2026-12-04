@@ -127,3 +127,8 @@ GPL-3.0, like the original. See `LICENSE`.
 
 - **Akar masalah sidebar (FINAL):** bukan script bersih-bersih, melainkan `bottomBarLiftScript` — script pengangkat bilah bawah MDM. Drawer GitHub (panel setinggi layar, nempel ke atas, di dalam backdrop fixed) lolos sebagai "dialog terhalang" (`isOccludedDialog`) lalu diangkat `translateY(-158px)` supaya tombol bawahnya lepas dari pil alamat — akibatnya header + Home + Feed terdorong ke atas layar. Bukti dari HP Ruslim (konsol F12): `transform=matrix(1, 0, 0, 1, 0, -158)` pada `prc-Dialog-Dialog-G8cDF`, rect Home `top=-70`, dan tidak ada elemen `<dialog>`.
 - **Perbaikan:** `isOccludedDialog` kini menolak panel setinggi layar yang nempel ke atas (`r.top <= 8 && r.height >= vh * 0.9`) — isinya bisa di-scroll sendiri, jadi tidak perlu diangkat. Modal tengah layar dan bottom sheet tidak berubah perilakunya.
+
+## v1.1.4 — Drawer GitHub: jangan angkat isi drawer
+
+- **v1.1.3 belum cukup:** pengecualian drawer di `isOccludedDialog` hanya menolak dialognya sendiri. `barFromHit` mengambil kecocokan paling luar, jadi script lalu mengangkat wadah di dalam drawer (`prc-Dialog-DialogOverflowWrapper-JvHzz` / NAV) — geserannya sama, header + Home + Feed tetap terdorong ke atas layar. Terbukti di lab: wrapper & NAV tetap `true` di v1.1.3.
+- **Perbaikan:** `isOccludedDialog` kini juga menolak elemen apa pun yang berada di dalam panel setinggi layar yang nempel ke atas (jalan ke atas maks. 6 tingkat). Syarat lebar < 95% viewport membedakan panel drawer dari backdrop modal (selebar layar) dan html/body, jadi modal tengah layar tetap terangkat normal.

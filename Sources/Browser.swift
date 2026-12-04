@@ -2804,6 +2804,20 @@ final class BrowserSession: ObservableObject {
     var tall = r.height > vh * 0.45;
     if (tall) { if (!selfAnchored && !overlayAncestor) return false; }
     else { if (!modalRole && !overlayAncestor) return false; }
+    // v1.1.4: tolak juga bila elemen ini berada di dalam panel setinggi
+    // layar yang nempel ke atas (drawer navigasi, mis. drawer GitHub).
+    // v1.1.3 hanya menolak dialognya sendiri, padahal script lalu
+    // mengangkat wadah di dalamnya (ScrollableRegion) — geserannya sama.
+    // Syarat lebar < 95% membedakan panel drawer dari backdrop modal
+    // (selebar layar) dan dari html/body, jadi modal tengah tetap terangkat.
+    var anc = el.parentElement;
+    var adepth = 0;
+    while (anc && adepth < 6) {
+      var ar = cssRect(anc, z);
+      if (ar.top <= 8 && ar.height >= vh * 0.9 && ar.width < vw * 0.95) return false;
+      anc = anc.parentElement;
+      adepth++;
+    }
     var ctrls = el.querySelectorAll('button, a[href], input, select, textarea, [role="button"]');
     for (var i = 0; i < ctrls.length; i++) {
       var c = ctrls[i];
