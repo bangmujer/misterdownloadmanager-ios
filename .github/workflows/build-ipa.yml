@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.1.4 — Jangan angkat isi drawer"
+name: "MDM iOS IPA v1.1.5 — Drawer bisa di-scroll sampai bawah"
 
 on:
   workflow_dispatch:
