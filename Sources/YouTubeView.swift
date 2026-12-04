@@ -18,8 +18,30 @@ struct YouTubeView: View {
     @State private var note = ""
     @State private var busy: Set<String> = []
     @State private var downloaded: Set<String> = []
+    @State private var mode: YTMode = .video
+    @State private var progress: [String: Double] = [:]
+
+    enum YTMode: String, CaseIterable {
+        case video = "Video"
+        case audio = "Musik"
+    }
 
     private func key(_ media: GrabbedMedia, _ kind: String) -> String { kind + media.id.uuidString }
+
+    /// One download button per row: the tab decides the mode, so the
+    /// Video/Audio button pair is gone (v1.1.1).
+    private func downloadKey(for media: GrabbedMedia) -> String {
+        key(media, mode == .video ? "v" : "a")
+    }
+
+    private var shownFormats: [GrabbedMedia] {
+        mode == .video ? formats.filter { $0.kind != .audio } : formats.filter { $0.kind == .audio }
+    }
+
+    private func subtitle(for media: GrabbedMedia) -> String {
+        if mode == .audio { return "Audio saja (.m4a)" }
+        return media.audioURL != nil ? "Video + audio (digabung)" : "Satu file"
+    }
 
     var body: some View {
         NavigationStack {
@@ -41,7 +63,7 @@ struct YouTubeView: View {
                             }
                         }
                     }
-                    Text("Pilih Video buat .mp4 lengkap (gambar + suara), atau Audio saja buat .m4a. Format VP9/AV1 tidak ditawarkan — iPhone tidak bisa memutarnya (AVFoundation).")
+                    Text("Tab Video buat .mp4 lengkap (gambar + suara), tab Musik buat .m4a saja. Format VP9/AV1 tidak ditawarkan — iPhone tidak bisa memutarnya (AVFoundation).")
                         .font(.caption).foregroundStyle(.secondary)
                     if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
                 }
@@ -49,35 +71,40 @@ struct YouTubeView: View {
                     Section { Text(title).font(.subheadline).lineLimit(2) }
                 }
                 if !formats.isEmpty {
-                    Section("Format (\(formats.count))") {
-                        ForEach(formats) { media in
+                    Section {
+                        Picker("Mode", selection: $mode) {
+                            ForEach(YTMode.allCases, id: \.self) { m in Text(m.rawValue).tag(m) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+                if !formats.isEmpty {
+                    Section("\(mode.rawValue) (\(shownFormats.count))") {
+                        if shownFormats.isEmpty {
+                            Text(mode == .video ? "Tidak ada format video untuk link ini." : "Tidak ada trek audio untuk video ini.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        ForEach(shownFormats) { media in
                             HStack(spacing: 10) {
                                 Image(systemName: "play.rectangle")
                                     .foregroundStyle(.secondary)
                                     .frame(width: 32, height: 32)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(media.label).font(.subheadline).lineLimit(1)
-                                    Text(media.audioURL != nil ? "Video + audio (digabung)" : "Satu file")
+                                    Text(subtitle(for: media))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                HStack(spacing: 6) {
-                                    if downloaded.contains(key(media, "v")) {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                    } else if busy.contains(key(media, "v")) {
-                                        ProgressView().controlSize(.small)
-                                    } else {
-                                        Button("Video") { downloadVideo(media) }
-                                            .buttonStyle(.bordered).controlSize(.small)
+                                if downloaded.contains(downloadKey(for: media)) {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                } else if busy.contains(downloadKey(for: media)) {
+                                    VStack(alignment: .trailing, spacing: 2) {
+                                        ProgressView(value: progress[downloadKey(for: media)] ?? 0).frame(width: 60)
+                                        Text("\(Int((progress[downloadKey(for: media)] ?? 0) * 100))%").font(.caption2).foregroundStyle(.secondary)
                                     }
-                                    if downloaded.contains(key(media, "a")) {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                    } else if busy.contains(key(media, "a")) {
-                                        ProgressView().controlSize(.small)
-                                    } else {
-                                        Button("Audio") { downloadAudio(media) }
-                                            .buttonStyle(.bordered).controlSize(.small)
-                                    }
+                                } else {
+                                    Button("Unduh") { mode == .video ? downloadVideo(media) : downloadAudio(media) }
+                                        .buttonStyle(.bordered).controlSize(.small)
                                 }
                             }
                         }
@@ -141,10 +168,10 @@ struct YouTubeView: View {
                     poToken = try? await PoTokenService.shared.token(for: vid)
                 }
                 if let audioString = media.audioURL ?? bestAudioURL(), let audioURL = URL(string: audioString) {
-                    let file = try await MediaMuxer.downloadFile(url: audioURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
+                    let file = try await MediaMuxer.downloadFile(url: audioURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID, onProgress: { f in Task { @MainActor in progress[key(media, "a")] = f } })
                     try FileManager.default.moveItem(at: file, to: dest)
                 } else if let videoURL = URL(string: media.url) {
-                    let file = try await MediaMuxer.downloadFile(url: videoURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
+                    let file = try await MediaMuxer.downloadFile(url: videoURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID, onProgress: { f in Task { @MainActor in progress[key(media, "a")] = f } })
                     let asset = AVURLAsset(url: file)
                     guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
                         throw NSError(domain: "MDM", code: -1, userInfo: [NSLocalizedDescriptionKey: "Tidak bisa mengekstrak audio."])
@@ -192,13 +219,14 @@ struct YouTubeView: View {
                     poToken = try? await PoTokenService.shared.token(for: vid)
                 }
                 if let audioString = media.audioURL, let audioURL = URL(string: audioString) {
-                    let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
-                    let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
+                    let vFile = try await MediaMuxer.downloadFile(url: videoURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID, onProgress: { f in Task { @MainActor in progress[key(media, "v")] = 0.5 * f } })
+                    let aFile = try await MediaMuxer.downloadFile(url: audioURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID, onProgress: { f in Task { @MainActor in progress[key(media, "v")] = 0.5 + 0.5 * f } })
+                    await MainActor.run { progress[key(media, "v")] = 1.0 }
                     try await MediaMuxer.muxOrTranscode(videoFile: vFile, audioFile: aFile, outputFile: dest)
                     try? FileManager.default.removeItem(at: vFile)
                     try? FileManager.default.removeItem(at: aFile)
                 } else {
-                    let file = try await MediaMuxer.downloadFile(url: videoURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID)
+                    let file = try await MediaMuxer.downloadFile(url: videoURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID, onProgress: { f in Task { @MainActor in progress[key(media, "v")] = f } })
                     try FileManager.default.moveItem(at: file, to: dest)
                 }
                 await MainActor.run {

@@ -166,7 +166,11 @@ enum MegaClient {
     static let megaHost = ["mega", "nz"].joined(separator: ".")
     static var apiOrigin: String { scheme + "://" + apiHost + "/" }
     static var megaPrefix: String { scheme + "://" + megaHost + "/" }
-    private static let chunkSize: UInt64 = 8 * 1024 * 1024
+    // 1 MB chunks (was 8 MB): a file <= 8 MB used to be a single chunk, so
+    // progress stayed 0% until the whole file arrived — on a slow link that
+    // reads as "download ga work". 1 MB also fails fast per chunk and
+    // resumes finer. Same 1 MB pattern as MediaMuxer (v1.1.1).
+    private static let chunkSize: UInt64 = 1 * 1024 * 1024
 
     struct ResolvedLink {
         var isFolder: Bool
@@ -362,7 +366,7 @@ enum MegaClient {
         return (url, size)
     }
 
-    /// Download + decrypt to `dest`, in 8 MB ranged chunks, resuming
+    /// Download + decrypt to `dest`, in 1 MB ranged chunks, resuming
     /// from a partial file (rewound to the last 16-byte boundary).
     /// Progress is 0...1.
     static func download(node: MegaNode, to dest: URL, progress: ((Double) -> Void)? = nil) async throws -> URL {

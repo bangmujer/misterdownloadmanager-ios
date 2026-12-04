@@ -18,9 +18,9 @@ enum MediaMuxer {
     /// only — other CDNs are untouched. The download runs in 1 MB
     /// segments with resume, so a large track survives slow links
     /// that a single 180-second request cannot.
-    static func downloadFile(url: URL, referer: String?, userAgent: String, poToken: String? = nil, videoID: String? = nil) async throws -> URL {
+    static func downloadFile(url: URL, referer: String?, userAgent: String, poToken: String? = nil, videoID: String? = nil, onProgress: ((Double) -> Void)? = nil) async throws -> URL {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tmp")
-        let mime = try await downloadTrack(url: url, videoID: videoID, referer: referer, userAgent: userAgent, poToken: poToken, destination: tmp, onBytes: nil)
+        let mime = try await downloadTrack(url: url, videoID: videoID, referer: referer, userAgent: userAgent, poToken: poToken, destination: tmp, onBytes: onProgress.map { report in { (bytes: Int64, total: Int64) in if total > 0 { report(Double(bytes) / Double(total)) } } })
         // AVFoundation identifies a file's container from its
         // extension: a ".tmp" track throws "Tidak Dapat Membuka"
         // (cannotOpen) on load even when the bytes are a perfectly
@@ -62,7 +62,7 @@ enum MediaMuxer {
         userAgent: String,
         poToken: String?,
         destination: URL,
-        onBytes: (@Sendable (Int64) -> Void)?
+        onBytes: ((Int64, Int64) -> Void)?
     ) async throws -> String? {
         let chunk: Int64 = 1_048_576
         let maxRetries = 3
@@ -135,7 +135,7 @@ enum MediaMuxer {
                     total = parsed
                 }
                 attempt = 0
-                onBytes?(offset)
+                onBytes?(offset, total)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

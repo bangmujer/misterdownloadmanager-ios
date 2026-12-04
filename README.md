@@ -92,6 +92,8 @@ Only H.264 rows are shown: VP9/AV1 formats are hidden because iPhones cannot dec
 - **Built-in extensions are beta** (on/off switches only). Userscripts fully work (create, edit, delete, import).
 - **Add Torrent is experimental.** Torrent metadata works; the sequential single-file peer download is beta.
 - **Browser cleanup hid site headers (fixed in v1.1.1).** The generic ad cleanup ran two substring selectors on every site: one matched every "header-*" class (GitHub's header disappeared) and one matched Tailwind "leading-*" classes (Vidio's nav and content disappeared). Both selectors now only run on Terabox itself, and the cleanup can never hide a page's header, nav, or main element.
+- **YouTube downloader tabs (v1.1.1).** The format list now has two tabs — Video (.mp4 lengkap, gambar + suara) and Musik (.m4a saja) — and each row has a single Unduh button instead of the Video/Audio button pair. While downloading, the row shows a progress bar with percent (video downloads count 0–50%, audio 50–100%, then merging).
+- **MEGA download progress (fixed in v1.1.1).** Downloads used a single 8 MB chunk, so files of 8 MB or less showed 0% until the whole file arrived — on a slow link that reads as a stuck download. Downloads now run in 1 MB chunks with progress per chunk, same pattern as the YouTube downloader. Verified live against the MEGA API: folder resolve + download + AES-CTR decrypt, and the exact reported file link (6.2 MB) downloading in 1 MB ranges.
 - **Instagram / Threads media are unverified.** Only Facebook media detection has been confirmed on device so far.
 - **Password autofill is unverified end to end.** Saving logins and the Keychain storage work; the full autofill flow on real login pages has not been confirmed yet.
 
