@@ -4131,10 +4131,25 @@ final class BrowserSession: ObservableObject {
           return tryQualities(j, file, box, 0, '0').then(function() { busy = false; }).catch(function() { busy = false; });
         }).catch(function() { infoFails++; busy = false; });
       }
-      var AD_SELECTORS = '.ad-container, .ad-box, .ad-mask, .ad-more, .ad-crumbs, .ad-eggplant, .ad-direct, .ad-btn, .adS, [class*="ading-"], [class*="ader-"], [class*="recommend"], .top-tooltip-upload-mask, .adsbygoogle, ins.adsbygoogle, [id^="google_ads"], [id*="google_ads"], [class*="advertisement"], [id*="advertisement"], [class*="sponsored"], [id*="sponsored"], [aria-label*="Advertisement"], [aria-label*="Iklan"], [class^="ad-"], [class*=" ad-"], [class^="ads-"], [class*=" ads-"], [id^="ad-"], [id*="taboola"], [class*="taboola"], [id*="outbrain"], [class*="outbrain"], iframe[src*="doubleclick"], iframe[src*="googlesyndication"], iframe[src*="taboola"], iframe[src*="outbrain"]';
+      var AD_SELECTORS = '.ad-container, .ad-box, .ad-mask, .ad-more, .ad-crumbs, .ad-eggplant, .ad-direct, .ad-btn, .adS, .top-tooltip-upload-mask, .adsbygoogle, ins.adsbygoogle, [id^="google_ads"], [id*="google_ads"], [class*="advertisement"], [id*="advertisement"], [class*="sponsored"], [id*="sponsored"], [aria-label*="Advertisement"], [aria-label*="Iklan"], [class^="ad-"], [class*=" ad-"], [class^="ads-"], [class*=" ads-"], [id^="ad-"], [id*="taboola"], [class*="taboola"], [id*="outbrain"], [class*="outbrain"], iframe[src*="doubleclick"], iframe[src*="googlesyndication"], iframe[src*="taboola"], iframe[src*="outbrain"]';
+      // Selector jebakan substring: HANYA aman di Terabox. Di web lain mereka
+      // cocok dengan UI asli — [class*="ader-"] cocok dengan semua class
+      // "header-*" (header GitHub hilang), [class*="ading-"] cocok dengan
+      // "leading-*" Tailwind (nav + konten Vidio hilang), [class*="recommend"]
+      // cocok dengan section "Recommended" yang sah. (v1.1.1)
+      var TB_AD_SELECTORS = '[class*="ading-"], [class*="ader-"], [class*="recommend"]';
       var PROMO_PHRASES = ['Bagikan dan dapatkan banyak uang', 'Premium Exclusive 50% OFF', 'Premium 50% OFF', 'Analisis Cerdas AI', 'Harap simpan terlebih dahulu, lalu putar video lengkapnya.', 'Pindai kode QR dengan ponsel Anda untuk melihat', 'Klien PC', 'Rekomendasi', 'Recommended', 'Recommended for you', 'You may also like', 'You might also like', 'Yang mungkin Anda suka', 'Video terkait', 'Related videos', 'Related articles', 'Artikel terkait', 'Lihat juga'];
       var MODAL_PHRASES = ['Unduh TeraBox', 'Download TeraBox', 'Buka App', 'Premium', 'Unggah', 'upload', 'Get the App', 'Open in App', 'Download the App', 'Install the App', 'Download Our App', 'Install Our App', 'Unduh Aplikasi', 'Install Aplikasi', 'Buka di Aplikasi', 'Berlangganan'];
-      function hideEl(el) { if (el && el.style && el.style.display !== 'none') el.style.display = 'none'; }
+      function hideEl(el) {
+        if (!el || !el.style || el.style.display === 'none') return;
+        // Pengaman: chrome halaman (header/nav/sidebar) tidak boleh disembunyikan
+        // oleh cleanup apa pun — ini yang bikin header GitHub hilang di v1.1.0.
+        var tag = (el.tagName || '').toUpperCase();
+        if (tag === 'HEADER' || tag === 'NAV' || tag === 'MAIN' || tag === 'BODY' || tag === 'HTML') return;
+        var role = (el.getAttribute && el.getAttribute('role')) || '';
+        if (role === 'banner' || role === 'navigation' || role === 'main') return;
+        el.style.display = 'none';
+      }
       function hasVideoExt(t) { var x = (t || '').trim().toLowerCase(); return x.indexOf('.mp4') >= 0 || x.indexOf('.mov') >= 0 || x.indexOf('.mkv') >= 0 || x.indexOf('.avi') >= 0 || x.indexOf('.m4v') >= 0 || x.indexOf('.webm') >= 0; }
       function isGuardedAncestor(el) {
         if (el.querySelector('video')) return true;
@@ -4164,7 +4179,8 @@ final class BrowserSession: ObservableObject {
       }
       function sweepClean() {
         try {
-          var ads = document.querySelectorAll(AD_SELECTORS);
+          var sel = isTerabox ? AD_SELECTORS + ', ' + TB_AD_SELECTORS : AD_SELECTORS;
+          var ads = document.querySelectorAll(sel);
           for (var i = 0; i < ads.length; i++) hideEl(ads[i]);
           var cands = document.querySelectorAll('div, section, button, a, span, p, h1, h2, h3');
           var best = {};
