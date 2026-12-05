@@ -55,6 +55,7 @@ A WKWebView browser with a Safari-style floating glass navbar (back / address pi
 - **Keyboard shortcuts:** Cmd+T / R / L / F / D / W, Cmd+[ / ], zoom and print, from a hardware keyboard.
 - **Reader mode, translate, find in page, reading list:** clean article view with adjustable text size; in-place Google Translate (page text goes through Google's servers; reload restores the original); match count + next/previous; save pages for later.
 - **macOS (Mac Catalyst):** the same app ships as a Universal DMG (Apple Silicon + Intel). On macOS Tahoe (26), run `xattr -cr /Applications/Mister\ Download\ Manager.app` in Terminal once after copying it to Applications; on older macOS, right-click the app and choose Open.
+- **macOS browser (Safari-style):** sidebar with Start Page, tab groups, open tabs, bookmarks, reading list, and history; top toolbar with back/forward, address field, share, and new tab; the page fills the window. No floating bottom pill and no ⋯ sheet on Mac — the remaining actions live in toolbar buttons and a native menu.
 
 ### AdBlock (stable)
 
