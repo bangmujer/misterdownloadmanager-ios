@@ -165,6 +165,13 @@ Downloads and browsing stay on the device. There is no account, no analytics and
 
 GPL-3.0, like the original. See `LICENSE`.
 
+## v1.1.10
+- MediaFire: kotak putih kosong yang melayang di bawah tombol media/DevTools hilang — bar bawah yang TIDAK punya konten terlihat (slot iklan yang tidak terisi) tidak lagi diangkat oleh lift script.
+- Address bar: ketuk pil host (saat chrome mengecil) atau pil alamat langsung membuka field dengan seluruh URL terseleksi, ala Via — siap ketik/tempel URL baru.
+- Terabox web blank: halaman list/video tampil putih karena #app disembunyikan script cleanup (walk-up promo mencapai root selagi React baru me-render) — hideEl kini menolak menyembunyikan wadah root SPA (id app/root/__next) dan wadah berisi banyak teks.
+- Reddit web blank: feed hilang karena walk-up penyembunyi iklan feed bisa mendarat di wadah feed — hide() kini menolak wadah yang berisi postingan asli.
+- Pengaman umum semua web (v1.1.10): TIDAK ADA script sembunyi-iklan yang boleh mengosongkan halaman — semua jalur sembunyi (bypass sweepNags, adOverlayRemover label/empty-parent/fixed-overlay, feedAdHider) kini menolak wadah root aplikasi (id app/root/__next/__nuxt/main, tag MAIN, role main) dan wadah berisi konten asli; sweepNags kini lewat hideEl yang sama. Terverifikasi lab 6/6 (root selamat di semua script, iklan kecil tetap ke-hide).
+
 ## v1.1.9 — iPad + macOS tampilannya beda dari iOS
 
 - **iPad:** bukan lagi daftar datar + isi tampilan iPhone — sidebar berseksi ala Mail/Finder (Peramban / Unduhan dengan badge jumlah aktif / Berkas / Alat) + detail Unduhan dua kolom (list + detail berdampingan, bukan push). iPhone tidak berubah (tetap TabView).
