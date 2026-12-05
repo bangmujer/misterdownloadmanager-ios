@@ -83,8 +83,23 @@ jobs:
           echo "App: $APP_NAME"
           mkdir -p build/dmg
           cp -R "$ARM_APP" build/dmg/
-          lipo -thin arm64 "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager" -output /tmp/mdm-arm64
-          lipo -thin x86_64 "$INTEL_APP/Contents/MacOS/Mister Download Manager" -output /tmp/mdm-x86_64
+          # The per-arch jobs pin ARCHS, so each binary is usually already
+          # single-arch; lipo -thin requires a fat input and fails on thin
+          # binaries (run #11). Extract only when the input is fat.
+          extract_arch() {
+            local input="$1" arch="$2" output="$3"
+            local info
+            info=$(lipo -info "$input")
+            echo "$info"
+            if printf '%s' "$info" | grep -q "Non-fat file"; then
+              printf '%s' "$info" | grep -q "architecture: $arch" || { echo "error: expected $arch binary, got: $info" >&2; exit 1; }
+              cp "$input" "$output"
+            else
+              lipo -thin "$arch" "$input" -output "$output"
+            fi
+          }
+          extract_arch "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager" arm64 /tmp/mdm-arm64
+          extract_arch "$INTEL_APP/Contents/MacOS/Mister Download Manager" x86_64 /tmp/mdm-x86_64
           lipo -create /tmp/mdm-arm64 /tmp/mdm-x86_64 -output "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
           lipo -info "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
           hdiutil create -volname "Mister Download Manager" -srcfolder build/dmg -ov -format UDZO build/MisterDownloadManager.dmg
@@ -110,13 +125,44 @@ jobs:
             gh release create latest --title "Latest build" --notes "Rolling build from main." --prerelease
           fi
           gh release upload latest build/MisterDownloadManager.dmg --clobber
-          for TAG in "v$VERSION" latest; do
-            BODY=$(gh release view "$TAG" --json body -q .body)
-            case "$BODY" in
-              *"## Unduhan"*) ;;
-              *)
-                { printf '%s\n' "$BODY"; printf '\n## Unduhan\n\n- **iOS (iPhone / iPad)** — `misterdownloadmanager-unsigned.ipa`: install lewat AltStore / Sideloadly.\n- **macOS (Apple Silicon + Intel)** — `MisterDownloadManager.dmg`: Universal, buka DMG lalu seret aplikasinya ke Applications.\n'; } > /tmp/mdm-release-body.md
-                gh release edit "$TAG" --body-file /tmp/mdm-release-body.md
-                ;;
-            esac
-          done
+          # Standard release body (see BUILDING.md): changelog section +
+          # Downloads + Compatibility + Installation Notes + Full Changelog.
+          PREV=$(gh release list --limit 10 --json tagName -q '.[].tagName' | grep -E '^v[0-9]' | grep -v "^v$VERSION$" | head -n 1)
+          NOTES=$(awk -v ver="$VERSION" 'BEGIN{p=0} $0 ~ "^## \\[" ver "\\]" {p=1; next} /^## / {p=0} p' CHANGELOG.md)
+          if [ -z "$(printf '%s' "$NOTES" | tr -d '[:space:]')" ]; then
+            NOTES="See Full Changelog below for the changes in this release."
+          fi
+          {
+            printf '%s\n\n' "$NOTES"
+            printf '## Downloads\n\n'
+            printf '%s\n' "- **iOS (iPhone / iPad)** — \`misterdownloadmanager-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
+            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MisterDownloadManager.dmg\`: Universal DMG. Open it and drag the app to Applications."
+            printf '\n## Compatibility\n\n'
+            printf '%s\n' "- iOS / iPadOS 16.0 or later."
+            printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
+            printf '\n## Installation Notes\n\n'
+            printf '%s\n' "- The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required."
+            printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
+            if [ -n "$PREV" ]; then
+              printf '\n## Full Changelog\n\n'
+              printf 'https://github.com/bangmujer/misterdownloadmanager-ios/compare/%s...v%s\n' "$PREV" "$VERSION"
+            fi
+          } > /tmp/mdm-body-versioned.md
+          gh release edit "v$VERSION" --notes-file /tmp/mdm-body-versioned.md
+          {
+            printf 'Rolling build from main. See [v%s](https://github.com/bangmujer/misterdownloadmanager-ios/releases/tag/v%s) for the latest versioned release.\n\n' "$VERSION" "$VERSION"
+            printf '## Downloads\n\n'
+            printf '%s\n' "- **iOS (iPhone / iPad)** — \`misterdownloadmanager-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
+            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MisterDownloadManager.dmg\`: Universal DMG. Open it and drag the app to Applications."
+            printf '\n## Compatibility\n\n'
+            printf '%s\n' "- iOS / iPadOS 16.0 or later."
+            printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
+            printf '\n## Installation Notes\n\n'
+            printf '%s\n' "- The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required."
+            printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
+            if [ -n "$PREV" ]; then
+              printf '\n## Full Changelog\n\n'
+              printf 'https://github.com/bangmujer/misterdownloadmanager-ios/compare/%s...v%s\n' "$PREV" "$VERSION"
+            fi
+          } > /tmp/mdm-body-latest.md
+          gh release edit latest --notes-file /tmp/mdm-body-latest.md
