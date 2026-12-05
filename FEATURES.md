@@ -54,6 +54,7 @@ A WKWebView browser with a Safari-style floating glass navbar (back / address pi
 - **Per-site configuration:** a master switch plus User-Agent, Desktop mode, Images, and JavaScript overrides per host, with Reset. Compatibility mode strips AdBlock rules, userscripts, and the desktop user agent on DRM/video hosts so FairPlay keeps working.
 - **Keyboard shortcuts:** Cmd+T / R / L / F / D / W, Cmd+[ / ], zoom and print, from a hardware keyboard.
 - **Reader mode, translate, find in page, reading list:** clean article view with adjustable text size; in-place Google Translate (page text goes through Google's servers; reload restores the original); match count + next/previous; save pages for later.
+- **macOS (Mac Catalyst):** the same app ships as a Universal DMG (Apple Silicon + Intel). On macOS Tahoe (26), run `xattr -cr /Applications/Mister\ Download\ Manager.app` in Terminal once after copying it to Applications; on older macOS, right-click the app and choose Open.
 
 ### AdBlock (stable)
 
