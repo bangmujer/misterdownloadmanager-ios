@@ -2,6 +2,12 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.14] - 2026-12-05
+
+### Added
+
+- The browser now collapses large empty gaps on every site: a tall container with no visible text, media, controls, or links (usually a failed ad slot) is folded away after two consecutive checks, so the content below it — such as a page footer — moves up to fill the space. Late-loading content is protected by the two-check delay, and app roots, video containers, and content-bearing elements are never folded.
+
 ## [1.1.13] - 2026-12-05
 
 ### Fixed
