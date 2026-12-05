@@ -2,6 +2,12 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.17] - 2026-12-05
+
+### Fixed
+
+- The macOS DMG now launches on Intel Macs: the merge step (`lipo -create`) wrote the Universal binary without the executable bit, so Finder refused to open it ("The application can't be opened", `permission denied` from Terminal). The build now restores the executable bit after merging. The install note now covers macOS Tahoe, where unsigned apps need `xattr -cr` once before the first launch.
+
 ## [1.1.16] - 2026-12-05
 
 ### Fixed
