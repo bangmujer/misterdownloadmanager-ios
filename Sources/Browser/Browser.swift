@@ -6198,11 +6198,12 @@ struct BrowserView: View {
         let action: () -> Void
     }
 
-    // MARK: macOS Safari-style browser (v1.1.18)
+    // MARK: macOS browser (v1.1.19 mock redesign)
     //
-    // On Mac (Catalyst) the browser uses a Safari-style desktop layout:
-    // sidebar (Start Page, tab groups, open tabs, saved lists) + top
-    // toolbar (back/forward, address field, share, new tab) + page.
+    // On Mac (Catalyst) the browser uses the redesigned desktop layout
+    // from Ruslim's mock: refined vibrancy sidebar (Start Page, tab
+    // groups, open tabs, saved lists) + unified top bar + page, with
+    // AI / My Files / Tools as panel overlays from the sidebar footer.
     // The iPhone floating bottom pill + ⋯ sheet stay iOS-only: on
     // Catalyst a .sheet presents as a centered modal with no
     // swipe-to-dismiss, which stranded the ⋯ menu open (22:32 report).
@@ -6211,11 +6212,53 @@ struct BrowserView: View {
 
     private enum MacSidebarPane { case main, bookmarks, readingList, history }
 
+    /// Panel overlay opened from the Mac sidebar footer (v1.1.19):
+    /// AI, My Files, and Tools open as sheets over the browser
+    /// instead of switching the whole window away from it.
+    private enum MacPanel: String, Identifiable {
+        case ai, files, tools
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .ai: return "AI"
+            case .files: return "My Files"
+            case .tools: return "Tools"
+            }
+        }
+    }
+    @State private var macPanel: MacPanel? = nil
+
     // macOS Safari layout state: sidebar visibility, sidebar pane,
     // and the tab-group filter for the sidebar tab list.
     @State private var macSidebarVisible = true
     @State private var macSidebarPane: MacSidebarPane = .main
     @State private var macGroupFilter: UUID? = nil
+
+    /// The live HTTP error on Mac (v1.1.19 mock): shown as a clean
+    /// system-standard alert sheet instead of the custom card — the
+    /// "429 Too many requests" sheet in the mock. iPhone keeps the card.
+    private var macHTTPError: (title: String, message: String)? {
+        guard MacSupport.isMac,
+              let tab = session.selectedTab,
+              let code = tab.httpErrorCode,
+              tab.showsStartPage != true else { return nil }
+        let info = httpErrorInfo(for: code, language: store.settings.language)
+        return (info.title, info.message)
+    }
+    private var macHTTPAlertLabels: (reload: String, dismiss: String) {
+        let labels = errorUILabels(language: store.settings.language)
+        return (labels.reload, labels.dismiss)
+    }
+    private var macHTTPAlertBinding: Binding<Bool> {
+        Binding(
+            get: { macHTTPError != nil },
+            set: { presented in
+                if !presented, let tab = session.selectedTab {
+                    session.clearHTTPError(for: tab.id)
+                }
+            }
+        )
+    }
 
     private var macSafariView: some View {
         HStack(spacing: 0) {
@@ -6250,6 +6293,12 @@ struct BrowserView: View {
                 }
             }
         }
+        .alert(macHTTPError?.title ?? "", isPresented: macHTTPAlertBinding, presenting: macHTTPError) { _ in
+            Button(macHTTPAlertLabels.reload) { session.reload() }
+            Button(macHTTPAlertLabels.dismiss, role: .cancel) {}
+        } message: { info in
+            Text(info.message)
+        }
     }
 
     /// The page layer shared by the Mac layout: web view, HTTP error
@@ -6262,7 +6311,7 @@ struct BrowserView: View {
                     .id(tab.id)
                     .background(GeometryReader { proxy in Color.clear.preference(key: WebViewFrameKey.self, value: proxy.frame(in: .global)) })
             }
-            if let tab = session.selectedTab, let code = tab.httpErrorCode, tab.showsStartPage != true {
+            if let tab = session.selectedTab, let code = tab.httpErrorCode, tab.showsStartPage != true, !MacSupport.isMac {
                 httpErrorView(tab: tab, code: code)
             }
             if session.selectedTab?.showsStartPage == true {
@@ -6352,6 +6401,21 @@ struct BrowserView: View {
             .foregroundStyle(.primary)
             .disabled((session.selectedTab?.urlString ?? "").isEmpty)
             .opacity((session.selectedTab?.urlString ?? "").isEmpty ? 0.4 : 1)
+            Button { macSidebarVisible.toggle() } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "square.on.square")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                    Text("\(session.tabs.count)")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Color.accentColor, in: Capsule())
+                        .offset(x: 4, y: -4)
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
             Button { session.newTab() } label: {
                 Image(systemName: "plus")
                     .font(.body.weight(.semibold))
@@ -6431,16 +6495,26 @@ struct BrowserView: View {
         Group {
             switch macSidebarPane {
             case .main:
-                List {
+                VStack(spacing: 0) {
+                    List {
                     Section {
+                        HStack {
+                            Image(systemName: "safari")
+                                .font(.body.weight(.semibold))
+                            Text("Browser")
+                                .font(.headline)
+                            Spacer()
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.vertical, 2)
                         Button { openStartPageTab() } label: {
-                            Label("Start Page", systemImage: "star")
+                            Label("Start Page", systemImage: "house")
                         }
                     }
                     Section("Tab Groups") {
                         Button { macGroupFilter = nil } label: {
                             HStack {
-                                Label("Semua Tab", systemImage: "square.on.square")
+                                Label("Semua Tab", systemImage: "square.stack.3d.up")
                                 Spacer()
                                 Text("\(session.tabs.count)")
                                     .font(.caption)
@@ -6495,11 +6569,14 @@ struct BrowserView: View {
                     }
                     Section("Saved") {
                         Button { macSidebarPane = .bookmarks } label: { Label("Bookmark", systemImage: "bookmark") }
-                        Button { macSidebarPane = .readingList } label: { Label("Daftar Bacaan", systemImage: "list.bullet") }
+                        Button { macSidebarPane = .readingList } label: { Label("Daftar Bacaan", systemImage: "book") }
                         Button { macSidebarPane = .history } label: { Label("Riwayat", systemImage: "clock") }
                     }
+                    }
+                    .listStyle(.sidebar)
+                    Divider()
+                    macSidebarAppFooter
                 }
-                .listStyle(.sidebar)
             case .bookmarks:
                 VStack(spacing: 0) {
                     macSidebarBackButton
@@ -6517,6 +6594,40 @@ struct BrowserView: View {
                 }
             }
         }
+    }
+
+    /// Bottom of the Mac sidebar (v1.1.19 mock): the app title plus
+    /// AI / My Files / Tools, which open as panel overlays instead of
+    /// switching the whole window away from the browser.
+    private var macSidebarAppFooter: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Mister Download Manager")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 8) {
+                macSidebarAppButton(title: "AI", systemImage: "sparkles") { macPanel = .ai }
+                macSidebarAppButton(title: "My Files", systemImage: "folder") { macPanel = .files }
+                macSidebarAppButton(title: "Tools", systemImage: "wrench.and.screwdriver") { macPanel = .tools }
+            }
+        }
+        .padding(12)
+        .background(.ultraThinMaterial)
+    }
+
+    private func macSidebarAppButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 32)
+                    .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 8))
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
     }
 
     private var macSidebarBackButton: some View {
@@ -7064,9 +7175,10 @@ struct BrowserView: View {
     // function's opaque return type the branch is invisible to body.
     private func browserContent(geo: GeometryProxy) -> some View {
         if MacSupport.isMac {
-            // macOS (Catalyst, v1.1.18): Safari-style desktop
-            // layout — sidebar + top toolbar + page. The iPhone
-            // floating bottom pill + ⋯ sheet stay iOS-only.
+            // macOS (Catalyst, v1.1.19): redesigned desktop layout
+            // from Ruslim's mock — refined sidebar + unified top
+            // bar + page. The iPhone floating bottom pill + ⋯ sheet
+            // stay iOS-only.
             AnyView(macSafariView)
         } else {
             AnyView(iphoneBrowserView(bottomSafeInset: geo.safeAreaInsets.bottom))
@@ -7150,6 +7262,20 @@ struct BrowserView: View {
     // The sheet presentations, extracted from body (v1.1.18, third fix).
     private func browserSheets<V: View>(_ view: V) -> some View {
         view
+        .sheet(item: $macPanel) { panel in
+            NavigationStack {
+                Group {
+                    switch panel {
+                    case .ai: AIChatView()
+                    case .files: DownloadedFilesView()
+                    case .tools: ToolsHubView()
+                    }
+                }
+                .navigationTitle(panel.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Selesai") { macPanel = nil } } }
+            }
+        }
         .sheet(isPresented: $showingAdBlock) {
             AdBlockPanelView()
                 .presentationDetents([.medium, .large])
@@ -8482,6 +8608,15 @@ struct StartPageView: View {
     @State private var showingPrivacyReport = false
     @State private var showingCustomizeStartPage = false
 
+    /// Ukuran kartu favorit Start Page (v1.1.19 mock): di Mac
+    /// kartunya lebih kecil dan tembus pandang (material), 6 kolom;
+    /// iPhone tetap 72pt / 4 kolom seperti sekarang.
+    private var favoriteTileSize: CGFloat { MacSupport.isMac ? 56 : 72 }
+    private var favoriteIconSize: CGFloat { MacSupport.isMac ? 40 : 54 }
+    private var favoriteIconPadding: CGFloat { MacSupport.isMac ? 6 : 9 }
+    private var favoriteColumnCount: Int { MacSupport.isMac ? 6 : 4 }
+    private var favoriteTileFill: AnyShapeStyle { MacSupport.isMac ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.mdmSurface) }
+
     /// Seksi Favorit halaman awal (grid + tombol Lihat Semua /
     /// Lebih Sedikit v1.0.33), dipindah utuh dari body.
     private var favoritesSection: some View {
@@ -8492,17 +8627,17 @@ struct StartPageView: View {
                         Button(editingFavorites ? "Selesai" : "Edit") { editingFavorites.toggle() }
                             .foregroundStyle(Color.mdmAccent)
                     }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: favoriteColumnCount), spacing: 14) {
                         ForEach(visibleFavorites) { mark in
                             Button {
                                 if !editingFavorites, let url = URL(string: mark.urlString) { session.navigateSelected(to: url) }
                             } label: {
                                 VStack(spacing: 6) {
                                     ZStack(alignment: .topTrailing) {
-                                        FaviconView(host: URL(string: mark.urlString)?.host ?? "", size: 54)
-                                            .padding(9)
-                                            .frame(width: 72, height: 72)
-                                            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 18))
+                                        FaviconView(host: URL(string: mark.urlString)?.host ?? "", size: favoriteIconSize)
+                                            .padding(favoriteIconPadding)
+                                            .frame(width: favoriteTileSize, height: favoriteTileSize)
+                                            .background(favoriteTileFill, in: RoundedRectangle(cornerRadius: 18))
                                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmBorder, lineWidth: 1))
                                         if editingFavorites {
                                             Image(systemName: "xmark.circle.fill")
@@ -8532,7 +8667,7 @@ struct StartPageView: View {
                                 Image(systemName: "plus")
                                     .font(.title3.weight(.semibold))
                                     .foregroundStyle(Color.mdmAccent)
-                                    .frame(width: 72, height: 72)
+                                    .frame(width: favoriteTileSize, height: favoriteTileSize)
                                     .background(Color.mdmAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
                                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmAccent.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                                 Text("Tambah").font(.subheadline)
@@ -8698,12 +8833,90 @@ struct StartPageView: View {
         .padding(.horizontal, 20)
     }
 
+    /// Baris padat "Terakhir Dikunjungi" / "Sering Dikunjungi" di Mac
+    /// (v1.1.19 mock): satu baris per situs (favicon + judul + host +
+    /// catatan) dalam kartu tembus pandang, bukan kartu besar 2 kolom.
+    private func historyCompactRows(title: String, cards: [(entry: BrowserHistoryEntry, footnote: String)]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.title3.weight(.semibold))
+            VStack(spacing: 0) {
+                ForEach(cards.indices, id: \.self) { i in
+                    let item = cards[i].entry
+                    let host = mdmHost(item.urlString) ?? item.urlString
+                    Button {
+                        if let url = URL(string: item.urlString) { session.navigateSelected(to: url) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            FaviconView(host: URL(string: item.urlString)?.host ?? "", size: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title.isEmpty ? host : item.title)
+                                    .font(.subheadline).lineLimit(1)
+                                Text(host)
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Text(cards[i].footnote)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
+                    if i < cards.count - 1 { Divider().padding(.leading, 52) }
+                }
+            }
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mdmBorder, lineWidth: 1))
+        }
+        .padding(.horizontal, 20)
+    }
+
+    /// Baris padat "Rekomendasi" di Mac (v1.1.19 mock): sama seperti
+    /// historyCompactRows, dari daftar kurasi bawaan.
+    private func recommendedCompactRows() -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Rekomendasi").font(.title3.weight(.semibold))
+            VStack(spacing: 0) {
+                ForEach(Self.recommendedSites.indices, id: \.self) { i in
+                    let site = Self.recommendedSites[i]
+                    Button {
+                        if let url = URL(string: site.url) { session.navigateSelected(to: url) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            FaviconView(host: site.host, size: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(site.title)
+                                    .font(.subheadline).lineLimit(1)
+                                Text(site.host)
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
+                    if i < Self.recommendedSites.count - 1 { Divider().padding(.leading, 52) }
+                }
+            }
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mdmBorder, lineWidth: 1))
+        }
+        .padding(.horizontal, 20)
+    }
+
     private var recentSection: some View {
-        historyCardGrid(title: "Terakhir Dikunjungi", cards: recentItems.map { (entry: $0, footnote: relativeDayString($0.date)) })
+        if MacSupport.isMac {
+            historyCompactRows(title: "Terakhir Dikunjungi", cards: recentItems.map { (entry: $0, footnote: relativeDayString($0.date)) })
+        } else {
+            historyCardGrid(title: "Terakhir Dikunjungi", cards: recentItems.map { (entry: $0, footnote: relativeDayString($0.date)) })
+        }
     }
 
     private var frequentSection: some View {
-        historyCardGrid(title: "Sering Dikunjungi", cards: frequentItems.map { (entry: $0.entry, footnote: "\($0.count) kunjungan") })
+        if MacSupport.isMac {
+            historyCompactRows(title: "Sering Dikunjungi", cards: frequentItems.map { (entry: $0.entry, footnote: "\($0.count) kunjungan") })
+        } else {
+            historyCardGrid(title: "Sering Dikunjungi", cards: frequentItems.map { (entry: $0.entry, footnote: "\($0.count) kunjungan") })
+        }
     }
 
     /// Daftar kurasi bawaan — saran statis, bukan data. Tidak ada
@@ -8720,6 +8933,14 @@ struct StartPageView: View {
     ]
 
     private var recommendedSection: some View {
+        if MacSupport.isMac {
+            recommendedCompactRows()
+        } else {
+            recommendedSectionGrid
+        }
+    }
+
+    private var recommendedSectionGrid: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Rekomendasi").font(.title3.weight(.semibold))
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
@@ -8771,7 +8992,7 @@ struct StartPageView: View {
         case "favorites":
             favoritesSection
         case "privacy":
-            privacySection
+            if !MacSupport.isMac { privacySection }
         case "reading":
             if !store.readingList.isEmpty { readingSection }
         case "recent":
@@ -8815,6 +9036,13 @@ struct StartPageView: View {
                             Image(systemName: "mic.fill").foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        if MacSupport.isMac {
+                            Button { showingPrivacyReport = true } label: {
+                                Image(systemName: "shield.lefthalf.filled")
+                                    .foregroundStyle(adBlockOn ? Color.mdmAccent : .secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Button { pasteLink() } label: {
                             Label("Paste Link", systemImage: "doc.on.clipboard")
                                 .font(.subheadline)
