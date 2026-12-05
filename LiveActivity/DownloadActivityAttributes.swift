@@ -1,3 +1,4 @@
+#if !targetEnvironment(macCatalyst)
 import ActivityKit
 import Foundation
 
@@ -119,3 +120,5 @@ public struct DownloadActivityAttributes: ActivityAttributes {
         self.downloadID = downloadID
     }
 }
+
+#endif

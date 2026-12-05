@@ -22,6 +22,9 @@ struct ContentView: View {
     @State private var confirmDeleteMany: Set<UUID>?
     @State private var downloadSelection = Set<UUID>()
     @State private var downloadPath: [UUID] = []
+    // iPad/Mac (v1.1.9): unduhan yang dipilih untuk kolom detail
+    // di NavigationSplitView (bukan push seperti di iPhone).
+    @State private var selectedDownloadID: UUID?
     // Edit mode is owned here as plain state: @Environment(\.editMode)
     // read in this ancestor struct never reflected the EditButton
     // toggle below the NavigationStack (the .191/.192 bug — the
@@ -33,16 +36,22 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if UIDevice.current.userInterfaceIdiom == .pad {
-                // iPad: sidebar navigation (Paket B). The detail column
-                // shows the same root views as the iPhone tabs.
+            if MacSupport.isMac {
+                // macOS (Catalyst, v1.1.9): shell Mac — sidebar berseksi
+                // + toolbar + menu bar, tanpa tab bar iOS. Detail-nya
+                // view yang sama, disajikan dalam jendela Mac.
                 NavigationSplitView {
-                    List(selection: sidebarSelection) {
-                        ForEach([AppTab.downloads, .browser, .ai, .files, .tools], id: \.self) { tab in
-                            Label(sidebarLabel(for: tab), systemImage: sidebarIcon(for: tab)).tag(tab)
-                        }
-                    }
-                    .navigationTitle("Mister Download Manager")
+                    MDMSidebar(selectedTab: $selectedTab)
+                } detail: {
+                    detailView(for: selectedTab)
+                        .safeAreaInset(edge: .bottom) { MiniPlayerView() }
+                }
+                .navigationSplitViewStyle(.balanced)
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                // iPad (v1.1.9): sidebar berseksi (bukan daftar datar)
+                // dengan badge; detail Unduhan dua kolom (list + detail).
+                NavigationSplitView {
+                    MDMSidebar(selectedTab: $selectedTab)
                 } detail: {
                     detailView(for: selectedTab)
                         .safeAreaInset(edge: .bottom) { MiniPlayerView() }
@@ -78,6 +87,24 @@ struct ContentView: View {
         .onChange(of: store.aiHandoff) { handoff in
             if handoff != nil { selectedTab = .ai }
         }
+        // Menu bar macOS (v1.1.9): perintah dari MDMCommands datang
+        // lewat NotificationCenter. Di iOS notifikasi ini tidak
+        // pernah dikirim, jadi observer ini tidak berbuat apa-apa.
+        .onReceive(NotificationCenter.default.publisher(for: .mdmNewDownload)) { _ in
+            showingAdd = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mdmSelectTab)) { note in
+            if let name = note.userInfo?["tab"] as? String {
+                switch name {
+                case "downloads": selectedTab = .downloads
+                case "browser": selectedTab = .browser
+                case "ai": selectedTab = .ai
+                case "files": selectedTab = .files
+                case "tools": selectedTab = .tools
+                default: break
+                }
+            }
+        }
         .overlay(alignment: .top) { clipboardBanner }
         .alert("Userscript diimpor", isPresented: Binding(get: { store.lastImportMessage != nil }, set: { if !$0 { store.lastImportMessage = nil } })) {
             Button("OK", role: .cancel) { store.lastImportMessage = nil }
@@ -96,35 +123,84 @@ struct ContentView: View {
     private func detailView(for tab: AppTab) -> some View {
         switch tab {
         case .downloads:
-            NavigationStack(path: $downloadPath) {
-                downloadList
-                    .navigationTitle(titleForCategory)
-                    .toolbar { toolbarContent }
-                    .navigationDestination(for: UUID.self) { id in
-                        if let item = store.item(id) { DownloadDetailView(item: item) }
-                    }
-                    .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset) }
-                    .sheet(isPresented: $showingGrabber) { VideoGrabberView() }
-                    .sheet(isPresented: $showingTorrent) { TorrentAddView() }
-                    .sheet(isPresented: $showingSettings) { SettingsView(showsDoneButton: true) }
-                    .alert("Hapus download?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
-                        Button("Hapus + file", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id, deleteFile: true) } }
-                        Button("Hapus dari daftar", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id) } }
-                        Button("Batal", role: .cancel) {}
-                    }
-                    .alert("Hapus \(confirmDeleteMany?.count ?? 0) download?", isPresented: Binding(get: { confirmDeleteMany != nil }, set: { if !$0 { confirmDeleteMany = nil } })) {
-                        Button("Hapus + file", role: .destructive) {
-                            if let ids = confirmDeleteMany { ids.forEach { store.remove(id: $0, deleteFile: true) } }
-                            confirmDeleteMany = nil
-                            downloadSelection.removeAll()
+            if isPadOrMac {
+                // iPad/Mac (v1.1.9): list + detail berdampingan, bukan
+                // push. Ketuk di list membuka detail di kolom kanan.
+                NavigationSplitView {
+                    downloadList
+                        .navigationTitle(titleForCategory)
+                        .toolbar { toolbarContent }
+                } detail: {
+                    if let id = selectedDownloadID, let item = store.item(id) {
+                        DownloadDetailView(item: item)
+                    } else {
+                        VStack(spacing: 12) {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.system(size: 48))
+                                .foregroundStyle(.secondary)
+                            Text("Pilih download")
+                                .font(.title3.weight(.semibold))
+                            Text("Pilih salah satu unduhan di daftar untuk melihat detailnya.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
                         }
-                        Button("Hapus dari daftar", role: .destructive) {
-                            if let ids = confirmDeleteMany { ids.forEach { store.remove(id: $0) } }
-                            confirmDeleteMany = nil
-                            downloadSelection.removeAll()
-                        }
-                        Button("Batal", role: .cancel) {}
+                        .padding()
                     }
+                }
+                .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset) }
+                .sheet(isPresented: $showingGrabber) { VideoGrabberView() }
+                .sheet(isPresented: $showingTorrent) { TorrentAddView() }
+                .sheet(isPresented: $showingSettings) { SettingsView(showsDoneButton: true) }
+                .alert("Hapus download?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
+                    Button("Hapus + file", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id, deleteFile: true) } }
+                    Button("Hapus dari daftar", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id) } }
+                    Button("Batal", role: .cancel) {}
+                }
+                .alert("Hapus \(confirmDeleteMany?.count ?? 0) download?", isPresented: Binding(get: { confirmDeleteMany != nil }, set: { if !$0 { confirmDeleteMany = nil } })) {
+                    Button("Hapus + file", role: .destructive) {
+                        if let ids = confirmDeleteMany { ids.forEach { store.remove(id: $0, deleteFile: true) } }
+                        confirmDeleteMany = nil
+                        downloadSelection.removeAll()
+                    }
+                    Button("Hapus dari daftar", role: .destructive) {
+                        if let ids = confirmDeleteMany { ids.forEach { store.remove(id: $0) } }
+                        confirmDeleteMany = nil
+                        downloadSelection.removeAll()
+                    }
+                    Button("Batal", role: .cancel) {}
+                }
+            } else {
+                NavigationStack(path: $downloadPath) {
+                    downloadList
+                        .navigationTitle(titleForCategory)
+                        .toolbar { toolbarContent }
+                        .navigationDestination(for: UUID.self) { id in
+                            if let item = store.item(id) { DownloadDetailView(item: item) }
+                        }
+                        .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset) }
+                        .sheet(isPresented: $showingGrabber) { VideoGrabberView() }
+                        .sheet(isPresented: $showingTorrent) { TorrentAddView() }
+                        .sheet(isPresented: $showingSettings) { SettingsView(showsDoneButton: true) }
+                        .alert("Hapus download?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
+                            Button("Hapus + file", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id, deleteFile: true) } }
+                            Button("Hapus dari daftar", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id) } }
+                            Button("Batal", role: .cancel) {}
+                        }
+                        .alert("Hapus \(confirmDeleteMany?.count ?? 0) download?", isPresented: Binding(get: { confirmDeleteMany != nil }, set: { if !$0 { confirmDeleteMany = nil } })) {
+                            Button("Hapus + file", role: .destructive) {
+                                if let ids = confirmDeleteMany { ids.forEach { store.remove(id: $0, deleteFile: true) } }
+                                confirmDeleteMany = nil
+                                downloadSelection.removeAll()
+                            }
+                            Button("Hapus dari daftar", role: .destructive) {
+                                if let ids = confirmDeleteMany { ids.forEach { store.remove(id: $0) } }
+                                confirmDeleteMany = nil
+                                downloadSelection.removeAll()
+                            }
+                            Button("Batal", role: .cancel) {}
+                        }
+                }
             }
         case .browser:
             BrowserView(onExitToDownloads: { selectedTab = .downloads })
@@ -137,28 +213,11 @@ struct ContentView: View {
         }
     }
 
-    private var sidebarSelection: Binding<AppTab?> {
-        Binding(get: { selectedTab }, set: { if let tab = $0 { selectedTab = tab } })
-    }
-
-    private func sidebarLabel(for tab: AppTab) -> String {
-        switch tab {
-        case .downloads: return "Downloads"
-        case .browser: return "Browser"
-        case .ai: return "AI"
-        case .files: return "My Files"
-        case .tools: return "Tools"
-        }
-    }
-
-    private func sidebarIcon(for tab: AppTab) -> String {
-        switch tab {
-        case .downloads: return "arrow.down.circle"
-        case .browser: return "globe"
-        case .ai: return "sparkles"
-        case .files: return "folder"
-        case .tools: return "wrench.and.screwdriver"
-        }
+    /// True di iPad + Mac (v1.1.9): layout dua kolom / shell desktop.
+    /// (Di Catalyst, userInterfaceIdiom juga .pad — tapi cabang Mac
+    /// di body dicek duluan lewat MacSupport.isMac.)
+    private var isPadOrMac: Bool {
+        MacSupport.isMac || UIDevice.current.userInterfaceIdiom == .pad
     }
 
     private var titleForCategory: String {
@@ -246,7 +305,7 @@ struct ContentView: View {
                     }
                     DownloadRowView(item: item)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if !isDownloadEditing {
+                    if !isDownloadEditing && !isPadOrMac {
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
@@ -262,6 +321,10 @@ struct ContentView: View {
                         } else {
                             downloadSelection.insert(item.id)
                         }
+                    } else if isPadOrMac {
+                        // iPad/Mac: ketuk memilih detail di kolom kanan,
+                        // bukan push (tidak ada NavigationStack di sini).
+                        selectedDownloadID = item.id
                     } else {
                         downloadPath.append(item.id)
                     }

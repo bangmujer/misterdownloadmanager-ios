@@ -9,6 +9,12 @@
 
 A native SwiftUI reimplementation of [anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownloadmanager) (a GPL-3.0 Rust/egui download manager for Windows, Mac and Linux), scoped to what iOS sandboxing actually allows — plus a full in-app web browser and an AI tab. Five tabs: Downloads, Browser, AI, My Files and Tools. Built for iOS 16 and later.
 
+| Platform | Status |
+|---|---|
+| [![iOS](https://img.shields.io/badge/iOS-16.0%2B-black?logo=apple&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa) | Tersedia — IPA di bawah |
+| [![macOS](https://img.shields.io/badge/macOS-Catalyst-blue?logo=apple&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-ios) | Segera — DMG Universal (Intel + Apple Silicon), v1.1.9 |
+| [![Android](https://img.shields.io/badge/Android-Flutter-green?logo=android&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) [![Linux](https://img.shields.io/badge/Linux-Flutter-orange?logo=linux&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) [![Windows](https://img.shields.io/badge/Windows-Flutter-blue?logo=windows&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) | Repo baru (Flutter): [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) |
+
 This is a separate implementation of the same ideas. It is not affiliated with or endorsed by the original author.
 
 ## Install
@@ -16,6 +22,12 @@ This is a separate implementation of the same ideas. It is not affiliated with o
 Every green push to `main` publishes the same rolling file. Download it, then share it straight to TrollStore (Feather / ESign / AltStore also work). No signing identity is needed.
 
 **[misterdownloadmanager-unsigned.ipa](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa)**
+
+Atau unduh dari terminal (tombol copy ada di pojok blok kode):
+
+```sh
+curl -L -o misterdownloadmanager-unsigned.ipa https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa
+```
 
 The installed version is shown in Settings → About. If an older icon lingers in the app switcher after an update, restart the phone once.
 
@@ -103,6 +115,36 @@ What iOS does not allow in this app, stated plainly so nobody has to discover it
 
 Full Chrome/Firefox extension APIs or the Gecko engine; forcing DoH on WKWebView; a JavaScript debugger with breakpoints/profiler; yt-dlp/ffmpeg binaries (native AVFoundation muxing is the replacement); torrent DHT/uTP/UPnP and background seeding; a system tray; wake/shutdown; MCP server / CLI; the full 86-language catalogue; real liquid-glass refraction inside web pages (the glass look there is a CSS/material approximation — the app's own bars use the real iOS 26 glass material); a real terminal or shell inside the app; YouTube signature deciphering (ciphered formats are honestly skipped); DRM/encrypted streams; adding buttons to Apple's system photo picker; opening other apps' containers.
 
+## Struktur kode (v1.1.7+)
+
+Satu folder per layanan, supaya perbaikan di satu tempat tidak menyentuh yang lain. Tidak ada perubahan fitur di v1.1.7 — file-file hanya dipindah, isinya byte-identik.
+
+```
+Sources/
+├── App/          # kerangka: MDMApp, ContentView, DesignSystem, Models,
+│                 # SecondaryViews, KeyboardDismiss, SecretsStore (Keychain)
+├── Browser/      # browser web: Browser, BrowserAI, DevTools, Password*,
+│                 # WebForensics, ForensicsTools, WebSourceDownloader,
+│                 # MediaDetector, VideoGrabber, BlockStats,
+│                 # DiagnosticLogView, QRScannerView, TimerBypassMenu
+├── Userscripts/  # skrip injeksi halaman web (TimerBypassScript)
+├── Extensions/   # ekstensi web / WebExtensions (WebExtensionImport)
+├── YouTube/      # unduh YouTube: YouTubeExtraction, YouTubeView,
+│                 # Playback/ (modul token PO: PoTokenService dkk.)
+├── Downloads/    # mesin unduh + semua sumber: DownloadStore,
+│                 # DownloadEngine, DownloadLiveActivity, MediaMuxer,
+│                 # MediaEngine, Terabox*, Mega*, Torrent*, DebridClient,
+│                 # ArchiveAndRemote, FileSharingView, MagnetMark
+├── Media/        # pemutar musik & video (MediaPlayer, MusicLibraryView)
+├── Tools/        # hub Tools: ToolsHubView, ApiTester, AI*,
+│                 # ChatImageViewer, MarkdownChatView, VoiceInput, WQFile*
+├── Mac/          # dukungan macOS (Mac Catalyst) — target + DMG di v1.1.8
+├── Resources/    # Localizable + aturan Ghostery (bukan kode Swift)
+└── Assets.xcassets/  # ikon app (tetap di root Sources/)
+```
+
+Aturan main: satu layanan = satu folder; kalau YouTube berubah, yang disentuh cuma `YouTube/`. Skrip inline yang masih menempel di `Browser.swift`/`WebForensics.swift` (hook forensik, lift bar bawah, bypass Terabox) sengaja tidak dipindah — memisahnya akan memutus akses `private` antar file. Tiap folder punya `README.md` kecilnya sendiri.
+
 ## Build from source
 
 Pushes to `main` build automatically on GitHub Actions (macOS runner + XcodeGen) and publish the unsigned IPA to the rolling release above. To build locally on a Mac:
@@ -123,10 +165,32 @@ Downloads and browsing stay on the device. There is no account, no analytics and
 
 GPL-3.0, like the original. See `LICENSE`.
 
+## v1.1.9 — iPad + macOS tampilannya beda dari iOS
+
+- **iPad:** bukan lagi daftar datar + isi tampilan iPhone — sidebar berseksi ala Mail/Finder (Peramban / Unduhan dengan badge jumlah aktif / Berkas / Alat) + detail Unduhan dua kolom (list + detail berdampingan, bukan push). iPhone tidak berubah (tetap TabView).
+- **macOS (Catalyst):** target baru `MDMMac` + shell Mac beneran — sidebar berseksi + toolbar + menu bar (File → Unduhan Baru ⌘N, Lihat → pindah tab ⌘1…⌘5), tanpa tab bar iOS. Live Activity dimatikan di Mac (ActivityKit tidak ada di Catalyst — guard di `DownloadLiveActivity.swift` + `DownloadStore`). DMG Universal (Intel + Apple Silicon) via workflow `build-mac.yml`, pertama kali setelah merge ke `main`.
+- **Catatan:** kode v1.1.8 (tombol melayang ikut hilang saat scroll) ikut di build ini — tidak ada IPA 1.1.8 terpisah.
+
+## v1.1.8 — Scroll ke bawah: tampilan bersih total
+
+- **Perilaku baru:** saat scroll ke bawah, bukan cuma bar bawah yang ciut jadi pil host — tombol melayang DevTools (`</>`) dan tombol media (film, dengan badge jumlah) juga ikut hilang, jadi tampilan halaman bersih total. Scroll ke atas (atau ketuk pil) → semuanya balik lagi, dengan animasi spring yang sama.
+- **Cara kerja:** baris tombol melayang itu kini ikut kondisi `chromeCollapsed` yang sama dengan pil — hilang saat ciut, muncul saat buka — dengan transisi fade + mengecil (scale 0.8).
+
+## v1.1.7 — Struktur kode dirapikan per folder (tanpa ubah fitur)
+
+- **Satu folder per layanan:** `App/`, `Browser/`, `Userscripts/`, `Extensions/`, `YouTube/` (+ `Playback/`), `Downloads/`, `Media/`, `Tools/`, `Mac/`. Semua 57 file Swift dipindah tanpa satu byte pun berubah isinya (terverifikasi: hash tiap file sama persis dengan sebelum pindah) — tidak ada fitur yang diubah, ditambah, atau dihapus. `project.yml` tidak perlu diubah: glob `Sources` di XcodeGen sudah rekursif (subfolder `Playback/` sudah membuktikannya sejak dulu).
+- **macOS disiapkan:** folder `Mac/` + `MacSupport.swift` (stub `isMac`, guard `#if targetEnvironment(macCatalyst)`) — target Catalyst + DMG Universal (Intel + Apple Silicon) mendarat di v1.1.9.
+- **README:** tabel platform (iOS / macOS / Android / Linux / Windows) dengan badge, perintah unduh IPA dalam blok kode (tombol copy), dan bagian "Struktur kode" di atas.
+
 ## v1.1.3 — Drawer GitHub tidak terangkat lagi
 
 - **Akar masalah sidebar (FINAL):** bukan script bersih-bersih, melainkan `bottomBarLiftScript` — script pengangkat bilah bawah MDM. Drawer GitHub (panel setinggi layar, nempel ke atas, di dalam backdrop fixed) lolos sebagai "dialog terhalang" (`isOccludedDialog`) lalu diangkat `translateY(-158px)` supaya tombol bawahnya lepas dari pil alamat — akibatnya header + Home + Feed terdorong ke atas layar. Bukti dari HP Ruslim (konsol F12): `transform=matrix(1, 0, 0, 1, 0, -158)` pada `prc-Dialog-Dialog-G8cDF`, rect Home `top=-70`, dan tidak ada elemen `<dialog>`.
 - **Perbaikan:** `isOccludedDialog` kini menolak panel setinggi layar yang nempel ke atas (`r.top <= 8 && r.height >= vh * 0.9`) — isinya bisa di-scroll sendiri, jadi tidak perlu diangkat. Modal tengah layar dan bottom sheet tidak berubah perilakunya.
+
+## v1.1.6 — Chrome bawah ala Safari: ciut jadi pil host saat scroll
+
+- **Perilaku baru:** seperti Safari iOS — saat scroll ke bawah, seluruh bar bawah (tombol back, pil alamat, tombol tab, menu •••) mengecil jadi satu pil kecil di tengah yang isinya cuma host (mis. `github.com`, dengan ikon gembok untuk https); saat scroll ke atas (atau sampai ke atas halaman) bar penuhnya balik lagi. Ketuk pil kecilnya juga membuka lagi bar penuhnya. Animasinya spring ala iOS (response 0.38, damping 0.82): tombol samping mengecil + memudar sementara pilnya mengerut ke tengah.
+- **Cara kerja (native, bukan JavaScript):** Coordinator web view kini jadi `UIScrollViewDelegate` — `scrollViewDidScroll` membalik `@Published chromeCollapsed` di `BrowserSession` (turun >12pt dan sudah lewat 80pt → ciut; naik >12pt atau sampai atas → buka lagi). Tinggi chrome yang berubah tetap mengalir lewat mesin yang sudah ada (pengukuran `ChromeStackHeightKey`/`NavBarFrameKey` → `bottomScrollInset` + `chromeLiftPx` ke lift script), jadi bilah bawah situs tetap duduk di atas pil — baik pil penuh maupun pil kecil. Tidak ciut saat alamat sedang diedit, di halaman awal, atau saat ganti tab.
 
 ## v1.1.5 — Drawer GitHub bisa di-scroll sampai bawah
 

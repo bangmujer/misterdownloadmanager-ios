@@ -62,6 +62,11 @@ struct MDMApp: App {
                     }
                 }
         }
+        #if targetEnvironment(macCatalyst)
+        .commands {
+            MDMCommands()
+        }
+        #endif
     }
 
     private func colorScheme(for theme: String) -> ColorScheme? {

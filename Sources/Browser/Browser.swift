@@ -1641,6 +1641,16 @@ final class BrowserSession: ObservableObject {
     /// script re-reports on every page.
     @Published private var liftedBarClearances: [UUID: CGFloat] = [:]
 
+    /// Safari-style collapsing chrome (v1.1.6): true while the user is
+    /// scrolling down a page — the bottom bar shrinks to a small
+    /// host-only pill and the back/tab/menu buttons hide. Scrolling up
+    /// (or reaching the top) expands it again. Driven by the web
+    /// view's scroll delegate, not by JavaScript.
+    @Published var chromeCollapsed = false
+    /// While the address field is being edited the chrome must stay
+    /// expanded; the view toggles this from isEditingAddress.
+    var suppressChromeCollapse = false
+
     func clearLiftGeometry(for tabID: UUID) {
         liftedBarClearances.removeValue(forKey: tabID)
     }
@@ -5148,19 +5158,53 @@ struct BrowserWebView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIScrollViewDelegate {
         let session: BrowserSession
         let tabID: UUID
         private var observations: [NSKeyValueObservation] = []
         private weak var webView: WKWebView?
+        private var lastScrollY: CGFloat = 0
         init(session: BrowserSession, tabID: UUID) { self.session = session; self.tabID = tabID }
 
         @objc func didPullToRefresh(_ sender: UIRefreshControl) {
             webView?.reload()
         }
 
+        // Safari-style collapsing chrome (v1.1.6): scrolling down hides
+        // the full bottom bar into a host-only mini pill; scrolling up
+        // (or reaching the top) brings it back. Hysteresis (12pt) keeps
+        // it from flapping on small jitters, and the 80pt floor keeps
+        // short pages and the top of the page expanded. Runs on the
+        // main thread (UIKit delegate), so the @Published flip is safe.
+        // Only the selected tab drives it; a background tab never
+        // scrolls under the user's finger, and the start page has no
+        // page scroll at all, so both force the bar back open.
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard session.selectedID == tabID else { return }
+            let y = scrollView.contentOffset.y
+            if session.tabs.first(where: { $0.id == tabID })?.showsStartPage == true {
+                if session.chromeCollapsed { session.chromeCollapsed = false }
+                lastScrollY = y
+                return
+            }
+            if y <= 0 {
+                if session.chromeCollapsed { session.chromeCollapsed = false }
+            } else if !session.suppressChromeCollapse {
+                if y > lastScrollY + 12 && y > 80 {
+                    if !session.chromeCollapsed { session.chromeCollapsed = true }
+                } else if y < lastScrollY - 12 {
+                    if session.chromeCollapsed { session.chromeCollapsed = false }
+                }
+            }
+            lastScrollY = y
+        }
+
         func observe(webView: WKWebView) {
             self.webView = webView
+            // Safari-style collapsing chrome: this coordinator watches
+            // the page scroll (UIScrollViewDelegate, assigned here so
+            // re-attached tabs get it too).
+            webView.scrollView.delegate = self
             session.applyScrollInsets()
             session.installBottomBarLift(to: webView)
             // Correct any stale tab state left by a previous coordinator
@@ -5984,6 +6028,7 @@ struct BrowserView: View {
     }
 
     private func focusAddressBar() {
+        session.chromeCollapsed = false
         if let tab = session.selectedTab { addressDraft = tab.urlString }
         isEditingAddress = true
         addressFocused = true
@@ -6026,6 +6071,7 @@ struct BrowserView: View {
             Button { if session.selectedTab?.showsStartPage != true { showingFind = true } } label: { EmptyView() }.keyboardShortcut("f", modifiers: .command)
             Button { addCurrentToBookmarks() } label: { EmptyView() }.keyboardShortcut("d", modifiers: .command)
             Button { if session.selectedTab?.canGoForward == true { session.goForward() } } label: { EmptyView() }.keyboardShortcut("]", modifiers: .command)
+            Button { if session.selectedTab?.canGoBack == true { session.goBack() } } label: { EmptyView() }.keyboardShortcut("[", modifiers: .command)
             Button { if let id = session.selectedTab?.id { session.closeTab(id) } } label: { EmptyView() }.keyboardShortcut("w", modifiers: .command)
             if let host = session.selectedTab?.host, !host.isEmpty, session.selectedTab?.showsStartPage != true {
                 Button { adjustZoom(by: -0.1) } label: { EmptyView() }.keyboardShortcut("-", modifiers: .command)
@@ -6100,7 +6146,10 @@ struct BrowserView: View {
                 // the buttons already had above the pill. The wrapper
                 // only exists while a button shows, so hidden buttons
                 // add no dead space.
-                if (store.browserSettings.mediaDetectionEnabled && !session.detectedMedia.isEmpty && session.selectedTab?.showsStartPage != true) || (store.browserSettings.showDevToolsButton && session.selectedTab?.showsStartPage != true) {
+                // The row also hides while the chrome is collapsed
+                // (scroll down) and returns with it, so a scrolled-down
+                // page is fully clean: no pill, no buttons.
+                if !session.chromeCollapsed && ((store.browserSettings.mediaDetectionEnabled && !session.detectedMedia.isEmpty && session.selectedTab?.showsStartPage != true) || (store.browserSettings.showDevToolsButton && session.selectedTab?.showsStartPage != true)) {
                     HStack(spacing: 8) {
                         Spacer()
                 // Floating media button: appears automatically when the
@@ -6137,6 +6186,7 @@ struct BrowserView: View {
                     }
                     .padding(.trailing, 4)
                     .padding(.bottom, session.floatingButtonsClearance())
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
                 if let prompt = session.pendingSavePrompt {
                     saveLoginCard(prompt)
@@ -6155,6 +6205,7 @@ struct BrowserView: View {
             // safe-area inset, so the searchbar stays above the tab bar
             // while the page still paints to the physical bottom edge.
             .padding(.bottom, geo.safeAreaInsets.bottom + 6)
+            .animation(.spring(response: 0.38, dampingFraction: 0.82, blendDuration: 0), value: session.chromeCollapsed)
         }
         // The whole browser ignores the bottom safe area so the page
         // paints to the physical bottom edge with no white band; the
@@ -6290,7 +6341,12 @@ struct BrowserView: View {
         .onChange(of: scenePhase) { phase in
             if phase != .active { session.saveTabs() }
         }
+        .onChange(of: isEditingAddress) { editing in
+            session.suppressChromeCollapse = editing
+            if editing { session.chromeCollapsed = false }
+        }
         .onChange(of: session.selectedID) { _ in
+            session.chromeCollapsed = false
             session.pendingSavePrompt = nil
             session.autofillOffer = nil
             session.autofillSilenced = false
@@ -6433,6 +6489,11 @@ struct BrowserView: View {
     // on light) instead of staying fixed blue in every theme.
     private var floatingNavBar: some View {
         HStack(spacing: 10) {
+            if session.chromeCollapsed {
+                Spacer()
+                collapsedHostPill
+                Spacer()
+            } else {
             Button { session.goBack() } label: {
                 Image(systemName: "chevron.left")
                     .font(.body.weight(.semibold))
@@ -6440,9 +6501,9 @@ struct BrowserView: View {
                     .background(.ultraThinMaterial, in: Circle())
             }
             .foregroundStyle(.primary)
-            .keyboardShortcut("[", modifiers: .command)
             .disabled(session.selectedTab?.canGoBack != true)
             .opacity(session.selectedTab?.canGoBack == true ? 1 : 0.4)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
             .onLongPressGesture { showingBackHistory = true }
 
             addressPill
@@ -6461,6 +6522,7 @@ struct BrowserView: View {
                 }
             }
             .foregroundStyle(.primary)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
 
             Button { showingMenuSheet = true } label: {
                 Image(systemName: "ellipsis")
@@ -6469,22 +6531,49 @@ struct BrowserView: View {
                     .background(.ultraThinMaterial, in: Circle())
             }
             .foregroundStyle(.primary)
-            .sheet(isPresented: $showingMenuSheet) {
-                menuSheet
-                    .presentationDetents([.height(240)])
-                    .presentationDragIndicator(.hidden)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
-            .sheet(isPresented: $showingSettingsSheet) {
-                SettingsView(showsDoneButton: true)
-            }
-            .background(menuKeyboardShortcuts)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 10)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82, blendDuration: 0), value: session.chromeCollapsed)
+        // Sheets + keyboard shortcuts live on the HStack (not on the
+        // menu button) so they survive the collapse: unmounting the
+        // button would dismiss an open sheet and drop the shortcuts.
+        .sheet(isPresented: $showingMenuSheet) {
+            menuSheet
+                .presentationDetents([.height(240)])
+                .presentationDragIndicator(.hidden)
+        }
+        .sheet(isPresented: $showingSettingsSheet) {
+            SettingsView(showsDoneButton: true)
+        }
+        .background(menuKeyboardShortcuts)
         // Measure the navbar only (not the DevTools row or cards above
         // it): the bottom-bar lift only has to clear the pill, and
         // measuring the whole stack floated the page bar too high.
         .background(GeometryReader { proxy in Color.clear.preference(key: ChromeStackHeightKey.self, value: proxy.size.height).preference(key: NavBarFrameKey.self, value: proxy.frame(in: .global)) })
+    }
+
+    /// Safari-style mini pill (v1.1.6): while the chrome is collapsed
+    /// the whole bottom bar shrinks to this small host-only pill.
+    /// Tapping it expands the full bar again (it does not focus the
+    /// address field — that still needs a tap on the expanded pill).
+    private var collapsedHostPill: some View {
+        Button { session.chromeCollapsed = false } label: {
+            HStack(spacing: 6) {
+                Image(systemName: (session.selectedTab?.urlString.hasPrefix("https://") == true) ? "lock.fill" : "globe")
+                    .font(.caption2.weight(.semibold))
+                Text(collapsedAddressText(for: session.selectedTab?.urlString ?? ""))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 16).padding(.vertical, 11)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .transition(.scale(scale: 0.8).combined(with: .opacity))
     }
 
     /// Via-style site popup from the shield button: the site's title and

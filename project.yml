@@ -25,6 +25,10 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Sources
+        excludes:
+          # README folder (v1.1.7) ikut jadi resource bundle dan
+          # tabrakan ke satu path — kecualikan dari build (run #404).
+          - "**/README.md"
       # Atribut Live Activity dipakai bersama widget extension: file ini
       # juga menjadi source target MDMLiveActivity (lihat bawah).
       - path: LiveActivity/DownloadActivityAttributes.swift
@@ -107,7 +111,7 @@ targets:
       base:
         PRODUCT_NAME: "Mister Download Manager"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager
-        MARKETING_VERSION: "1.1.5"
+        MARKETING_VERSION: "1.1.9"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
@@ -120,6 +124,96 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # Target Mac (Catalyst, v1.1.9): app yang sama, shell Mac (sidebar +
+  # toolbar + menu bar, tanpa tab bar iOS). Bundle ID sama dengan iOS —
+  # itu pola standar Catalyst. TANPA dependensi MDMLiveActivity:
+  # ActivityKit tidak ada di Catalyst, dan guard di
+  # DownloadLiveActivity.swift / DownloadStore mematikan Live Activity
+  # di Mac. File atribut Live Activity TIDAK ikut target ini.
+  MDMMac:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    supportedDestinations:
+      - macCatalyst
+    sources:
+      - path: Sources
+        excludes:
+          # README folder (v1.1.7) ikut jadi resource bundle dan
+          # tabrakan ke satu path — kecualikan dari build (run #404).
+          - "**/README.md"
+    resources:
+      - path: Sources/Resources/Localizable.xcstrings
+      - path: Sources/Resources/ghostery-rules-1.json
+      - path: Sources/Resources/ghostery-rules-2.json
+      - path: Sources/Resources/ghostery-rules-3.json
+      - path: Sources/Resources/ghostery-rules-4.json
+      - path: Sources/Resources/ghostery-rules-5.json
+      - path: Sources/Resources/ghostery-rules-6.json
+      - path: Sources/Resources/ghostery-rules-7.json
+    dependencies:
+      - package: ZIPFoundation
+        product: ZIPFoundation
+      - package: YouTubeKit
+        product: YouTubeKit
+    info:
+      path: Info.plist
+      properties:
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        CFBundleIconName: AppIcon
+        CFBundleDisplayName: "Mister Download Manager"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "Mister Download Manager memerlukan akses jaringan lokal untuk membuka server lokal di WiFi Anda, misalnya 10.128.4.218:5000."
+        NSFaceIDUsageDescription: "Mister Download Manager memakai Face ID untuk menampilkan kata sandi tersimpan dan mengisi login di browser."
+        NSCameraUsageDescription: "Mister Download Manager memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser."
+        NSPhotoLibraryUsageDescription: "Mister Download Manager memerlukan akses galeri foto untuk memilih gambar dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi."
+        NSPhotoLibraryAddUsageDescription: "Mister Download Manager menyimpan gambar dari chat AI ke Foto saat Anda menekan tombol simpan."
+        NSSpeechRecognitionUsageDescription: "Mister Download Manager mengubah ucapan Anda menjadi teks saat Anda menekan tombol mikrofon, di chat AI maupun pencarian suara di browser."
+        NSMicrophoneUsageDescription: "Mister Download Manager memerlukan akses mikrofon saat Anda menekan tombol mikrofon di chat AI atau pencarian suara di browser untuk mengubah ucapan menjadi teks, dan saat halaman web yang Anda buka memintanya, misalnya panggilan suara atau perekaman di halaman tersebut."
+        NSLocationWhenInUseUsageDescription: "Mister Download Manager memerlukan akses lokasi hanya saat halaman web yang Anda buka memintanya, misalnya peta atau layanan terdekat."
+        UIBackgroundModes:
+          - audio
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: "JavaScript source"
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.javascript
+              - public.plain-text
+        CFBundleURLTypes:
+          - CFBundleURLName: com.bangmujer.misterdownloadmanager
+            CFBundleURLSchemes:
+              - mdm
+    settings:
+      base:
+        PRODUCT_NAME: "Mister Download Manager"
+        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager
+        MARKETING_VERSION: "1.1.9"
+        OTHER_LDFLAGS: "$(inherited) -lsqlite3"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.10"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        INFOPLIST_KEY_CFBundleDisplayName: "Mister Download Manager"
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
   # Widget extension Live Activity unduhan (Dynamic Island + Lock
   # Screen). UI-nya tinggal di sini; app utama yang meminta /
   # memperbarui / mengakhiri activity lewat ActivityKit. Bundle ID
