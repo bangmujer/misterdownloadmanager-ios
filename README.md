@@ -165,6 +165,10 @@ Downloads and browsing stay on the device. There is no account, no analytics and
 
 GPL-3.0, like the original. See `LICENSE`.
 
+## v1.1.11
+
+- Dialog Summary GitHub ketimpa: lembar bawah (Overlay Summary run Actions) diangkat script lift 158px ke tengah layar dan menutupi isi Summary — lembar yang nempel di bawah (bottom sheet dialog) kini TIDAK diangkat sama sekali (pengenal baru `isDockedSheet`: tag/role dialog + bawah menempel viewport); isi bawahnya diangkat lewat padding area scroll seperti drawer GitHub (144px = chrome 120 + 24). Modal tengah tetap diangkat, drawer dan bar bawah tidak berubah. Terverifikasi lab 21/21 + seluruh regresi lift/cleanup hijau.
+
 ## v1.1.10
 - MediaFire: kotak putih kosong yang melayang di bawah tombol media/DevTools hilang — bar bawah yang TIDAK punya konten terlihat (slot iklan yang tidak terisi) tidak lagi diangkat oleh lift script.
 - Address bar: ketuk pil host (saat chrome mengecil) atau pil alamat langsung membuka field dengan seluruh URL terseleksi, ala Via — siap ketik/tempel URL baru.
