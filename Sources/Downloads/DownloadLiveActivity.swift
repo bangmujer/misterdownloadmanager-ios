@@ -1,4 +1,3 @@
-#if !targetEnvironment(macCatalyst)
 import ActivityKit
 import Foundation
 
@@ -144,5 +143,3 @@ final class DownloadLiveActivityCenter {
         Task { await activity.end(nil, dismissalPolicy: .immediate) }
     }
 }
-
-#endif

@@ -441,13 +441,9 @@ final class DownloadStore: ObservableObject {
     /// status unduhan. iOS 16.2+: API ActivityContent-nya baru ada
     /// di 16.2 (gating 16.1 menggagalkan compile run #287).
     private func syncLiveActivity() {
-        // Live Activity tidak ada di Mac Catalyst (ActivityKit belum
-        // tersedia di Catalyst) — di Mac fungsi ini jadi no-op.
-        #if !targetEnvironment(macCatalyst)
         if #available(iOS 16.2, *) {
             DownloadLiveActivityCenter.shared.sync(items: items)
         }
-        #endif
     }
 
     // MARK: - Persistence

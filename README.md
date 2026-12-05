@@ -1,4 +1,4 @@
-# Mister Download Manager — iOS & macOS
+# Mister Download Manager — iOS
 
 <p align="left">
   <a href="https://github.com/bangmujer/misterdownloadmanager-ios">
@@ -7,37 +7,29 @@
   </a>
 </p>
 
-<p align="left">
-  <a href="https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa"><img src="https://img.shields.io/badge/iOS-16.0%2B-blue" alt="iOS 16+"></a>
-  <a href="https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg"><img src="https://img.shields.io/badge/macOS-Catalyst-blue" alt="macOS via Catalyst"></a>
-  <a href="https://github.com/bangmujer/finallink"><img src="https://img.shields.io/badge/Android-FinalLink-green" alt="Android via FinalLink"></a>
-  <a href="https://github.com/bangmujer/finallink"><img src="https://img.shields.io/badge/Linux-FinalLink-green" alt="Linux via FinalLink"></a>
-  <a href="https://github.com/bangmujer/finallink"><img src="https://img.shields.io/badge/Windows-FinalLink-green" alt="Windows via FinalLink"></a>
-</p>
+A native SwiftUI reimplementation of [anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownloadmanager) (a GPL-3.0 Rust/egui download manager for Windows, Mac and Linux), scoped to what iOS sandboxing actually allows — plus a full in-app web browser and an AI tab. Five tabs: Downloads, Browser, AI, My Files and Tools. Built for iOS 16 and later.
 
-A native SwiftUI reimplementation of [anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownloadmanager) (a GPL-3.0 Rust/egui download manager for Windows, Mac and Linux), scoped to what iOS sandboxing actually allows — plus a full in-app web browser and an AI tab. Five tabs: Downloads, Browser, AI, My Files and Tools. Built for iOS 16 and later, and for macOS via Mac Catalyst (DMG, v1.1.7+).
+| Platform | Status |
+|---|---|
+| [![iOS](https://img.shields.io/badge/iOS-16.0%2B-black?logo=apple&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa) | Tersedia — IPA di bawah |
+| [![macOS](https://img.shields.io/badge/macOS-Catalyst-blue?logo=apple&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-ios) | Segera — DMG Universal (Intel + Apple Silicon), v1.1.8 |
+| [![Android](https://img.shields.io/badge/Android-Flutter-green?logo=android&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) [![Linux](https://img.shields.io/badge/Linux-Flutter-orange?logo=linux&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) [![Windows](https://img.shields.io/badge/Windows-Flutter-blue?logo=windows&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) | Repo baru (Flutter): [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) |
 
 This is a separate implementation of the same ideas. It is not affiliated with or endorsed by the original author.
 
 ## Install
 
-### iOS
-
 Every green push to `main` publishes the same rolling file. Download it, then share it straight to TrollStore (Feather / ESign / AltStore also work). No signing identity is needed.
 
 **[misterdownloadmanager-unsigned.ipa](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa)**
 
+Atau unduh dari terminal (tombol copy ada di pojok blok kode):
+
+```sh
+curl -L -o misterdownloadmanager-unsigned.ipa https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa
+```
+
 The installed version is shown in Settings → About. If an older icon lingers in the app switcher after an update, restart the phone once.
-
-### macOS (v1.1.7+)
-
-The same app, built for Mac via Mac Catalyst. Download the DMG, open it, and drag the app to Applications. It is unsigned, so the first launch needs a right-click → Open (Gatekeeper). Live Activity (Dynamic Island / Lock Screen) does not exist on Mac — downloads still run normally, just without the live pill.
-
-**[MisterDownloadManager.dmg](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg)**
-
-### Windows, Linux, Android
-
-This repo is Swift — it cannot build for Windows, Linux, or Android. Those platforms are covered by its sibling app **[FinalLink](https://github.com/bangmujer/finallink)** (Flutter): Android APK, Windows Setup `.exe`, Linux `.deb`, plus macOS DMG and iOS IPA.
 
 ## Downloads
 
@@ -123,11 +115,39 @@ What iOS does not allow in this app, stated plainly so nobody has to discover it
 
 Full Chrome/Firefox extension APIs or the Gecko engine; forcing DoH on WKWebView; a JavaScript debugger with breakpoints/profiler; yt-dlp/ffmpeg binaries (native AVFoundation muxing is the replacement); torrent DHT/uTP/UPnP and background seeding; a system tray; wake/shutdown; MCP server / CLI; the full 86-language catalogue; real liquid-glass refraction inside web pages (the glass look there is a CSS/material approximation — the app's own bars use the real iOS 26 glass material); a real terminal or shell inside the app; YouTube signature deciphering (ciphered formats are honestly skipped); DRM/encrypted streams; adding buttons to Apple's system photo picker; opening other apps' containers.
 
+## Struktur kode (v1.1.7+)
+
+Satu folder per layanan, supaya perbaikan di satu tempat tidak menyentuh yang lain. Tidak ada perubahan fitur di v1.1.7 — file-file hanya dipindah, isinya byte-identik.
+
+```
+Sources/
+├── App/          # kerangka: MDMApp, ContentView, DesignSystem, Models,
+│                 # SecondaryViews, KeyboardDismiss, SecretsStore (Keychain)
+├── Browser/      # browser web: Browser, BrowserAI, DevTools, Password*,
+│                 # WebForensics, ForensicsTools, WebSourceDownloader,
+│                 # MediaDetector, VideoGrabber, BlockStats,
+│                 # DiagnosticLogView, QRScannerView, TimerBypassMenu
+├── Userscripts/  # skrip injeksi halaman web (TimerBypassScript)
+├── Extensions/   # ekstensi web / WebExtensions (WebExtensionImport)
+├── YouTube/      # unduh YouTube: YouTubeExtraction, YouTubeView,
+│                 # Playback/ (modul token PO: PoTokenService dkk.)
+├── Downloads/    # mesin unduh + semua sumber: DownloadStore,
+│                 # DownloadEngine, DownloadLiveActivity, MediaMuxer,
+│                 # MediaEngine, Terabox*, Mega*, Torrent*, DebridClient,
+│                 # ArchiveAndRemote, FileSharingView, MagnetMark
+├── Media/        # pemutar musik & video (MediaPlayer, MusicLibraryView)
+├── Tools/        # hub Tools: ToolsHubView, ApiTester, AI*,
+│                 # ChatImageViewer, MarkdownChatView, VoiceInput, WQFile*
+├── Mac/          # dukungan macOS (Mac Catalyst) — target + DMG di v1.1.8
+├── Resources/    # Localizable + aturan Ghostery (bukan kode Swift)
+└── Assets.xcassets/  # ikon app (tetap di root Sources/)
+```
+
+Aturan main: satu layanan = satu folder; kalau YouTube berubah, yang disentuh cuma `YouTube/`. Skrip inline yang masih menempel di `Browser.swift`/`WebForensics.swift` (hook forensik, lift bar bawah, bypass Terabox) sengaja tidak dipindah — memisahnya akan memutus akses `private` antar file. Tiap folder punya `README.md` kecilnya sendiri.
+
 ## Build from source
 
 Pushes to `main` build automatically on GitHub Actions (macOS runner + XcodeGen) and publish the unsigned IPA to the rolling release above. To build locally on a Mac:
-
-iOS (IPA):
 
 ```
 brew install xcodegen
@@ -137,18 +157,6 @@ xcodebuild -project MDM.xcodeproj -scheme MDM -configuration Release -sdk iphone
 
 The `.app` inside the archive is packaged into the IPA the same way the workflow does it (`Payload/` + zip). No signing identity is required or used.
 
-macOS (DMG, via Mac Catalyst):
-
-```
-brew install xcodegen
-xcodegen generate
-xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-cp -R build/MDM-Mac.xcarchive/Products/Applications/*.app /tmp/MDM.app
-hdiutil create -volname "Mister Download Manager" -srcfolder /tmp/MDM.app -ov -format UDZO MisterDownloadManager.dmg
-```
-
-The code lives in one folder per feature/service under `Sources/` (`App`, `Browser`, `Downloads`, `Forensics`, `Media`, `Cloud`, `AI`, `Files`, `Settings`, `Playback`) — each folder has its own `README.md`. The XcodeGen project globs the whole `Sources/` directory, so moving a file between folders needs no `project.yml` change.
-
 ## Privacy
 
 Downloads and browsing stay on the device. There is no account, no analytics and no tracking. AI provider keys live only in the iOS Keychain. Ask AI and Translate send the page text you choose to the provider you chose; nothing else leaves the device.
@@ -157,11 +165,11 @@ Downloads and browsing stay on the device. There is no account, no analytics and
 
 GPL-3.0, like the original. See `LICENSE`.
 
-## v1.1.7 — Restruktur + macOS (Catalyst, DMG)
+## v1.1.7 — Struktur kode dirapikan per folder (tanpa ubah fitur)
 
-- **Restruktur kode (satu folder per fitur/layanan, ala FinalLink):** 54 file Swift yang tadinya datar di `Sources/` kini tinggal di `Sources/App`, `Browser`, `Downloads`, `Forensics`, `Media`, `Cloud`, `AI`, `Files`, `Settings` (+ `Playback` yang sudah ada) — masing-masing dengan `README.md` sendiri. `project.yml` meng-glob seluruh `Sources/`, jadi pemindahan ini murni pindah file tanpa ubah konfigurasi build.
-- **macOS (DMG):** target baru `MDMMac` di `project.yml` (Mac Catalyst, bukan AppKit — kode SwiftUI/UIKit yang sama dipakai apa adanya), workflow baru `.github/workflows/build-mac.yml`, DMG di rolling release yang sama. Live Activity dimatikan di Mac (ActivityKit belum tersedia di Catalyst — guard `#if !targetEnvironment(macCatalyst)` di `Downloads/DownloadLiveActivity.swift`, `LiveActivity/DownloadActivityAttributes.swift`, dan `DownloadStore.syncLiveActivity()`); unduhan tetap jalan normal.
-- **Windows / Linux / Android:** TIDAK bisa dari kode Swift ini — ditutup oleh [FinalLink](https://github.com/bangmujer/finallink) (Flutter: APK, Windows Setup `.exe`, Linux `.deb`). README kini punya badge platform + bagian install per platform; semua perintah yang perlu disalin ada di dalam blok kode (tombol copy GitHub).
+- **Satu folder per layanan:** `App/`, `Browser/`, `Userscripts/`, `Extensions/`, `YouTube/` (+ `Playback/`), `Downloads/`, `Media/`, `Tools/`, `Mac/`. Semua 57 file Swift dipindah tanpa satu byte pun berubah isinya (terverifikasi: hash tiap file sama persis dengan sebelum pindah) — tidak ada fitur yang diubah, ditambah, atau dihapus. `project.yml` tidak perlu diubah: glob `Sources` di XcodeGen sudah rekursif (subfolder `Playback/` sudah membuktikannya sejak dulu).
+- **macOS disiapkan:** folder `Mac/` + `MacSupport.swift` (stub `isMac`, guard `#if targetEnvironment(macCatalyst)`) — target Catalyst + DMG Universal (Intel + Apple Silicon) mendarat di v1.1.8.
+- **README:** tabel platform (iOS / macOS / Android / Linux / Windows) dengan badge, perintah unduh IPA dalam blok kode (tombol copy), dan bagian "Struktur kode" di atas.
 
 ## v1.1.3 — Drawer GitHub tidak terangkat lagi
 
