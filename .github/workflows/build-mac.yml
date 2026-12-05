@@ -1,0 +1,53 @@
+name: "MDM macOS DMG v1.1.7 — Catalyst + restruktur"
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: build-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-mac:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: |
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build Mac Catalyst archive
+        run: |
+          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package DMG
+        run: |
+          APP=$(ls -d build/MDM-Mac.xcarchive/Products/Applications/*.app | head -n 1)
+          echo "App: $APP"
+          mkdir -p build/dmg
+          cp -R "$APP" build/dmg/
+          hdiutil create -volname "Mister Download Manager" -srcfolder build/dmg -ov -format UDZO build/MisterDownloadManager.dmg
+          ls -lh build/
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: misterdownloadmanager-macos-dmg
+          path: build/MisterDownloadManager.dmg
+          retention-days: 30
+      - name: Publish rolling release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest --title "Latest build" --notes "Rolling build from main." --prerelease
+          fi
+          gh release upload latest build/MisterDownloadManager.dmg --clobber
