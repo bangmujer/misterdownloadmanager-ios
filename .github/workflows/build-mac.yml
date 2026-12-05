@@ -1,4 +1,4 @@
-name: "MDM macOS DMG v1.1.9 — Catalyst Universal + UI Mac"
+name: "MDM macOS DMG v1.1.10 — Catalyst Universal + UI Mac"
 
 on:
   workflow_dispatch:
