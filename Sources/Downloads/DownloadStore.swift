@@ -16,8 +16,13 @@ final class DownloadStore: ObservableObject {
     @Published var items: [DownloadItem] = [] {
         // Setiap perubahan status unduhan (progres, jeda, selesai,
         // hapus) menyelaraskan Live Activity; throttling-nya di
-        // dalam center, jadi panggilan ini murah.
-        didSet { syncLiveActivity() }
+        // dalam center, jadi panggilan ini murah. Di Mac (Catalyst)
+        // ActivityKit tidak ada — panggilan dimatikan (v1.1.9).
+        didSet {
+            #if !targetEnvironment(macCatalyst)
+            syncLiveActivity()
+            #endif
+        }
     }
     @Published var settings = AppSettings()
     @Published var selectedCategory: DownloadCategory = .all
@@ -433,18 +438,23 @@ final class DownloadStore: ObservableObject {
         }
         requestNotifications()
         // Adopsi Live Activity lama / akhiri yang basi saat app dibuka
-        // (didSet tidak jalan selama init).
+        // (didSet tidak jalan selama init). Bukan di Mac (v1.1.9).
+        #if !targetEnvironment(macCatalyst)
         syncLiveActivity()
+        #endif
     }
 
     /// Selaraskan Live Activity (Dynamic Island + Lock Screen) dengan
     /// status unduhan. iOS 16.2+: API ActivityContent-nya baru ada
     /// di 16.2 (gating 16.1 menggagalkan compile run #287).
+    /// Tidak ada di Mac (Catalyst, v1.1.9): ActivityKit tidak tersedia.
+    #if !targetEnvironment(macCatalyst)
     private func syncLiveActivity() {
         if #available(iOS 16.2, *) {
             DownloadLiveActivityCenter.shared.sync(items: items)
         }
     }
+    #endif
 
     // MARK: - Persistence
     struct SavedState: Codable { var items: [DownloadItem]; var settings: AppSettings }

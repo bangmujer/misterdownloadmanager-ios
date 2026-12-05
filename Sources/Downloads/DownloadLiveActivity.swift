@@ -1,3 +1,6 @@
+#if !targetEnvironment(macCatalyst)
+// Live Activity hanya ada di iOS: ActivityKit tidak tersedia di
+// Mac Catalyst (v1.1.9). Seluruh file ini dikompilasi kosong di Mac.
 import ActivityKit
 import Foundation
 
@@ -143,3 +146,5 @@ final class DownloadLiveActivityCenter {
         Task { await activity.end(nil, dismissalPolicy: .immediate) }
     }
 }
+
+#endif
