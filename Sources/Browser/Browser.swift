@@ -2759,6 +2759,7 @@ final class BrowserSession: ObservableObject {
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
     if (!rectIsBar(cssRect(el, z), window.innerHeight, px, slack)) return false;
     if (isDialogOrNotice(el)) return false;
+    if (isDockedSheet(el, z)) return false;
     var pos = cs.position;
     if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') {
       // Bar kosong (slot iklan yang tidak terisi, banner kosong) tidak
@@ -2781,6 +2782,7 @@ final class BrowserSession: ObservableObject {
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
     var pos = cs.position;
     if (pos !== 'fixed' && pos !== 'sticky' && pos !== 'absolute') return false;
+    if (isDockedSheet(el, z)) return false;
     var r = cssRect(el, z);
     var vh = window.innerHeight;
     if (r.height <= vh * 0.45 || r.height > vh * 0.92) return false;
@@ -2798,6 +2800,27 @@ final class BrowserSession: ObservableObject {
   // qualify (no modal role, no overlay ancestor), so the glass-bar
   // treatment for YouTube/Vidio bars is untouched; panels holding
   // a password field never move (login forms stay put).
+  // v1.1.11: lembar dialog yang nempel di bawah viewport (bottom sheet,
+  // mis. Overlay Summary GitHub) — dikenali dari tag/role dialog +
+  // posisi bawahnya menempel ke viewport. Lembar seperti ini JANGAN
+  // diangkat: lift mendorongnya ke tengah layar dan menutupi konten
+  // halaman (dialog Summary run GitHub keangkat 158px). Isi bawahnya
+  // diangkat lewat padding seperti drawer (padDrawer), bukan lift.
+  function isDockedSheet(el, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    var tag = (el.tagName || '').toUpperCase();
+    var role = (el.getAttribute && (el.getAttribute('role') || '').toLowerCase()) || '';
+    var isDialog = tag === 'DIALOG' || role === 'dialog' || role === 'alertdialog' || (el.getAttribute && el.getAttribute('aria-modal') === 'true');
+    if (!isDialog) return false;
+    var vh = window.innerHeight;
+    var vw = window.innerWidth;
+    var r = cssRect(el, z);
+    if (r.height < 80 || r.height >= vh * 0.9 || r.width < 40) return false;
+    if (r.bottom < vh - 8) return false;
+    return true;
+  }
   function isOccludedDialog(el, px, z) {
     if (!(el instanceof HTMLElement)) return false;
     var cs = window.getComputedStyle(el);
@@ -2812,6 +2835,7 @@ final class BrowserSession: ObservableObject {
     // mis. drawer GitHub) jangan diangkat: isinya bisa di-scroll sendiri,
     // dan mengangkatnya justru mendorong header + item atas keluar viewport.
     if (r.top <= 8 && r.height >= vh * 0.9) return false;
+    if (isDockedSheet(el, z)) return false;
     if (r.top >= vh || r.bottom <= 0) return false;
     var occludeLine = vh - px - 8;
     if (r.bottom <= occludeLine || r.bottom > vh + 70) return false;
@@ -2929,6 +2953,33 @@ final class BrowserSession: ObservableObject {
       if (cr.bottom > occludeLine) return true;
     }
     return false;
+  }
+  // v1.1.11: lembar dialog bawah (isDockedSheet) yang punya kontrol di
+  // zona ketutup chrome — seperti drawer, isinya diangkat lewat padding
+  // pada area scroll-nya (padDrawer), bukan lewat lift.
+  function isBottomSheetPanel(el, px, z) {
+    if (!isDockedSheet(el, z)) return false;
+    var vh = window.innerHeight;
+    var occludeLine = vh - px - 8;
+    var ctrls = el.querySelectorAll('button, a[href], input, select, textarea, [role="button"]');
+    for (var i = 0; i < ctrls.length; i++) {
+      var c = ctrls[i];
+      var ccs = window.getComputedStyle(c);
+      if (ccs.display === 'none' || ccs.visibility === 'hidden') continue;
+      var cr = cssRect(c, z);
+      if (cr.height <= 0 || cr.width <= 0) continue;
+      if (cr.bottom > occludeLine) return true;
+    }
+    return false;
+  }
+  function sheetFromHit(el, px, z) {
+    var node = el;
+    var found = null;
+    while (node && node !== document.documentElement) {
+      if (node instanceof HTMLElement && isBottomSheetPanel(node, px, z)) found = node;
+      node = parentOf(node);
+    }
+    return found;
   }
   function drawerScrollTarget(el, z) {
     var best = null;
@@ -3439,7 +3490,7 @@ final class BrowserSession: ObservableObject {
     for (var d = 0; d < paddedDrawers.length; d++) {
       var pd = paddedDrawers[d];
       var dcs = window.getComputedStyle(pd);
-      if (pd.isConnected && dcs.display !== 'none' && dcs.visibility !== 'hidden' && isDrawerPanelGeometry(pd, z)) {
+      if (pd.isConnected && dcs.display !== 'none' && dcs.visibility !== 'hidden' && (isDrawerPanelGeometry(pd, z) || isDockedSheet(pd, z))) {
         padDrawer(pd, px, z); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
       }
       else if (voteToRelease(pd)) { restoreDrawerPad(pd); log('unpad drawer ' + describe(pd)); }
@@ -3458,6 +3509,8 @@ final class BrowserSession: ObservableObject {
         if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); if (sheet) bar.setAttribute(LIFT_KIND_SHEET, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
         var drawer = drawerFromHit(hit, px, z);
         if (drawer && paddedDrawers.indexOf(drawer) === -1) { paddedDrawers.push(drawer); var padAmt = padDrawer(drawer, px, z); log('padDrawer ' + describe(drawer) + ' px=' + px + ' pad=' + padAmt); }
+        var sheet = sheetFromHit(hit, px, z);
+        if (sheet && paddedDrawers.indexOf(sheet) === -1) { var padAmt2 = padDrawer(sheet, px, z); if (padAmt2 > 0) { paddedDrawers.push(sheet); log('padSheet ' + describe(sheet) + ' px=' + px + ' pad=' + padAmt2); } }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
