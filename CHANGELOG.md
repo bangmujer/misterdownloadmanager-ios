@@ -2,6 +2,18 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.12] - 2026-12-05
+
+### Added
+
+- Terabox share button: Terabox share pages now show a floating "Unduh di MDM" button that sends the share link straight to the Terabox downloader, prefilled and ready to download.
+- GitHub run-summary dialog now uses the iOS 26 Liquid Glass look (frosted translucent background with blur) in the browser.
+
+### Fixed
+
+- Terabox video pages no longer render blank: the ad cleanup can no longer hide the video view container (including the app root's direct child) while React is still rendering, and the "Unduh TeraBox" download bar is now removed on both mobile and desktop.
+- GitHub run-summary dialog is now taller (92% of viewport height) so more of the summary is visible at once; it stays docked at the bottom and is never lifted.
+
 ## [1.1.11] - 2026-12-05
 
 ### Fixed

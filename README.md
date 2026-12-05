@@ -66,7 +66,7 @@ It is a separate Swift implementation of the ideas behind [anefzaoui/misterdownl
 - Proxy and DNS settings; Enhanced Tracking Protection (Off / Standard / Strict) with per-site exceptions; HTTPS-Only mode; incognito tabs
 - Wi-Fi file sharing (Downloads folder, QR code, pairing token) and LAN remote control (HTTP, pairing token, foreground only)
 - Password manager: saved logins with autofill (Face ID); passwords live only in the Keychain
-- MEGA public links (AES-128-CTR, chunked download with resume); Terabox share links (file list and HLS streaming; direct download is limited — see [Limitations](LIMITATIONS.md))
+- MEGA public links (AES-128-CTR, chunked download with resume); Terabox share links (file list and HLS streaming; share pages have a floating button that sends the link to the Terabox downloader; direct download is limited — see [Limitations](LIMITATIONS.md))
 
 ### Media Detection & Analysis
 

@@ -37,7 +37,8 @@ Unrestricting with your own keys, kept in the device Keychain: Real-Debrid, AllD
 ### Terabox (partial)
 
 - Share links resolve in-app and the file list shows. Play streams the HLS playlist (`/share/streaming`, HMAC-signed, qualities 1080 → 720 → 480 → 360).
-- In the Browser tab, Terabox share pages play inline in the web view.
+- In the Browser tab, Terabox share pages play inline in the web view. Video pages no longer render blank: the ad cleanup cannot hide the video view container while the page is still rendering.
+- A floating "Unduh di MDM" button on Terabox share pages sends the share link straight to the Terabox downloader, prefilled.
 - Direct download (Unduh) does not work: the download-sign endpoint (`/api/home/info`) answers with the Terabox homepage HTML even from a real phone. See [LIMITATIONS.md](LIMITATIONS.md).
 
 ## Browser (stable)
