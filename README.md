@@ -98,7 +98,7 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
 
 - **macOS** — [MisterDownloadManager.dmg](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg) (Universal, Apple Silicon + Intel; open the DMG and drag the app to Applications)
 
-The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required. The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open). Versioned releases (`v1.x.x`) and the rolling `latest` release are published for every green push to `main`. The installed version is shown in Settings → About.
+The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required. The DMG is unsigned; on macOS Tahoe (26), after copying the app to Applications, run `xattr -cr /Applications/Mister\ Download\ Manager.app` in Terminal once before the first launch (Gatekeeper no longer accepts right-click → Open for unsigned apps); on older macOS, right-click the app and choose Open. Versioned releases (`v1.x.x`) and the rolling `latest` release are published for every green push to `main`. The installed version is shown in Settings → About.
 
 ## Build from Source
 
