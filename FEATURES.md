@@ -37,7 +37,7 @@ Unrestricting with your own keys, kept in the device Keychain: Real-Debrid, AllD
 ### Terabox (partial)
 
 - Share links resolve in-app and the file list shows. Play streams the HLS playlist (`/share/streaming`, HMAC-signed, qualities 1080 → 720 → 480 → 360).
-- In the Browser tab, Terabox share pages play inline in the web view. Video pages and the share list no longer render blank: the ad cleanup cannot hide the video view container or the file-list container while the page is still rendering.
+- In the Browser tab, Terabox share pages play inline in the web view. Video pages and the share list no longer render blank: the ad cleanup cannot hide the video view container or the file-list container while the page is still rendering. Streams keep working without logging in: when the file-info API refuses anonymous access, the player reads the file list, share ID, and owner key from the page's own state and builds the stream URL directly.
 - Large empty gaps left by failed ad slots are folded away on every site, so footers and the content below them move up (for example, the COMPANY footer on MediaFire download pages). Ad slots holding only an iframe and wrappers whose minimum height forces trailing space are handled too.
 - A floating "Unduh di MDM" button on Terabox share pages sends the share link straight to the Terabox downloader, prefilled.
 - Direct download (Unduh) does not work: the download-sign endpoint (`/api/home/info`) answers with the Terabox homepage HTML even from a real phone. See [LIMITATIONS.md](LIMITATIONS.md).

@@ -2,6 +2,12 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.16] - 2026-12-05
+
+### Fixed
+
+- Terabox videos now play inline without logging in: when the file-info API refuses anonymous access (error 2, verification required), the player reads the file list, share ID, and owner key from the page's own state and builds the stream URL directly (verified against a live share: the stream playlist is returned).
+
 ## [1.1.15] - 2026-12-05
 
 ### Fixed
