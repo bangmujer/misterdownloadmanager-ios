@@ -104,6 +104,15 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
 
 ### Installing on macOS (including Hackintosh)
 
+**Automatic install:** download `install-mdm-mac.sh` and run it — it downloads the latest DMG, copies the app to Applications, clears the quarantine attribute, and opens the app:
+
+  ```sh
+  curl -L -o install-mdm-mac.sh https://raw.githubusercontent.com/bangmujer/misterdownloadmanager-ios/main/install-mdm-mac.sh
+  bash install-mdm-mac.sh
+  ```
+
+**Manual install:**
+
 1. Open the downloaded DMG and drag **Mister Download Manager** into **Applications**. (Don't run it from inside the DMG.)
 2. First launch — the app is unsigned, so Gatekeeper steps in:
    - **macOS Tahoe (26):** in Terminal, run once:
