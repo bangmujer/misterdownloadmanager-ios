@@ -7057,22 +7057,28 @@ struct BrowserView: View {
         if let tab = session.selectedTab { addressDraft = collapsedAddressText(for: tab.urlString) }
     }
 
-    var body: some View {
-        // GeometryReader reads the REAL bottom safe-area inset (which
-        // accounts for the tab bar) before anything ignores it, so the
-        // navbar can be lifted exactly above the tab bar.
-        GeometryReader { geo in
-            if MacSupport.isMac {
-                // macOS (Catalyst, v1.1.18): Safari-style desktop
-                // layout — sidebar + top toolbar + page. The iPhone
-                // floating bottom pill + ⋯ sheet stay iOS-only.
-                AnyView(macSafariView)
-            } else {
-                AnyView(iphoneBrowserView(bottomSafeInset: geo.safeAreaInsets.bottom))
-            }
-        // The whole browser ignores the bottom safe area so the page
-        // paints to the physical bottom edge with no white band; the
-        // navbar VStack above is lifted clear of the tab bar.
+    // The Mac/iPhone branch, extracted from body (v1.1.18, third
+    // fix): the if/else between two view types inside body's
+    // GeometryReader was what the compiler could not type-check —
+    // AnyView around the branches did not help. Behind this
+    // function's opaque return type the branch is invisible to body.
+    private func browserContent(geo: GeometryProxy) -> some View {
+        if MacSupport.isMac {
+            // macOS (Catalyst, v1.1.18): Safari-style desktop
+            // layout — sidebar + top toolbar + page. The iPhone
+            // floating bottom pill + ⋯ sheet stay iOS-only.
+            AnyView(macSafariView)
+        } else {
+            AnyView(iphoneBrowserView(bottomSafeInset: geo.safeAreaInsets.bottom))
+        }
+    }
+
+    // The browser chrome + lifecycle modifiers, extracted from body
+    // (v1.1.18, third fix): the single ~220-line chained expression
+    // was more than the compiler could type-check once the Mac
+    // branch was added. Each piece is its own small expression now.
+    private func browserBase(geo: GeometryProxy) -> some View {
+        browserContent(geo: geo)
         .ignoresSafeArea(edges: .bottom)
         .overlay(alignment: .top) {
             if let notice = capturedNotice {
@@ -7139,6 +7145,11 @@ struct BrowserView: View {
         .onPreferenceChange(WebViewFrameKey.self) { webViewFrame = $0; refreshChromeOverlap() }
         .onPreferenceChange(NavBarFrameKey.self) { navBarFrame = $0; refreshChromeOverlap() }
         .onDisappear { session.saveTabs() }
+    }
+
+    // The sheet presentations, extracted from body (v1.1.18, third fix).
+    private func browserSheets<V: View>(_ view: V) -> some View {
+        view
         .sheet(isPresented: $showingAdBlock) {
             AdBlockPanelView()
                 .presentationDetents([.medium, .large])
@@ -7255,6 +7266,14 @@ struct BrowserView: View {
         .sheet(isPresented: $showingReadingList) {
             ReadingListView(session: session)
         }
+    }
+
+    var body: some View {
+        // GeometryReader reads the REAL bottom safe-area inset (which
+        // accounts for the tab bar) before anything ignores it, so the
+        // navbar can be lifted exactly above the tab bar.
+        GeometryReader { geo in
+            browserSheets(browserBase(geo: geo))
         }
         // The keyboard must not lift the chrome: the bottom lift follows
         // geo.safeAreaInsets.bottom, which grows by the keyboard height,
@@ -7264,7 +7283,6 @@ struct BrowserView: View {
         // bottom chrome and must stay visible above the keyboard.
         .ignoresSafeArea(isEditingAddress || showingFind ? [] : .keyboard)
     }
-
     // MARK: Floating transparent navbar (Safari-style: back / address pill / tabs / menu) — no background fill, the page shows through.
     // The chrome icons use .primary, not the accent tint: they must
     // read on both dark and light backgrounds (white on dark, black
