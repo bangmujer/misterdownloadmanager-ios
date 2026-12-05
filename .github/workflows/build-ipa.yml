@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.1.17 — DMG bisa dibuka di Intel (chmod +x)"
+name: "MDM iOS IPA v1.1.18 — Browser Mac ala Safari"
 
 on:
   workflow_dispatch:
