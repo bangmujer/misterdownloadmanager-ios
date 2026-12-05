@@ -6146,7 +6146,10 @@ struct BrowserView: View {
                 // the buttons already had above the pill. The wrapper
                 // only exists while a button shows, so hidden buttons
                 // add no dead space.
-                if (store.browserSettings.mediaDetectionEnabled && !session.detectedMedia.isEmpty && session.selectedTab?.showsStartPage != true) || (store.browserSettings.showDevToolsButton && session.selectedTab?.showsStartPage != true) {
+                // The row also hides while the chrome is collapsed
+                // (scroll down) and returns with it, so a scrolled-down
+                // page is fully clean: no pill, no buttons.
+                if !session.chromeCollapsed && ((store.browserSettings.mediaDetectionEnabled && !session.detectedMedia.isEmpty && session.selectedTab?.showsStartPage != true) || (store.browserSettings.showDevToolsButton && session.selectedTab?.showsStartPage != true)) {
                     HStack(spacing: 8) {
                         Spacer()
                 // Floating media button: appears automatically when the
@@ -6183,6 +6186,7 @@ struct BrowserView: View {
                     }
                     .padding(.trailing, 4)
                     .padding(.bottom, session.floatingButtonsClearance())
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
                 if let prompt = session.pendingSavePrompt {
                     saveLoginCard(prompt)
