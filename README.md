@@ -12,7 +12,7 @@ A native SwiftUI reimplementation of [anefzaoui/misterdownloadmanager](https://g
 | Platform | Status |
 |---|---|
 | [![iOS](https://img.shields.io/badge/iOS-16.0%2B-black?logo=apple&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa) | Tersedia — IPA di bawah |
-| [![macOS](https://img.shields.io/badge/macOS-Catalyst-blue?logo=apple&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-ios) | Segera — DMG Universal (Intel + Apple Silicon), v1.1.8 |
+| [![macOS](https://img.shields.io/badge/macOS-Catalyst-blue?logo=apple&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-ios) | Segera — DMG Universal (Intel + Apple Silicon), v1.1.9 |
 | [![Android](https://img.shields.io/badge/Android-Flutter-green?logo=android&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) [![Linux](https://img.shields.io/badge/Linux-Flutter-orange?logo=linux&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) [![Windows](https://img.shields.io/badge/Windows-Flutter-blue?logo=windows&logoColor=white)](https://github.com/bangmujer/misterdownloadmanager-multiplatform) | Repo baru (Flutter): [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) |
 
 This is a separate implementation of the same ideas. It is not affiliated with or endorsed by the original author.
@@ -165,6 +165,12 @@ Downloads and browsing stay on the device. There is no account, no analytics and
 
 GPL-3.0, like the original. See `LICENSE`.
 
+## v1.1.9 — iPad + macOS tampilannya beda dari iOS
+
+- **iPad:** bukan lagi daftar datar + isi tampilan iPhone — sidebar berseksi ala Mail/Finder (Peramban / Unduhan dengan badge jumlah aktif / Berkas / Alat) + detail Unduhan dua kolom (list + detail berdampingan, bukan push). iPhone tidak berubah (tetap TabView).
+- **macOS (Catalyst):** target baru `MDMMac` + shell Mac beneran — sidebar berseksi + toolbar + menu bar (File → Unduhan Baru ⌘N, Lihat → pindah tab ⌘1…⌘5), tanpa tab bar iOS. Live Activity dimatikan di Mac (ActivityKit tidak ada di Catalyst — guard di `DownloadLiveActivity.swift` + `DownloadStore`). DMG Universal (Intel + Apple Silicon) via workflow `build-mac.yml`, pertama kali setelah merge ke `main`.
+- **Catatan:** kode v1.1.8 (tombol melayang ikut hilang saat scroll) ikut di build ini — tidak ada IPA 1.1.8 terpisah.
+
 ## v1.1.8 — Scroll ke bawah: tampilan bersih total
 
 - **Perilaku baru:** saat scroll ke bawah, bukan cuma bar bawah yang ciut jadi pil host — tombol melayang DevTools (`</>`) dan tombol media (film, dengan badge jumlah) juga ikut hilang, jadi tampilan halaman bersih total. Scroll ke atas (atau ketuk pil) → semuanya balik lagi, dengan animasi spring yang sama.
@@ -173,7 +179,7 @@ GPL-3.0, like the original. See `LICENSE`.
 ## v1.1.7 — Struktur kode dirapikan per folder (tanpa ubah fitur)
 
 - **Satu folder per layanan:** `App/`, `Browser/`, `Userscripts/`, `Extensions/`, `YouTube/` (+ `Playback/`), `Downloads/`, `Media/`, `Tools/`, `Mac/`. Semua 57 file Swift dipindah tanpa satu byte pun berubah isinya (terverifikasi: hash tiap file sama persis dengan sebelum pindah) — tidak ada fitur yang diubah, ditambah, atau dihapus. `project.yml` tidak perlu diubah: glob `Sources` di XcodeGen sudah rekursif (subfolder `Playback/` sudah membuktikannya sejak dulu).
-- **macOS disiapkan:** folder `Mac/` + `MacSupport.swift` (stub `isMac`, guard `#if targetEnvironment(macCatalyst)`) — target Catalyst + DMG Universal (Intel + Apple Silicon) mendarat di v1.1.8.
+- **macOS disiapkan:** folder `Mac/` + `MacSupport.swift` (stub `isMac`, guard `#if targetEnvironment(macCatalyst)`) — target Catalyst + DMG Universal (Intel + Apple Silicon) mendarat di v1.1.9.
 - **README:** tabel platform (iOS / macOS / Android / Linux / Windows) dengan badge, perintah unduh IPA dalam blok kode (tombol copy), dan bagian "Struktur kode" di atas.
 
 ## v1.1.3 — Drawer GitHub tidak terangkat lagi
