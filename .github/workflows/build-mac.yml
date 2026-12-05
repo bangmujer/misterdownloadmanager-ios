@@ -1,4 +1,4 @@
-name: "MDM macOS DMG v1.1.16 — Stream Terabox tanpa login"
+name: "MDM macOS DMG v1.1.17 — DMG bisa dibuka di Intel (chmod +x)"
 
 on:
   workflow_dispatch:
@@ -101,6 +101,11 @@ jobs:
           extract_arch "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager" arm64 /tmp/mdm-arm64
           extract_arch "$INTEL_APP/Contents/MacOS/Mister Download Manager" x86_64 /tmp/mdm-x86_64
           lipo -create /tmp/mdm-arm64 /tmp/mdm-x86_64 -output "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
+          # lipo -create writes the merged binary WITHOUT the executable bit
+          # (DMG v1.1.15/v1.1.16: "permission denied" launching on Intel
+          # Tahoe — Finder: "The application can't be opened"). Restore it.
+          chmod +x "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
+          ls -l "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
           lipo -info "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
           hdiutil create -volname "Mister Download Manager" -srcfolder build/dmg -ov -format UDZO build/MisterDownloadManager.dmg
           ls -lh build/
