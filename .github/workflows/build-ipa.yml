@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.1.9 — iPad + macOS beda tampilan"
+name: "MDM iOS IPA v1.1.10 — MediaFire + pill + blank-page guard"
 
 on:
   workflow_dispatch:
