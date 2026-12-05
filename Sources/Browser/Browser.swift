@@ -4472,6 +4472,16 @@ final class BrowserSession: ObservableObject {
           if (el.querySelector && el.querySelector('a[href*="surl="]')) return;
           if (hasVideoExt(textOf(el))) return;
         } catch (eV) {}
+        // Pengaman daftar (v1.1.13): wadah berisi konten interaktif
+        // tidak boleh disembunyikan. Di halaman daftar Terabox, mode
+        // pilih (Pilih Semua) me-render ulang daftar; sweep 1 detik
+        // bisa menangkap wadahnya selagi teksnya masih sedikit dan
+        // halaman jadi kosong. Daftar selalu berisi input (checkbox)
+        // dan puluhan turunan - kartu promo/iklan tidak.
+        try {
+          if (el.querySelector && el.querySelector('input, form, select, textarea')) return;
+          if (el.querySelectorAll && el.querySelectorAll('*').length > 40) return;
+        } catch (eL) {}
         try { if (textOf(el).trim().length > 500) return; } catch (eT) {}
         el.style.display = 'none';
       }
@@ -4483,6 +4493,7 @@ final class BrowserSession: ObservableObject {
         var gid = (el.id || '').toLowerCase();
         if (gcn.indexOf('video') >= 0 || gcn.indexOf('player') >= 0 || gid.indexOf('video') >= 0 || gid.indexOf('player') >= 0) return true;
         if (el.querySelector('a[href*="surl="]')) return true;
+        if (el.querySelector('input, form')) return true;
         if (hasVideoExt(textOf(el))) return true;
         var btns = el.querySelectorAll('button, a');
         for (var i = 0; i < btns.length; i++) { var b = (btns[i].textContent || '').trim(); if (b === 'Masuk' || b === 'Simpan Ke TeraBox') return true; }
