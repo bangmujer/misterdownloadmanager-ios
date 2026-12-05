@@ -4555,12 +4555,35 @@ final class BrowserSession: ObservableObject {
           }
         } catch (e) {}
       }
-      // Lipat ruang kosong (v1.1.14, semua web): wadah tinggi yang
-      // benar-benar kosong (tanpa teks terlihat, tanpa media/kontrol/
-      // tautan) menahan tinggi halaman - biasanya slot iklan yang
-      // gagal muat - sehingga footer (mis. COMPANY di MediaFire)
-      // terdorong jauh ke bawah. Dilipat hanya setelah terlihat
-      // kosong 2 sweep berturut-turut (konten telat ~1 detik aman).
+      // Teks TERLIHAT (v1.1.15): innerText hanya menghitung teks yang
+      // benar-benar ter-render; textContent ikut menghitung teks di
+      // elemen tersembunyi (display:none / collapse). Di MediaFire,
+      // DLExtraInfo punya 1570 karakter textContent yang tidak tampil
+      // di layar - pakai innerText supaya wadah seperti itu ikut
+      // terlipat, bukan menahan tinggi halaman.
+      function visibleText(el) {
+        try {
+          if (typeof el.innerText === 'string') return el.innerText;
+        } catch (e) {}
+        return textOf(el);
+      }
+      // Iframe iklan (v1.1.15): slot iklan kosong berisi satu iframe
+      // (Google AdSense dsb) - iframe-nya tetap ada walau iklannya
+      // diblokir, jadi guard iframe lama membuat marked:0 di MediaFire.
+      // Iframe iklan/ kosong tidak menghalangi lipat; iframe lain
+      // (mis. embed video) tetap melindungi wadahnya.
+      function isAdFrame(fr) {
+        var s = (fr.getAttribute('src') || '').toLowerCase();
+        if (!s || s.indexOf('about:blank') === 0) return true;
+        return s.indexOf('doubleclick') >= 0 || s.indexOf('googlesyndication') >= 0 || s.indexOf('googleads') >= 0 || s.indexOf('adsystem') >= 0 || s.indexOf('taboola') >= 0 || s.indexOf('outbrain') >= 0;
+      }
+      // Lipat ruang kosong (v1.1.14, semua web; v1.1.15: teks terlihat
+      // + pengecualian iframe iklan): wadah tinggi yang benar-benar
+      // kosong (tanpa teks terlihat, tanpa media/kontrol/tautan)
+      // menahan tinggi halaman - biasanya slot iklan yang gagal muat -
+      // sehingga footer (mis. COMPANY di MediaFire) terdorong jauh ke
+      // bawah. Dilipat hanya setelah terlihat kosong 2 sweep
+      // berturut-turut (konten telat ~1 detik aman).
       function collapseEmptyGaps() {
         try {
           var els = document.querySelectorAll('div, section, article, aside');
@@ -4578,9 +4601,13 @@ final class BrowserSession: ObservableObject {
             } catch (eP) {}
             var r = el.getBoundingClientRect();
             if (r.height < 200 || r.width < 200) continue;
-            var t = textOf(el).trim();
+            var t = visibleText(el).trim();
             if (t.length > 0) continue;
-            if (el.querySelector('img, video, iframe, input, button, select, textarea, a[href], canvas')) continue;
+            if (el.querySelector('img, video, input, button, select, textarea, a[href], canvas')) continue;
+            var frs = el.querySelectorAll('iframe');
+            var hasRealFrame = false;
+            for (var f = 0; f < frs.length; f++) { if (!isAdFrame(frs[f])) { hasRealFrame = true; break; } }
+            if (hasRealFrame) continue;
             var ecn = (typeof el.className === 'string' ? el.className : '').toLowerCase();
             if (ecn.indexOf('video') >= 0 || ecn.indexOf('player') >= 0) continue;
             var svgs = el.querySelectorAll('svg');
@@ -4593,6 +4620,74 @@ final class BrowserSession: ObservableObject {
             } else {
               el.setAttribute('data-mdm-empty', '1');
             }
+          }
+        } catch (e) {}
+      }
+      // Pangkas min-height sisa (v1.1.15): wadah yang min-height-nya
+      // (mis. 800/1340/1260px di MediaFire) memaksa ruang kosong di
+      // bawah konten terakhir yang terlihat. Hanya bila konten
+      // terlihat menempel di atas (celah atas <=120px) dan ada celah
+      // bawah >=200px - wadah flex/grid yang memusatkan konten
+      // (tengah vertikal) tidak disentuh. Tidak menyembunyikan apa
+      // pun, hanya menghapus tinggi minimum yang memaksa.
+      function trimTrailingMinHeight() {
+        try {
+          var els = document.querySelectorAll('div, section, article, aside, main');
+          for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (!el.isConnected || el.style.display === 'none') continue;
+            if (el.getAttribute('data-mdm-minh') === '1') continue;
+            var tag = (el.tagName || '').toUpperCase();
+            if (tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') continue;
+            var eid = (el.id || '').toLowerCase();
+            if (eid === 'app' || eid === 'root' || eid === '__next' || eid === '__nuxt' || eid === 'main') continue;
+            if ((el.id || '').indexOf('mdm-') === 0) continue;
+            try {
+              var par = el.parentElement;
+              if (par) { var pid = (par.id || '').toLowerCase(); if (pid === 'app' || pid === 'root' || pid === '__next' || pid === '__nuxt' || pid === 'main') continue; }
+            } catch (eP) {}
+            var cs;
+            try { cs = getComputedStyle(el); } catch (eC) { continue; }
+            var mhRaw = (cs.minHeight || '');
+            var mh = 0;
+            if (mhRaw.indexOf('vh') >= 0) mh = parseFloat(mhRaw) * ((window.innerHeight || 800) / 100);
+            else mh = parseFloat(mhRaw) || 0;
+            if (mh < 200) continue;
+            var disp = (cs.display || '');
+            if (disp === 'flex' || disp === 'grid') {
+              var jc = (cs.justifyContent || '');
+              var ai = (cs.alignItems || '');
+              if (jc.indexOf('center') >= 0 || ai.indexOf('center') >= 0) continue;
+            }
+            var pos = (cs.position || '');
+            if (pos === 'absolute' || pos === 'fixed') continue;
+            var r = el.getBoundingClientRect();
+            if (r.height < 200 || r.width < 200) continue;
+            if (visibleText(el).trim().length === 0) continue;
+            var firstTop = Infinity, lastBottom = -Infinity, found = false;
+            var all = el.querySelectorAll('*');
+            for (var k = 0; k < all.length; k++) {
+              var d = all[k];
+              var dr = d.getBoundingClientRect();
+              if (dr.height <= 0 || dr.width <= 0) continue;
+              var dt = (d.tagName || '').toUpperCase();
+              var isMedia = dt === 'IMG' || dt === 'VIDEO' || dt === 'CANVAS' || dt === 'BUTTON' || dt === 'INPUT' || dt === 'SELECT' || dt === 'TEXTAREA';
+              if (dt === 'IFRAME') { if (!isAdFrame(d)) isMedia = true; else continue; }
+              if (!isMedia) {
+                if (d.children.length > 0) continue;
+                var dt2 = '';
+                try { dt2 = (typeof d.innerText === 'string' ? d.innerText : (d.textContent || '')).trim(); } catch (eT) {}
+                if (dt2.length === 0) continue;
+              }
+              found = true;
+              if (dr.top < firstTop) firstTop = dr.top;
+              if (dr.bottom > lastBottom) lastBottom = dr.bottom;
+            }
+            if (!found) continue;
+            if (firstTop - r.top > 120) continue;
+            if (r.bottom - lastBottom < 200) continue;
+            el.style.minHeight = '0px';
+            el.setAttribute('data-mdm-minh', '1');
           }
         } catch (e) {}
       }
@@ -4718,6 +4813,7 @@ final class BrowserSession: ObservableObject {
         sweepNags();
         sweepClean();
         collapseEmptyGaps();
+        trimTrailingMinHeight();
         ensureShareButton();
         tryInjectGeneric();
         if (current) {
