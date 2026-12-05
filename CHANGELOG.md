@@ -1,0 +1,198 @@
+# Changelog
+
+All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
+
+## [1.1.11] - 2026-12-05
+
+### Fixed
+
+- GitHub run-summary bottom sheets are no longer lifted into the middle of the page by the bottom-bar lift script. Docked dialog sheets (tag or role `dialog`, bottom-anchored, 80–90% of viewport height) are now excluded from lifting, and their scrollable content gets bottom padding instead so the lowest items stay reachable above the browser chrome.
+
+## [1.1.10] - 2026-12-05
+
+### Fixed
+
+- MediaFire: empty bottom bars (unfilled ad slots with no visible content) are no longer lifted, so no floating white box appears under the media and DevTools buttons.
+- Terabox web pages no longer render blank: the ad cleanup can no longer hide the SPA root container (`#app`) while React is still rendering.
+- Reddit web feeds no longer disappear: the feed ad hider refuses containers that hold real posts.
+
+### Added
+
+- Address bar pill (Via-style): tapping the host pill opens the address field with the full URL selected, ready to type or paste.
+- General guard across all hide scripts: no ad-hiding path may hide the app root container or a container holding original content. Verified in the lab (6/6).
+
+## [1.1.9] - 2026-12-05
+
+### Added
+
+- iPad: dedicated layout — sectioned sidebar (Browser / Downloads with active-count badge / Files / Tools) and two-column Downloads (list + detail side by side).
+- macOS (Mac Catalyst): new `MDMMac` target with a native Mac shell — sectioned sidebar, toolbar, and menu bar (File → New Download ⌘N, View → switch tabs ⌘1–⌘5). Live Activity is disabled on Mac.
+- macOS Universal DMG (Apple Silicon + Intel) published by the `build-mac` workflow.
+
+### Changed
+
+- Includes the v1.1.8 floating-button behaviour (no separate 1.1.8 IPA).
+
+## [1.1.8] - 2026-12-05
+
+### Changed
+
+- Scrolling down now hides the floating DevTools (`</>`) and media buttons together with the collapsing bottom bar, leaving a clean page view. Scrolling up (or tapping the pill) brings them back with the same spring animation.
+
+## [1.1.7] - 2026-12-05
+
+### Changed
+
+- Code restructured into one folder per service (`App/`, `Browser/`, `Userscripts/`, `Extensions/`, `YouTube/`, `Downloads/`, `Media/`, `Tools/`, `Mac/`). Files were moved byte-identical; no feature was changed, added, or removed.
+
+## [1.1.6] - 2026-12-05
+
+### Added
+
+- Safari-style collapsing bottom chrome: scrolling down shrinks the bottom bar to a small host pill; scrolling up (or reaching the top) restores the full bar.
+
+## [1.1.5] - 2026-12-05
+
+### Fixed
+
+- GitHub drawer can now be scrolled to the bottom: the drawer's scroll area gets bottom padding equal to the browser chrome height + 24 pt, so the last repository rises above the chrome.
+
+## [1.1.4] - 2026-12-05
+
+### Fixed
+
+- The lift script no longer lifts content inside a full-height top-anchored drawer panel (walk-up of up to 6 levels), so the GitHub drawer header and feed stay in place.
+
+## [1.1.3] - 2026-12-05
+
+### Fixed
+
+- Root cause of the sidebar jumping: the bottom-bar lift script lifted GitHub's drawer. Full-height top-anchored panels are now excluded from "occluded dialog" lifting.
+
+## [1.1.2] - 2026-12-05
+
+### Fixed
+
+- Sidebar/drawer jumping fixed at the root: the lift script no longer treats the GitHub drawer as a liftable dialog.
+- Ad-cleanup substring selectors no longer run on every site (they hid GitHub's header and Vidio's navigation); the Terabox-only selectors are scoped to Terabox.
+
+## [1.1.1] - 2026-12-05
+
+### Fixed
+
+- YouTube downloader: Video and Music tabs, one Download button per row, and a progress bar (video 0–50%, audio 50–100%, then merging).
+- MEGA downloads now use 1 MB chunks with per-chunk progress (previously a single 8 MB chunk showed 0% until the file arrived).
+
+## [1.1.0] - 2026-12-05
+
+### Added
+
+- YouTube and MEGA downloader cards in Tools (paste a link, pick a quality, download — no page needs to be open).
+- DRM logging in forensics: key systems, initData/pssh (system ID + KIDs), license requests and key status, HLS `#EXT-X-KEY` and DASH ContentProtection detection, ClearKey key recording, a DRM timeline, and license replay scripts. Content keys never leave the CDM by design.
+
+## [1.0.99] - 2026-12-04
+
+### Added
+
+- Six power-browser tools in the ⋯ menu: Capture All, Export Session, Download Playing Video (HLS segments remuxed to one `.mp4`), full-page PDF screenshot, Download All Images (one ZIP), View Source.
+- Forensics: mp4 recording, redirect and cookie chains, Service Worker and Cache snapshots, GraphQL detection, WASM exports/imports, waterfall timing, Postman and OpenAPI export, full fingerprint profile, DOM diff, WebRTC inspection, IndexedDB dump, JS source maps, security-sink scanner, token replay, third-party tracker map, userscript generation, and curl/PHP/Python replay-script generation.
+
+## [1.0.98] - 2026-12-04
+
+### Added
+
+- Advanced reverse-engineering tier: intercept and modify live requests (block, replace URL, set header, replace body, substitute response for fetch), request breakpoints (hold, edit, release or cancel; auto-release after 60 s), a secret scanner for downloaded JS, eval and WebAssembly detection, one-tap auto-decode (JWT/base64/hex/URL-encoded), and a call graph.
+
+## [1.0.97] - 2026-12-04
+
+### Added
+
+- Per-website forensics: recordings separated by host, DOM and script trace, cookie flow (Set-Cookie vs. Cookie sent), request replay, fingerprinting detection, sendBeacon and EventSource logging, full-text search, baseline diff, HTML report export, and an in-app guide.
+
+## [1.0.96] - 2026-12-04
+
+### Added
+
+- Forensics toolkit completed: Copy as cURL, Export HAR, JS beautifier, API endpoint extractor (one tap to the API Tester), WebSocket frame logger, storage exporter, and saving any network response body to Downloads.
+
+## [1.0.95] - 2026-12-04
+
+### Added
+
+- Forensic recording in the ⋯ menu: logs every fetch/XHR (with the calling JS file and function), WebCrypto/CryptoJS HMAC operations, key imports and hashes; decodes JWTs, links `sign` parameters to the HMAC that produced them, parses `.m3u8` playlists, and diffs cookies, localStorage, and sessionStorage. Exports as a JSON report.
+
+## [1.0.94] - 2026-12-04
+
+### Added
+
+- Download Web Source in the ⋯ menu: saves the current page as a working offline copy (live DOM as `index.html` plus scripts, stylesheets, images, and fonts, with references rewritten to relative local paths) into a folder and a ZIP in Downloads. Limits: one page, at most 200 files / 100 MB total / 20 MB per file; video and audio are skipped.
+
+## [1.0.93] - 2026-12-04
+
+### Added
+
+- Automatic stream detection on any site: when a page shows a dead video preview but already exposes a playable stream URL (`og:video`, `twitter:player:stream`, or an `.m3u8`/`.mp4` URL in an inline script), a native video player is injected over the preview with fallback to the next URL.
+
+## [1.0.92] - 2026-12-04
+
+### Added
+
+- Ad and popup cleanup now runs on every site the Browser tab opens (ad slots, sponsored boxes, Taboola/Outbrain widgets, ad iframes, "Open in App" nags, recommendation sections, app/Premium modals). The Terabox inline video player stays Terabox-only.
+
+## [1.0.91] - 2026-12-04
+
+### Added
+
+- Terabox page cleanup: ads, recommendation sections, and the upload tooltip hidden by class; promo cards and app/Premium/upload modals hidden by text. The file list, player, and Download / Save to TeraBox buttons stay.
+
+## [1.0.90] - 2026-12-04
+
+### Fixed
+
+- Terabox inline playback no longer hangs the page on load: full-DOM scans are debounced, app nags are hidden instead of removed, scans wait until the page finishes loading, and failed share lookups are capped.
+
+## [1.0.89] - 2026-12-03
+
+### Added
+
+- Terabox share pages play inline in the web view: the page script builds the HLS URL and injects a native video player over the preview.
+
+## [1.0.88] - 2026-12-03
+
+### Added
+
+- Terabox in-app playback: share links resolve in-app and stream the HLS playlist (1080 → 720 → 480 → 360).
+
+## [1.0.87] - 2026-12-03
+
+### Added
+
+- Music and video player in Tools: Spotify-style library scanned from Downloads, mini player bar, full now-playing sheet with queue, shuffle, and repeat; video opens in the native player. Background audio via the audio background mode.
+
+## [1.0.85] - 2026-12-03
+
+### Added
+
+- Music entry in Tools: lists downloaded songs and videos with embedded artwork (audio) or first frame (video); a big play button plays all songs from the top.
+
+## [1.0.84] - 2026-12-03
+
+### Fixed
+
+- Downloads are saved with their real extensions (`.mp4`/`.m4a`, from the response MIME type) instead of `.tmp`, so AVFoundation can open them and download-time merging works.
+
+## [1.0.76] - [1.0.83] - 2026-12-02–2026-12-03
+
+### Added
+
+- YouTube downloads: player requests use the visionOS client (whose URLs are served without a token), with an iOS-client fallback; video + audio are merged into one `.mp4` automatically (AVFoundation passthrough, no re-encoding); H.264 rows are offered first; rows are de-duplicated by resolution and labelled with their codec; downloaded tracks can be merged from the download detail screen.
+
+## [1.0.75] - 2026-12-02
+
+### Added
+
+- Timer bypass menu (AdBlock & Extensions / Settings): three modes (Virtual Clock 50×, Aggressive Resolver, Both) to speed up countdowns on download pages, with an optional auto-tap of the Get Link button (off by default).
+
+## Earlier releases
+
+Releases before 1.0.75 are listed on the [releases page](https://github.com/bangmujer/misterdownloadmanager-ios/releases) with their versioned tags.

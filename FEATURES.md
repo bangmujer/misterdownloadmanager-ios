@@ -1,0 +1,119 @@
+# Features
+
+Detailed reference for Mister Download Manager. Features marked **experimental** or **beta** are implemented but have known limits or are unverified on device; see [LIMITATIONS.md](LIMITATIONS.md) for the full list.
+
+## Download Manager (stable)
+
+- Segmented HTTP/HTTPS downloads: up to 60 connections per file, up to 5 files at once, resume from bytes already on disk, per-segment progress, speed limiting, automatic retry of dropped connections.
+- Smart filenames: the server's declared filename (`Content-Disposition`, including presigned/CDN URLs) wins over opaque URL IDs; token suffixes after the extension are stripped.
+- Add URL with a probe (size, resume support, MIME type, filename), referer, and checksum verification (MD5 / SHA-1 / SHA-256).
+- Categories (Video, Music, Documents, Compressed, Programs, Images, Torrents, Other), search, queue / start-all / pause-all, and a scheduler window. The scheduler only gates downloads while the app is running — iOS cannot wake or shut down the phone.
+- ZIP extraction (paths are validated before writing). Downloaded files are visible in the Files app and can be shared, previewed, and renamed.
+- Download cache management: shows temp-data size and clears orphaned `.part`/segment files from deleted or finished downloads, while keeping resume data for queued, paused, and failed downloads.
+- Clipboard link detection (each link is offered once) and download notifications.
+- Active downloads show a Live Activity in the Dynamic Island and on the Lock Screen (progress, speed, paused state). Downloads run on a shared background URLSession, so the system keeps them going while the app is in the background.
+
+### Debrid (stable)
+
+Unrestricting with your own keys, kept in the device Keychain: Real-Debrid, AllDebrid, Premiumize, TorBox, Mega-Debrid.
+
+### Torrents (experimental)
+
+- Torrent metadata works: `.torrent` parsing, file list, trackers, peers.
+- Sequential single-file peer download is beta. No DHT, uTP, UPnP, and no background seeding.
+
+### YouTube (stable, with limits)
+
+- Paste a link in Tools → YouTube (or use the Browser media finder), pick a quality, download. Player requests use the visionOS client, with an iOS-client fallback.
+- Video + audio arrive as separate DASH tracks and are merged into one `.mp4` automatically (AVFoundation passthrough, no re-encoding). At equal resolution the H.264 row is offered first; VP9/AV1 rows are hidden because they cannot be muxed into MP4 or played by AVFoundation on iOS.
+- Rows are de-duplicated by resolution (one row per resolution, best variant first) and labelled with their codec. Files downloaded separately can be merged from the download detail screen.
+- Made-for-kids videos and some bot-gated videos can still fail; the app's own Web PO-token attestation does not complete on device (see [LIMITATIONS.md](LIMITATIONS.md)). Ciphered (signature-protected) formats are skipped by design.
+
+### MEGA (stable)
+
+- Public file and folder links are resolved and downloaded with on-the-fly AES-128-CTR decryption, in 1 MB ranged chunks with resume. Folder contents are listed with their paths.
+- Public links only (no account/login). A free-quota 509 stops a download with a clear message; the partial file stays for resume.
+
+### Terabox (partial)
+
+- Share links resolve in-app and the file list shows. Play streams the HLS playlist (`/share/streaming`, HMAC-signed, qualities 1080 → 720 → 480 → 360).
+- In the Browser tab, Terabox share pages play inline in the web view.
+- Direct download (Unduh) does not work: the download-sign endpoint (`/api/home/info`) answers with the Terabox homepage HTML even from a real phone. See [LIMITATIONS.md](LIMITATIONS.md).
+
+## Browser (stable)
+
+A WKWebView browser with a Safari-style floating glass navbar (back / address pill / tabs / ⋯ menu) over a Chrome-style tab system.
+
+- **Tabs:** unlimited tabs, live snapshot previews, favicons, search filter, tab overview grid, tab groups (name + colour + favicon collage), incognito tabs with a non-persistent data store, and inactive tabs (unused for 21+ days). Open tabs are restored after the app restarts — they reload fresh; back/forward history and private tabs are not restored.
+- **Start page:** search box with voice search (on-device recognition first, network fallback), QR scan and Paste Link, favourites grid, and a privacy card with factual stats. Google is the default search engine (DuckDuckGo, Bing, Yahoo, Ecosia, and Brave are available).
+- **Address pill:** shows just the host when idle and the full URL when tapped; page-load progress fills the pill itself. Tapping the pill opens the field with the whole URL selected. Typing shows matching suggestions from bookmarks and visited pages, including bare host names.
+- **Collapsing chrome:** scrolling down shrinks the bottom bar to a host pill; the floating DevTools and media buttons hide with it. Scrolling up (or tapping the pill) restores everything.
+- **Gestures, zoom, print:** edge swipe for back/forward, pull-to-refresh, long-press reload for a hard reload — each toggleable. Per-site zoom (50–200%) is remembered per host. Printing uses WKWebView's print formatter (AirPrint / Save as PDF).
+- **Per-site configuration:** a master switch plus User-Agent, Desktop mode, Images, and JavaScript overrides per host, with Reset. Compatibility mode strips AdBlock rules, userscripts, and the desktop user agent on DRM/video hosts so FairPlay keeps working.
+- **Keyboard shortcuts:** Cmd+T / R / L / F / D / W, Cmd+[ / ], zoom and print, from a hardware keyboard.
+- **Reader mode, translate, find in page, reading list:** clean article view with adjustable text size; in-place Google Translate (page text goes through Google's servers; reload restores the original); match count + next/previous; save pages for later.
+
+### AdBlock (stable)
+
+- Ghostery filter lists (EasyList + EasyPrivacy) converted to Apple's content-blocker format, plus custom URL filters and an allowlist, with a per-site shield in the address pill. The shield opens a site popup (title, URL, reload, share) with View cookies, Site configuration, and reader mode.
+- A built-in userscript hides sponsored posts in the web feeds of Facebook, Instagram, Threads, X, TikTok, YouTube (feed cards only — not in-player ads), and Reddit. It only hides page elements; no domains are blocked. Label wording changes, so hiding is best-effort.
+
+### Extensions (userscripts stable, built-ins beta)
+
+- Userscripts fully work: your own scripts can be created, edited, and deleted, imported from `.js` files (a `==UserScript==` block's `@name`, `@run-at`, and `@match`/`@include`/`@exclude` patterns are respected), or imported from My Files and from the Files share sheet.
+- Built-in extensions are still in beta: the built-ins (including Gallery Unlock, which opens the photo gallery instead of the camera on pick-file inputs) are locked to on/off only — they can never be edited, viewed, or deleted. Full Chrome extension APIs cannot run on iOS.
+
+### Timer Bypass (stable, with limits)
+
+- Menu in AdBlock & Extensions / Settings with three modes (Virtual Clock 50×, Aggressive Resolver, Both) to speed up countdowns on download pages. Flow: tap Download Now → the timer is skipped → tap the Get Link button that appears yourself; the auto-tap of Get Link is off by default and can be turned on.
+- Timers enforced server-side and human verification (e.g. Cloudflare) cannot be bypassed.
+
+### Download Capture and Media Finder (stable)
+
+- Attachment responses, common file extensions, and binary MIME types are intercepted straight into the download queue.
+- Pages are scanned automatically for playable video, audio, and images (toggleable in settings). The floating film button opens the results sheet: Facebook media (verified on device), Instagram and Threads media (not yet verified on device), unencrypted HLS, and DASH. Encrypted/DRM streams never appear and cannot be downloaded on iOS; signed CDN links expire quickly.
+- Picture-in-picture and background playback: on YouTube the PiP pill sits just below the player's gear icon; on other sites it floats at the video's corner. A real tap on the page is what WebKit accepts as the PiP gesture. Background playback is toggleable.
+
+### DevTools (stable)
+
+In-app DevTools (floating `</>` button) with four tabs: Console (page logs + JavaScript REPL), Elements (tap-to-inspect, computed style, full DOM), Network (navigation responses, live fetch/XHR, resource timing, headers, fetch/XHR bodies), and Storage (cookies, local/session storage, per-item delete). No JavaScript debugger, breakpoints, profiler, or device emulation — WKWebView does not expose those.
+
+### Forensics (stable, with limits)
+
+Record from the ⋯ menu while browsing; recordings are separated by host.
+
+- Logs every fetch/XHR (with the JS file and function that called it), every WebCrypto/CryptoJS HMAC (algorithm, key material when imported, the exact message signed), key imports and hashes; decodes JWTs; links a `sign` parameter to the HMAC that produced it; parses `.m3u8` playlists; diffs cookies, localStorage, and sessionStorage.
+- Tools: Copy as cURL, Export HAR, JS beautifier, API endpoint extractor (one tap to the API Tester), WebSocket frame logger, storage exporter, save any response body to Downloads, request intercept and modify (Burp-style rules for fetch/XHR), request breakpoints (auto-release after 60 s), secret scanner for downloaded JS, eval and WebAssembly detection, one-tap auto-decode, call graph, redirect and cookie chains, Service Worker and Cache snapshots, GraphQL detection and introspection, WASM exports/imports, waterfall timing, Postman and OpenAPI export, full fingerprint profile, DOM diff over time, WebRTC inspection, IndexedDB dump, JS source maps, security-sink scanner, replay with a different/no auth token, third-party tracker map, userscript generation, curl/PHP/Python replay-script generation, and a token generator with step-by-step recipes.
+- DRM logging: key systems, requested config, access grants, initData/pssh (system ID + KIDs), license requests, key status, HLS `#EXT-X-KEY` and DASH ContentProtection detection, ClearKey keys, license replay scripts, session bundles, and a one-page PDF DRM report. The content key itself never leaves the CDM, so it stays invisible by design.
+- Limits: only fetch/XHR can be intercepted (navigation, images, scripts, and WebSocket loads never pass through the hook); response substitution works for fetch only; a key that never passes through WebCrypto/CryptoJS (e.g. inside a WASM module) stays opaque; the license challenge is made by the CDM and cannot be rebuilt from scratch, so scripts replay the recorded challenge.
+
+### Web Source Download (stable)
+
+"Download Web Source" in the ⋯ menu saves the current page as a working offline copy — the live DOM as `index.html` plus every script, stylesheet, image, and font the page uses (including `url(...)` references inside CSS files), with all references rewritten to relative local paths — into a folder and a ZIP in Downloads. Limits: one page only (no crawling), at most 200 files / 100 MB total / 20 MB per file; video and audio are skipped; pages behind a login still need one.
+
+## AI Assistant (stable)
+
+- Providers: Gemini, ChatGPT, Claude, Balitech, and any OpenAI-compatible custom endpoint (base URL + key). Model lists are read from the provider's own API when available, with unlimited custom model IDs on top. Keys are entered in the app and stored only in the device Keychain — never in settings files. Cookie values are never sent to any AI model.
+- Ask AI about the open page, or chat in the AI tab with persisted sessions and projects, Markdown rendering, and per-message token usage when the provider reports it.
+- Attachments: photos, files, videos (key frames + a transcript of the first 90 seconds are analysed — no in-chat video playback; video understanding needs a provider that accepts image input, e.g. Gemini), and ZIP files (their text is extracted, capped per file and in total).
+- Agent mode (OpenAI-shaped providers): 26 sandbox-scoped tools — page info, downloads, storage, API logs, and more — with user confirmation before anything acts, and a hard cap of 5 rounds.
+- API Tester: inspect the app's own API traffic and re-send saved requests (secrets are redacted). Voice input uses iOS speech recognition.
+
+## My Files (stable)
+
+- A file browser limited to this app's own sandbox (Downloads / Documents / Library / Caches / tmp): folder navigation, sort, search, largest files, favourites, Get Info (size, dates, permissions, inode, SHA-256), and viewers/editors — syntax-coloured text, a plist editor that saves in the file's own binary/XML format, a paged hex viewer/editor, and a SQLite viewer with a SQL console, CSV export, and integrity-checked save-back.
+- Files can be duplicated, compressed to ZIP, moved (never overwriting), and imported.
+- Automatic backups before a delete or overwrite are off by default — deleting removes directly, and no backup folder is created. They can be turned back on from the Backups view, in which case deleted files can be restored from "Backups & Recently Deleted". Other apps' containers are not accessible from this sandbox, and nothing here attempts a sandbox escape.
+
+## Tools (stable)
+
+The Tools tab gathers the tools in one place, with search, sorting, and category filters: Video Grabber, Terabox, Add Torrent (beta), Debrid, Remote Control, API Tester, DevTools, Diagnostic Log, AdBlock & Extensions, Passwords, File Sharing, and Proxy & DNS. Each card opens only its own destination or settings section.
+
+- **Settings** is a searchable hub (Download, Debrid, Proxy & DNS, Appearance & Language, Remote Control, Browser, About), with a version pill, an identity card, and grouped sections.
+- **Wi-Fi file sharing:** share the Downloads folder over the local network with a QR code, using the same pairing token as Remote Control (401 without it). Foreground only, same Wi-Fi, no resume.
+- **Remote control (LAN):** plain HTTP on trusted Wi-Fi with a pairing token, while the app is in the foreground.
+- **Music & video player:** a Spotify-style music library that follows the app's theme. It lists every downloaded song and video, found by an automatic scan of the Downloads folder (newest first; rescans when a download finishes, on pull-to-refresh, and from the rescan button — no manual importing). Each row shows its own artwork (the file's embedded cover for audio, the first frame for a video). A mini player bar sits above the tab bar; the full now-playing sheet has a seek bar, shuffle, previous, play, next, repeat (off/all/one), and the queue. Audio keeps playing in the background (the app declares the audio background mode). Tapping a video opens it in the native Apple player (system controls, AirPlay, picture-in-picture). A Play button also appears in a completed download's detail view. Playable formats: audio MP3/M4A/AAC/FLAC/WAV, video MP4/MOV/M4V (AV1/VP9/WebM/MKV are not decodable by AVFoundation on iOS).
+- **Password manager:** saved logins with autofill (Face ID required). Login metadata stays on the device; passwords live only in the Keychain. End-to-end autofill behaviour on device is still unverified — see [LIMITATIONS.md](LIMITATIONS.md).
+- **Privacy:** Enhanced Tracking Protection levels (Off / Standard / Strict), per-site exceptions, HTTPS-Only mode (local/LAN hosts are exempt), incognito tabs. DNS over HTTPS cannot be forced onto WKWebView from inside an app.
+
+Themes are System, Premium Dark, and Premium Light; the browser chrome icons follow the theme instead of staying one fixed colour. The interface language can be switched without restarting (English, Indonesian, Arabic, French, German, Japanese).
