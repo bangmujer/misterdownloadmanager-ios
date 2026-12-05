@@ -1342,6 +1342,9 @@ final class BrowserSession: ObservableObject {
     // the browser view itself.
     var onLoginMessage: ((UUID, [String: Any]) -> Void)?
     var onBlockStatsMessage: ((UUID, [String: Any]) -> Void)?
+    // Terabox share button (in-page): the share URL it posts, delivered
+    // to the browser view so the Terabox downloader opens prefilled.
+    var onTeraboxShare: ((String) -> Void)?
     @Published var pendingSavePrompt: SaveLoginPrompt?
     @Published var autofillOffer: AutofillOffer?
     /// True after the user fills from, or dismisses, the autofill offer
@@ -2630,6 +2633,8 @@ final class BrowserSession: ObservableObject {
   var DRAWER_PAD = 'data-mdm-drawer-pad';
   var DRAWER_PAD_TARGET = 'data-mdm-pad-target';
   var ORIG_PAD_BOTTOM = 'data-mdm-orig-pad-bottom';
+  var SHEET_STRETCHED = 'data-mdm-sheet';
+  var GLASS_STYLE_ID = 'mdm-glass-dialog';
   var lastScrollAt = 0;
   var lastPostedClearance = null;
   var noBarPosted = false;
@@ -2806,10 +2811,13 @@ final class BrowserSession: ObservableObject {
   // diangkat: lift mendorongnya ke tengah layar dan menutupi konten
   // halaman (dialog Summary run GitHub keangkat 158px). Isi bawahnya
   // diangkat lewat padding seperti drawer (padDrawer), bukan lift.
+  // v1.1.12: lembar yang sudah direntangkan ke 92vh tetap dihitung
+  // docked (atribut data-mdm-sheet + batas tinggi naik ke 96% vh).
   function isDockedSheet(el, z) {
     if (!(el instanceof HTMLElement)) return false;
     var cs = window.getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    if (el.getAttribute && el.getAttribute(SHEET_STRETCHED) === '1') return true;
     var tag = (el.tagName || '').toUpperCase();
     var role = (el.getAttribute && (el.getAttribute('role') || '').toLowerCase()) || '';
     var isDialog = tag === 'DIALOG' || role === 'dialog' || role === 'alertdialog' || (el.getAttribute && el.getAttribute('aria-modal') === 'true');
@@ -2817,9 +2825,53 @@ final class BrowserSession: ObservableObject {
     var vh = window.innerHeight;
     var vw = window.innerWidth;
     var r = cssRect(el, z);
-    if (r.height < 80 || r.height >= vh * 0.9 || r.width < 40) return false;
+    if (r.height < 80 || r.height >= vh * 0.96 || r.width < 40) return false;
     if (r.bottom < vh - 8) return false;
     return true;
+  }
+  // v1.1.12: dialog Summary GitHub dibuat lebih tinggi (92vh) + Liquid
+  // Glass. Hanya dialog Overlay GitHub yang disentuh; lembar situs lain
+  // tetap seperti semula. Tanpa backslash/regex (aturan literal Swift).
+  function isGitHubDialog(el) {
+    var h = '';
+    try { h = location.hostname || ''; } catch (e) {}
+    if (!(h === 'github.com' || h.slice(-11) === '.github.com')) return false;
+    var cn = (typeof el.className === 'string') ? el.className : '';
+    return cn.indexOf('Overlay') !== -1 || (el.tagName || '').toUpperCase() === 'DIALOG';
+  }
+  function stretchDockedSheet(el) {
+    if (!isGitHubDialog(el)) return false;
+    try {
+      el.style.setProperty('height', '92vh', 'important');
+      el.style.setProperty('max-height', '92vh', 'important');
+      el.setAttribute(SHEET_STRETCHED, '1');
+      return true;
+    } catch (e) { return false; }
+  }
+  // v1.1.12: Liquid Glass iOS 26 untuk dialog Overlay GitHub - kaca
+  // buram (latar tembus + blur + saturasi), sudut atas membulat, garis
+  // tepi terang. Terang/gelap ikut data-color-mode GitHub (auto ikut
+  // sistem). Dipasang sekali; apply() memanggilnya tiap pass.
+  function installGlassDialogStyle() {
+    try {
+      if (document.getElementById(GLASS_STYLE_ID)) return;
+      var h = '';
+      try { h = location.hostname || ''; } catch (e) {}
+      if (!(h === 'github.com' || h.slice(-11) === '.github.com')) return;
+      var dark = false;
+      try {
+        var mode = document.documentElement.getAttribute('data-color-mode') || '';
+        if (mode === 'dark') dark = true;
+        else if (mode === 'light') dark = false;
+        else dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      } catch (e) {}
+      var bg = dark ? 'rgba(13, 17, 23, 0.68)' : 'rgba(255, 255, 255, 0.72)';
+      var bd = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.55)';
+      var st = document.createElement('style');
+      st.id = GLASS_STYLE_ID;
+      st.textContent = '.Overlay { background: ' + bg + ' !important; backdrop-filter: blur(24px) saturate(1.6) !important; -webkit-backdrop-filter: blur(24px) saturate(1.6) !important; border: 1px solid ' + bd + ' !important; border-radius: 24px 24px 0 0 !important; box-shadow: 0 -8px 40px rgba(0, 0, 0, 0.18) !important; } .Overlay-body { background: transparent !important; }';
+      (document.head || document.documentElement).appendChild(st);
+    } catch (e) {}
   }
   function isOccludedDialog(el, px, z) {
     if (!(el instanceof HTMLElement)) return false;
@@ -3445,6 +3497,7 @@ final class BrowserSession: ObservableObject {
     return false;
   }
   function apply() {
+    installGlassDialogStyle();
     var px = window.__mdmChromeBottom || 0;
     var z = zoom();
     var vh = window.innerHeight;
@@ -3491,7 +3544,7 @@ final class BrowserSession: ObservableObject {
       var pd = paddedDrawers[d];
       var dcs = window.getComputedStyle(pd);
       if (pd.isConnected && dcs.display !== 'none' && dcs.visibility !== 'hidden' && (isDrawerPanelGeometry(pd, z) || isDockedSheet(pd, z))) {
-        padDrawer(pd, px, z); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
+        padDrawer(pd, px, z); stretchDockedSheet(pd); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
       }
       else if (voteToRelease(pd)) { restoreDrawerPad(pd); log('unpad drawer ' + describe(pd)); }
       else { keptDrawers.push(pd); }
@@ -3510,7 +3563,7 @@ final class BrowserSession: ObservableObject {
         var drawer = drawerFromHit(hit, px, z);
         if (drawer && paddedDrawers.indexOf(drawer) === -1) { paddedDrawers.push(drawer); var padAmt = padDrawer(drawer, px, z); log('padDrawer ' + describe(drawer) + ' px=' + px + ' pad=' + padAmt); }
         var sheet = sheetFromHit(hit, px, z);
-        if (sheet && paddedDrawers.indexOf(sheet) === -1) { var padAmt2 = padDrawer(sheet, px, z); if (padAmt2 > 0) { paddedDrawers.push(sheet); log('padSheet ' + describe(sheet) + ' px=' + px + ' pad=' + padAmt2); } }
+        if (sheet && paddedDrawers.indexOf(sheet) === -1) { var padAmt2 = padDrawer(sheet, px, z); if (padAmt2 > 0) { stretchDockedSheet(sheet); paddedDrawers.push(sheet); log('padSheet ' + describe(sheet) + ' px=' + px + ' pad=' + padAmt2); } }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
@@ -4211,8 +4264,26 @@ final class BrowserSession: ObservableObject {
               if (kids[k] !== el && kids[k].style.display !== 'none' && hasAppNag(kids[k])) { childNag = true; break; }
             }
             if (childNag) continue;
-            if (inDialog(el)) continue;
-            hideEl(el);
+            // v1.1.12: sembunyikan seluruh bar banner, bukan cuma teksnya
+            // (teks hilang tapi bar + tombol Unduh tertinggal sebagai
+            // kotak kosong). Naik <=2 level selama teks induk <120 dan
+            // tidak berisi video/form/input; berhenti di wadah video.
+            var bar = el;
+            for (var up = 0; up < 2; up++) {
+              var p = bar.parentElement;
+              if (!p || p === document.body || p === document.documentElement) break;
+              if (textOf(p).trim().length > 120) break;
+              if (p.querySelector('video, form, input')) break;
+              if (p.querySelector('[class*="video"], [class*="player"]')) break;
+              var pid = (p.id || '').toLowerCase();
+              if (pid === 'app' || pid === 'root' || pid === '__next' || pid === '__nuxt' || pid === 'main') break;
+              if (hasVideoExt(textOf(p))) break;
+              var pcn = (typeof p.className === 'string' ? p.className : '').toLowerCase();
+              if (pcn.indexOf('video') >= 0 || pcn.indexOf('player') >= 0) break;
+              bar = p;
+            }
+            if (inDialog(bar)) continue;
+            hideEl(bar);
           }
           var bars = document.querySelectorAll('div, section');
           for (var b = 0; b < bars.length; b++) {
@@ -4341,7 +4412,7 @@ final class BrowserSession: ObservableObject {
       // "header-*" (header GitHub hilang), [class*="ading-"] cocok dengan
       // "leading-*" Tailwind (nav + konten Vidio hilang), [class*="recommend"]
       // cocok dengan section "Recommended" yang sah. (v1.1.1)
-      var TB_AD_SELECTORS = '[class*="ading-"], [class*="ader-"], [class*="recommend"]';
+      var TB_AD_SELECTORS = '[class*="ading-"], [class*="ader-"], [class*="recommend"], [class*="btns-box"]';
       var PROMO_PHRASES = ['Bagikan dan dapatkan banyak uang', 'Premium Exclusive 50% OFF', 'Premium 50% OFF', 'Analisis Cerdas AI', 'Harap simpan terlebih dahulu, lalu putar video lengkapnya.', 'Pindai kode QR dengan ponsel Anda untuk melihat', 'Klien PC', 'Rekomendasi', 'Recommended', 'Recommended for you', 'You may also like', 'You might also like', 'Yang mungkin Anda suka', 'Video terkait', 'Related videos', 'Related articles', 'Artikel terkait', 'Lihat juga'];
       var MODAL_PHRASES = ['Unduh TeraBox', 'Download TeraBox', 'Buka App', 'Premium', 'Unggah', 'upload', 'Get the App', 'Open in App', 'Download the App', 'Install the App', 'Download Our App', 'Install Our App', 'Unduh Aplikasi', 'Install Aplikasi', 'Buka di Aplikasi', 'Berlangganan'];
       function inDialog(el) {
@@ -4375,12 +4446,42 @@ final class BrowserSession: ObservableObject {
         // tampil:none padahal isinya sudah ter-render).
         var eid = (el.id || '').toLowerCase();
         if (eid === 'app' || eid === 'root' || eid === '__next' || eid === '__nuxt' || eid === 'main') return;
+        // v1.1.12: elemen injeksi MDM sendiri (tombol share, video
+        // injeksi) tidak boleh disembunyikan oleh sweep halaman.
+        if ((el.id || '').indexOf('mdm-') === 0) return;
+        // v1.1.12: anak langsung wadah root aplikasi tidak boleh
+        // disembunyikan. Diagnosa HP #2: anak #app (DIV tanpa class)
+        // display:none sehingga halaman video Terabox putih padahal
+        // isinya sudah ter-render (837 karakter + wadah video).
+        try {
+          var par = el.parentElement;
+          if (par) { var pid2 = (par.id || '').toLowerCase(); if (pid2 === 'app' || pid2 === 'root' || pid2 === '__next' || pid2 === '__nuxt' || pid2 === 'main') return; }
+        } catch (eP) {}
+        // Pengaman video (v1.1.12): wadah pemutar video tidak boleh
+        // disembunyikan. Di halaman video Terabox, sweep bisa jalan
+        // sebelum React me-mount <video>, lalu walk-up promo mencapai
+        // wadah tampilan video selagi teksnya masih sedikit dan halaman
+        // jadi kosong. hideEl satu-satunya pintu sembunyi, jadi semua
+        // jalur (selector, promo, modal, nag) terlindungi di sini.
+        try {
+          if (el.querySelector && el.querySelector('video')) return;
+          if (el.querySelector && el.querySelector('[class*="video"], [class*="player"], [id*="video"], [id*="player"]')) return;
+          var ecn = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+          var eid2 = (el.id || '').toLowerCase();
+          if (ecn.indexOf('video') >= 0 || ecn.indexOf('player') >= 0 || eid2.indexOf('video') >= 0 || eid2.indexOf('player') >= 0) return;
+          if (el.querySelector && el.querySelector('a[href*="surl="]')) return;
+          if (hasVideoExt(textOf(el))) return;
+        } catch (eV) {}
         try { if (textOf(el).trim().length > 500) return; } catch (eT) {}
         el.style.display = 'none';
       }
       function hasVideoExt(t) { var x = (t || '').trim().toLowerCase(); return x.indexOf('.mp4') >= 0 || x.indexOf('.mov') >= 0 || x.indexOf('.mkv') >= 0 || x.indexOf('.avi') >= 0 || x.indexOf('.m4v') >= 0 || x.indexOf('.webm') >= 0; }
       function isGuardedAncestor(el) {
         if (el.querySelector('video')) return true;
+        if (el.querySelector('[class*="video"], [class*="player"], [id*="video"], [id*="player"]')) return true;
+        var gcn = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+        var gid = (el.id || '').toLowerCase();
+        if (gcn.indexOf('video') >= 0 || gcn.indexOf('player') >= 0 || gid.indexOf('video') >= 0 || gid.indexOf('player') >= 0) return true;
         if (el.querySelector('a[href*="surl="]')) return true;
         if (hasVideoExt(textOf(el))) return true;
         var btns = el.querySelectorAll('button, a');
@@ -4530,10 +4631,41 @@ final class BrowserSession: ObservableObject {
         genericDone = box;
         injectGenericVideo(box, urls, 0);
       }
+      // v1.1.12: tombol share ke downloader Terabox. Muncul di halaman
+      // share (URL bersurl atau /s/), kanan-atas di bawah pil alamat
+      // (bukan bawah, supaya script lift tidak mengangkatnya). Ketuk ->
+      // URL halaman dikirim ke native (mdmTeraboxShare) -> downloader
+      // Terabox terbuka dengan link sudah terisi.
+      function isSharePage() {
+        if (!isTerabox) return false;
+        var u = location.href || '';
+        return u.indexOf('surl=') >= 0 || u.indexOf('/s/') >= 0;
+      }
+      function ensureShareButton() {
+        try {
+          var btn = document.getElementById('mdm-tb-share');
+          if (!isSharePage()) { if (btn && btn.parentNode) btn.parentNode.removeChild(btn); return; }
+          if (btn) return;
+          btn = document.createElement('button');
+          btn.id = 'mdm-tb-share';
+          btn.type = 'button';
+          btn.textContent = 'Unduh di MDM';
+          btn.style.cssText = 'position:fixed;top:76px;right:12px;z-index:2147483647;padding:10px 14px;border-radius:20px;border:1px solid rgba(255,255,255,0.6);background:rgba(255,255,255,0.85);color:#0b5cff;font-size:14px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,0.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);cursor:pointer;';
+          btn.addEventListener('click', function() {
+            try {
+              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mdmTeraboxShare) {
+                window.webkit.messageHandlers.mdmTeraboxShare.postMessage({ url: location.href });
+              }
+            } catch (e) {}
+          });
+          (document.body || document.documentElement).appendChild(btn);
+        } catch (e) {}
+      }
       function sweepLight() { sweepNags(); }
       function sweepFull() {
         sweepNags();
         sweepClean();
+        ensureShareButton();
         tryInjectGeneric();
         if (current) {
           var head = String(current.file.server_filename || '').substring(0, 24);
@@ -5180,6 +5312,9 @@ struct BrowserWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "mdmLiftGeometry")
         // Block stats: failed tracker/ad loads reported by the page.
         config.userContentController.add(context.coordinator, name: "mdmBlockStats")
+        // Terabox share: the in-page share button posts the share URL so
+        // the native Terabox downloader opens prefilled.
+        config.userContentController.add(context.coordinator, name: "mdmTeraboxShare")
         config.userContentController.addUserScript(WKUserScript(
             source: PasswordStore.detectionScript,
             injectionTime: .atDocumentEnd,
@@ -5738,6 +5873,12 @@ struct BrowserWebView: UIViewRepresentable {
             if message.name == "mdmLiveMedia" {
                 guard let body = message.body as? [String: Any] else { return }
                 session.onLiveMediaMessage(tabID: tabID, body: body)
+                return
+            }
+            if message.name == "mdmTeraboxShare" {
+                guard let body = message.body as? [String: Any],
+                      let url = body["url"] as? String, !url.isEmpty else { return }
+                Task { @MainActor in session.onTeraboxShare?(url) }
                 return
             }
             guard message.name == "mdmDevTools",
@@ -6397,6 +6538,10 @@ struct BrowserView: View {
                 guard let store else { return }
                 let added = store.addReadingList(title: title.isEmpty ? url : title, urlString: url)
                 capturedNotice = added ? "Ditambahkan ke daftar bacaan." : "Sudah ada di daftar bacaan."
+            }
+            session.onTeraboxShare = { url in
+                teraboxPrefillURL = url
+                showingTerabox = true
             }
             session.applyRulesAndScripts(settings: store.browserSettings)
             session.applyMediaPlaybackSettings(store.browserSettings)
