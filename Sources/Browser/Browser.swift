@@ -4555,6 +4555,47 @@ final class BrowserSession: ObservableObject {
           }
         } catch (e) {}
       }
+      // Lipat ruang kosong (v1.1.14, semua web): wadah tinggi yang
+      // benar-benar kosong (tanpa teks terlihat, tanpa media/kontrol/
+      // tautan) menahan tinggi halaman - biasanya slot iklan yang
+      // gagal muat - sehingga footer (mis. COMPANY di MediaFire)
+      // terdorong jauh ke bawah. Dilipat hanya setelah terlihat
+      // kosong 2 sweep berturut-turut (konten telat ~1 detik aman).
+      function collapseEmptyGaps() {
+        try {
+          var els = document.querySelectorAll('div, section, article, aside');
+          for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (!el.isConnected || el.style.display === 'none') continue;
+            var tag = (el.tagName || '').toUpperCase();
+            if (tag === 'MAIN' || tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') continue;
+            var eid = (el.id || '').toLowerCase();
+            if (eid === 'app' || eid === 'root' || eid === '__next' || eid === '__nuxt' || eid === 'main') continue;
+            if ((el.id || '').indexOf('mdm-') === 0) continue;
+            try {
+              var par = el.parentElement;
+              if (par) { var pid = (par.id || '').toLowerCase(); if (pid === 'app' || pid === 'root' || pid === '__next' || pid === '__nuxt' || pid === 'main') continue; }
+            } catch (eP) {}
+            var r = el.getBoundingClientRect();
+            if (r.height < 200 || r.width < 200) continue;
+            var t = textOf(el).trim();
+            if (t.length > 0) continue;
+            if (el.querySelector('img, video, iframe, input, button, select, textarea, a[href], canvas')) continue;
+            var ecn = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+            if (ecn.indexOf('video') >= 0 || ecn.indexOf('player') >= 0) continue;
+            var svgs = el.querySelectorAll('svg');
+            var bigSvg = false;
+            for (var s = 0; s < svgs.length; s++) { try { if (svgs[s].getBoundingClientRect().height > 50) { bigSvg = true; break; } } catch (eS) {} }
+            if (bigSvg) continue;
+            if (el.getAttribute('data-mdm-empty') === '1') {
+              el.style.display = 'none';
+              el.removeAttribute('data-mdm-empty');
+            } else {
+              el.setAttribute('data-mdm-empty', '1');
+            }
+          }
+        } catch (e) {}
+      }
       var AD_URL_PARTS = ['doubleclick', 'googlesyndication', 'taboola', 'outbrain', 'adnxs', 'criteo', 'adsrvr', 'moatads', 'scorecardresearch', 'amazon-adsystem'];
       var genericDone = null;
       function isDigits(s) { if (!s || s.length === 0 || s.length > 3) return false; for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); if (c < 48 || c > 57) return false; } return true; }
@@ -4676,6 +4717,7 @@ final class BrowserSession: ObservableObject {
       function sweepFull() {
         sweepNags();
         sweepClean();
+        collapseEmptyGaps();
         ensureShareButton();
         tryInjectGeneric();
         if (current) {
