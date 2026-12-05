@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.1.5 — Drawer bisa di-scroll sampai bawah"
+name: "MDM iOS IPA v1.1.6 — Chrome bawah ala Safari"
 
 on:
   workflow_dispatch:
