@@ -96,9 +96,35 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
   curl -L -o misterdownloadmanager-unsigned.ipa https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa
   ```
 
-- **macOS** — [MisterDownloadManager.dmg](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg) (Universal, Apple Silicon + Intel; open the DMG and drag the app to Applications)
+- **macOS** — [MisterDownloadManager.dmg](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg) (Universal, Apple Silicon + Intel)
 
-The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required. The DMG is unsigned; on macOS Tahoe (26), after copying the app to Applications, run `xattr -cr /Applications/Mister\ Download\ Manager.app` in Terminal once before the first launch (Gatekeeper no longer accepts right-click → Open for unsigned apps); on older macOS, right-click the app and choose Open. Versioned releases (`v1.x.x`) and the rolling `latest` release are published for every green push to `main`. The installed version is shown in Settings → About.
+  ```sh
+  curl -L -o MisterDownloadManager.dmg https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg
+  ```
+
+### Installing on macOS (including Hackintosh)
+
+1. Open the downloaded DMG and drag **Mister Download Manager** into **Applications**. (Don't run it from inside the DMG.)
+2. First launch — the app is unsigned, so Gatekeeper steps in:
+   - **macOS Tahoe (26):** in Terminal, run once:
+     ```sh
+     xattr -cr /Applications/Mister\ Download\ Manager.app
+     ```
+     Then double-click the app in Applications. (Right-click → Open no longer bypasses Gatekeeper for unsigned apps on Tahoe.)
+   - **Older macOS:** right-click the app and choose **Open**, then click **Open** in the dialog.
+3. No Apple ID, App Store, or paid developer account is needed.
+
+**Troubleshooting**
+
+- `xattr: No such file` — the app isn't in Applications yet. Copy it there first (step 1), then run the command.
+- `The application "Mister Download Manager" can't be opened` on DMG **v1.1.15 / v1.1.16** — those builds shipped the app binary without the executable bit. Fix the installed copy with:
+  ```sh
+  chmod +x /Applications/"Mister Download Manager.app"/Contents/MacOS/"Mister Download Manager"
+  ```
+  This is fixed in **v1.1.17** and later — just download the latest DMG.
+- **Hackintosh:** the same steps apply. The DMG is a Universal binary (Intel x86_64 included), so Intel Hackintoshes work — tested on a MacBookPro15,2 (Core i5-8365U) running macOS Tahoe 26.4.
+
+The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required. Versioned releases (`v1.x.x`) and the rolling `latest` release are published for every green push to `main`. The installed version is shown in Settings → About.
 
 ## Build from Source
 
