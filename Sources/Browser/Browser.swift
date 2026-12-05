@@ -6966,6 +6966,97 @@ struct BrowserView: View {
         }
     }
 
+    // Session wiring, extracted from body (v1.1.18): assigning the
+    // session callbacks and applying settings is a plain method so
+    // the .onAppear closure in body stays one line — the giant
+    // closure was part of why the compiler could not type-check body.
+    private func configureSession(geo: GeometryProxy) {
+        // The AI agent tools reach the live tabs through the store.
+        store.browserSession = session
+        // Chrome clearance for scroll + bottom-bar lift, from the
+        // measured stack height (see refreshBottomInset).
+        bottomSafeInset = geo.safeAreaInsets.bottom
+        refreshBottomInset()
+        session.onDownloadCaptured = { url, suggestedName in
+            let item = store.addItem(urlString: url.absoluteString, fileName: suggestedName)
+            capturedNotice = item == nil ? "Link captured, but the URL was rejected." : "Download added: \(item?.fileName ?? url.lastPathComponent)"
+        }
+        session.onMediaFound = { urls in
+            showingMedia = urls.isEmpty ? false : true
+            if urls.isEmpty { capturedNotice = "No playable media found on this page." }
+        }
+        session.onSourceDownloadStarted = { showingSourceDownload = true }
+        session.onDevToolsMessage = { [weak session] tabID, body in
+            guard let session else { return }
+            DevToolsRouter.handle(session: session, tabID: tabID, body: body)
+        }
+        session.onLoginMessage = { [weak session, weak store] tabID, body in
+            guard let session, let store else { return }
+            // Only the selected tab may prompt or offer; background
+            // tabs stay silent.
+            guard tabID == session.selectedID else { return }
+            guard let type = body["type"] as? String,
+                  let rawHost = body["host"] as? String, !rawHost.isEmpty else { return }
+            let host = PasswordStore.normalizeHost(rawHost)
+            if type == "detected" {
+                guard !session.autofillSilenced else { return }
+                let matches = store.passwords.logins(forHost: host)
+                guard !matches.isEmpty else { return }
+                guard PasswordStore.hostMatches(page: PasswordStore.normalizeHost(session.selectedTab?.host ?? ""), saved: host) else { return }
+                session.autofillOffer = AutofillOffer(host: host, logins: matches)
+                return
+            }
+            guard type == "submitted",
+                  let username = body["username"] as? String,
+                  let password = body["password"] as? String, !password.isEmpty else { return }
+            // The form was submitted: the fill suggestion has done
+            // its job (or the user typed by hand). Drop it so it
+            // never sits on top of the logged-in page.
+            session.autofillOffer = nil
+            let key = "\(host)\n\(username)\n\(password)"
+            guard !session.declinedSaveKeys.contains(key) else { return }
+            if let existing = store.passwords.logins.first(where: { PasswordStore.normalizeHost($0.host) == host && $0.username == username }),
+               store.passwords.password(for: existing) == password { return }
+            if let prompt = session.pendingSavePrompt,
+               prompt.host == host, prompt.username == username, prompt.password == password { return }
+            session.pendingSavePrompt = SaveLoginPrompt(host: host, username: username, password: password)
+        }
+        session.onBlockStatsMessage = { [weak session, weak store] tabID, body in
+            guard let session, let store else { return }
+            if session.tabs.first(where: { $0.id == tabID })?.isIncognito == true { return }
+            guard store.browserSettings.adBlockEnabled else { return }
+            guard let urlString = body["url"] as? String,
+                  let pageHost = body["page"] as? String, !pageHost.isEmpty,
+                  let url = URL(string: urlString) else { return }
+            store.blockStats.recordIfBlocked(pageHost: pageHost, url: url, settings: store.browserSettings)
+        }
+        session.onHistoryRecord = { [weak store] title, url in
+            store?.recordHistory(title: title, urlString: url)
+        }
+        session.onBookmarkAdd = { [weak store] url, title in
+            guard let store else { return }
+            guard !store.browserSettings.bookmarks.contains(where: { $0.urlString == url }) else {
+                capturedNotice = "Sudah ada di favorit."
+                return
+            }
+            store.browserSettings.bookmarks.append(BrowserBookmark(title: title.isEmpty ? url : title, urlString: url))
+            store.saveBrowserSettings()
+            capturedNotice = "Ditambah ke favorit."
+        }
+        session.onReadingListAdd = { [weak store] url, title in
+            guard let store else { return }
+            let added = store.addReadingList(title: title.isEmpty ? url : title, urlString: url)
+            capturedNotice = added ? "Ditambahkan ke daftar bacaan." : "Sudah ada di daftar bacaan."
+        }
+        session.onTeraboxShare = { url in
+            teraboxPrefillURL = url
+            showingTerabox = true
+        }
+        session.applyRulesAndScripts(settings: store.browserSettings)
+        session.applyMediaPlaybackSettings(store.browserSettings)
+        if let tab = session.selectedTab { addressDraft = collapsedAddressText(for: tab.urlString) }
+    }
+
     var body: some View {
         // GeometryReader reads the REAL bottom safe-area inset (which
         // accounts for the tab bar) before anything ignores it, so the
@@ -6975,9 +7066,9 @@ struct BrowserView: View {
                 // macOS (Catalyst, v1.1.18): Safari-style desktop
                 // layout — sidebar + top toolbar + page. The iPhone
                 // floating bottom pill + ⋯ sheet stay iOS-only.
-                macSafariView
+                AnyView(macSafariView)
             } else {
-                iphoneBrowserView(bottomSafeInset: geo.safeAreaInsets.bottom)
+                AnyView(iphoneBrowserView(bottomSafeInset: geo.safeAreaInsets.bottom))
             }
         // The whole browser ignores the bottom safe area so the page
         // paints to the physical bottom edge with no white band; the
@@ -7002,92 +7093,7 @@ struct BrowserView: View {
                 }
             }
         }
-        .onAppear {
-            // The AI agent tools reach the live tabs through the store.
-            store.browserSession = session
-            // Chrome clearance for scroll + bottom-bar lift, from the
-            // measured stack height (see refreshBottomInset).
-            bottomSafeInset = geo.safeAreaInsets.bottom
-            refreshBottomInset()
-            session.onDownloadCaptured = { url, suggestedName in
-                let item = store.addItem(urlString: url.absoluteString, fileName: suggestedName)
-                capturedNotice = item == nil ? "Link captured, but the URL was rejected." : "Download added: \(item?.fileName ?? url.lastPathComponent)"
-            }
-            session.onMediaFound = { urls in
-                showingMedia = urls.isEmpty ? false : true
-                if urls.isEmpty { capturedNotice = "No playable media found on this page." }
-            }
-            session.onSourceDownloadStarted = { showingSourceDownload = true }
-            session.onDevToolsMessage = { [weak session] tabID, body in
-                guard let session else { return }
-                DevToolsRouter.handle(session: session, tabID: tabID, body: body)
-            }
-            session.onLoginMessage = { [weak session, weak store] tabID, body in
-                guard let session, let store else { return }
-                // Only the selected tab may prompt or offer; background
-                // tabs stay silent.
-                guard tabID == session.selectedID else { return }
-                guard let type = body["type"] as? String,
-                      let rawHost = body["host"] as? String, !rawHost.isEmpty else { return }
-                let host = PasswordStore.normalizeHost(rawHost)
-                if type == "detected" {
-                    guard !session.autofillSilenced else { return }
-                    let matches = store.passwords.logins(forHost: host)
-                    guard !matches.isEmpty else { return }
-                    guard PasswordStore.hostMatches(page: PasswordStore.normalizeHost(session.selectedTab?.host ?? ""), saved: host) else { return }
-                    session.autofillOffer = AutofillOffer(host: host, logins: matches)
-                    return
-                }
-                guard type == "submitted",
-                      let username = body["username"] as? String,
-                      let password = body["password"] as? String, !password.isEmpty else { return }
-                // The form was submitted: the fill suggestion has done
-                // its job (or the user typed by hand). Drop it so it
-                // never sits on top of the logged-in page.
-                session.autofillOffer = nil
-                let key = "\(host)\n\(username)\n\(password)"
-                guard !session.declinedSaveKeys.contains(key) else { return }
-                if let existing = store.passwords.logins.first(where: { PasswordStore.normalizeHost($0.host) == host && $0.username == username }),
-                   store.passwords.password(for: existing) == password { return }
-                if let prompt = session.pendingSavePrompt,
-                   prompt.host == host, prompt.username == username, prompt.password == password { return }
-                session.pendingSavePrompt = SaveLoginPrompt(host: host, username: username, password: password)
-            }
-            session.onBlockStatsMessage = { [weak session, weak store] tabID, body in
-                guard let session, let store else { return }
-                if session.tabs.first(where: { $0.id == tabID })?.isIncognito == true { return }
-                guard store.browserSettings.adBlockEnabled else { return }
-                guard let urlString = body["url"] as? String,
-                      let pageHost = body["page"] as? String, !pageHost.isEmpty,
-                      let url = URL(string: urlString) else { return }
-                store.blockStats.recordIfBlocked(pageHost: pageHost, url: url, settings: store.browserSettings)
-            }
-            session.onHistoryRecord = { [weak store] title, url in
-                store?.recordHistory(title: title, urlString: url)
-            }
-            session.onBookmarkAdd = { [weak store] url, title in
-                guard let store else { return }
-                guard !store.browserSettings.bookmarks.contains(where: { $0.urlString == url }) else {
-                    capturedNotice = "Sudah ada di favorit."
-                    return
-                }
-                store.browserSettings.bookmarks.append(BrowserBookmark(title: title.isEmpty ? url : title, urlString: url))
-                store.saveBrowserSettings()
-                capturedNotice = "Ditambah ke favorit."
-            }
-            session.onReadingListAdd = { [weak store] url, title in
-                guard let store else { return }
-                let added = store.addReadingList(title: title.isEmpty ? url : title, urlString: url)
-                capturedNotice = added ? "Ditambahkan ke daftar bacaan." : "Sudah ada di daftar bacaan."
-            }
-            session.onTeraboxShare = { url in
-                teraboxPrefillURL = url
-                showingTerabox = true
-            }
-            session.applyRulesAndScripts(settings: store.browserSettings)
-            session.applyMediaPlaybackSettings(store.browserSettings)
-            if let tab = session.selectedTab { addressDraft = collapsedAddressText(for: tab.urlString) }
-        }
+        .onAppear { configureSession(geo: geo) }
         .onReceive(store.$browserSettings.dropFirst()) { settings in
             store.saveBrowserSettings()
             if session.skipNextReload {
