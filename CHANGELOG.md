@@ -11,6 +11,7 @@ All notable changes to Mister Download Manager are documented here, grouped by v
 ### Fixed
 
 - The browser ⋯ menu can no longer get stuck open on Mac: on Catalyst it was a centered sheet with no swipe-to-dismiss. Its actions now live in toolbar buttons and a native Mac menu that closes on outside click.
+- Build failure in the first v1.1.18 push: the Swift compiler could not type-check the browser `body` once the Mac branch was added next to the iPhone layout ("try breaking up the expression into distinct sub-expressions"). The iPhone layout is now its own view, so the build compiles again.
 
 ## [1.1.17] - 2026-12-05
 
