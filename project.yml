@@ -25,6 +25,10 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Sources
+        excludes:
+          # README folder (v1.1.7) ikut jadi resource bundle dan
+          # tabrakan ke satu path — kecualikan dari build (run #404).
+          - "**/README.md"
       # Atribut Live Activity dipakai bersama widget extension: file ini
       # juga menjadi source target MDMLiveActivity (lihat bawah).
       - path: LiveActivity/DownloadActivityAttributes.swift
@@ -134,6 +138,10 @@ targets:
       - macCatalyst
     sources:
       - path: Sources
+        excludes:
+          # README folder (v1.1.7) ikut jadi resource bundle dan
+          # tabrakan ke satu path — kecualikan dari build (run #404).
+          - "**/README.md"
     resources:
       - path: Sources/Resources/Localizable.xcstrings
       - path: Sources/Resources/ghostery-rules-1.json
