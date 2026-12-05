@@ -1,4 +1,4 @@
-name: "MDM macOS DMG v1.1.10 — Catalyst Universal + UI Mac"
+name: "MDM macOS DMG v1.1.11 — Catalyst Universal + UI Mac"
 
 on:
   workflow_dispatch:
@@ -110,3 +110,13 @@ jobs:
             gh release create latest --title "Latest build" --notes "Rolling build from main." --prerelease
           fi
           gh release upload latest build/MisterDownloadManager.dmg --clobber
+          for TAG in "v$VERSION" latest; do
+            BODY=$(gh release view "$TAG" --json body -q .body)
+            case "$BODY" in
+              *"## Unduhan"*) ;;
+              *)
+                { printf '%s\n' "$BODY"; printf '\n## Unduhan\n\n- **iOS (iPhone / iPad)** — `misterdownloadmanager-unsigned.ipa`: install lewat AltStore / Sideloadly.\n- **macOS (Apple Silicon + Intel)** — `MisterDownloadManager.dmg`: Universal, buka DMG lalu seret aplikasinya ke Applications.\n'; } > /tmp/mdm-release-body.md
+                gh release edit "$TAG" --body-file /tmp/mdm-release-body.md
+                ;;
+            esac
+          done
