@@ -27,7 +27,7 @@ jobs:
         run: xcodegen generate
       - name: Build Mac Catalyst archive (arm64)
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac-arm64.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64
+          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac-arm64.xcarchive archive ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
       - name: Upload arm64 archive
         uses: actions/upload-artifact@v4
         with:
@@ -52,7 +52,7 @@ jobs:
         run: xcodegen generate
       - name: Build Mac Catalyst archive (Intel)
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac-intel.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=x86_64
+          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac-intel.xcarchive archive ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
       - name: Upload Intel archive
         uses: actions/upload-artifact@v4
         with:
@@ -83,7 +83,9 @@ jobs:
           echo "App: $APP_NAME"
           mkdir -p build/dmg
           cp -R "$ARM_APP" build/dmg/
-          lipo -create "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager" "$INTEL_APP/Contents/MacOS/Mister Download Manager" -output "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
+          lipo -thin arm64 "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager" -output /tmp/mdm-arm64
+lipo -thin x86_64 "$INTEL_APP/Contents/MacOS/Mister Download Manager" -output /tmp/mdm-x86_64
+lipo -create /tmp/mdm-arm64 /tmp/mdm-x86_64 -output "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
           lipo -info "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
           hdiutil create -volname "Mister Download Manager" -srcfolder build/dmg -ov -format UDZO build/MisterDownloadManager.dmg
           ls -lh build/
