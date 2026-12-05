@@ -35,7 +35,7 @@ It is a separate Swift implementation of the ideas behind [anefzaoui/misterdownl
 
 - WKWebView browser with unlimited tabs, tab groups, incognito tabs, tab overview with snapshots, and session restore
 - Safari-style collapsing address bar (host pill), search suggestions from bookmarks and history, and a start page with voice search, QR scan, and favourites
-- AdBlock with Ghostery filter lists (EasyList + EasyPrivacy) as content-blocker rules, custom URL filters, an allowlist, and a per-site shield. Large empty gaps left by failed ad slots are folded away on every site, so the content below them moves up.
+- AdBlock with Ghostery filter lists (EasyList + EasyPrivacy) as content-blocker rules, custom URL filters, an allowlist, and a per-site shield. Large empty gaps left by failed ad slots are folded away on every site, so the content below them moves up — including ad slots holding only an iframe and wrappers whose minimum height forces trailing space.
 - Userscripts (create, edit, delete, import from `.js`, with `==UserScript==` metadata) and built-in extensions (on/off only, beta)
 - Timer bypass for download-page countdowns (three modes); server-enforced timers and human verification cannot be bypassed
 - Download capture from pages, a media finder (video, audio, images; HLS and DASH), picture-in-picture and background playback
