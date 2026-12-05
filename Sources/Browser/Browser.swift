@@ -6198,6 +6198,355 @@ struct BrowserView: View {
         let action: () -> Void
     }
 
+    // MARK: macOS Safari-style browser (v1.1.18)
+    //
+    // On Mac (Catalyst) the browser uses a Safari-style desktop layout:
+    // sidebar (Start Page, tab groups, open tabs, saved lists) + top
+    // toolbar (back/forward, address field, share, new tab) + page.
+    // The iPhone floating bottom pill + ⋯ sheet stay iOS-only: on
+    // Catalyst a .sheet presents as a centered modal with no
+    // swipe-to-dismiss, which stranded the ⋯ menu open (22:32 report).
+    // The remaining ⋯ actions live in a native Menu (macMoreMenu),
+    // which dismisses on outside click like any Mac menu.
+
+    private enum MacSidebarPane { case main, bookmarks, readingList, history }
+
+    // macOS Safari layout state: sidebar visibility, sidebar pane,
+    // and the tab-group filter for the sidebar tab list.
+    @State private var macSidebarVisible = true
+    @State private var macSidebarPane: MacSidebarPane = .main
+    @State private var macGroupFilter: UUID? = nil
+
+    private var macSafariView: some View {
+        HStack(spacing: 0) {
+            if macSidebarVisible {
+                macSidebar
+                    .frame(width: 264)
+                Divider()
+            }
+            VStack(spacing: 0) {
+                macToolbar
+                if showingFind { findBar }
+                ZStack(alignment: .bottom) {
+                    macPageLayer
+                    VStack(spacing: 8) {
+                        if let prompt = session.pendingSavePrompt {
+                            saveLoginCard(prompt)
+                        } else if let offer = session.autofillOffer {
+                            autofillCard(offer)
+                        }
+                        if let tab = session.selectedTab, let code = tab.loadErrorCode {
+                            loadErrorSheet(tab: tab, code: code)
+                        }
+                    }
+                    .padding(.bottom, 10)
+                }
+                .overlay(alignment: .top) {
+                    if !addressSuggestions.isEmpty {
+                        addressSuggestionList
+                            .frame(maxWidth: 640)
+                            .padding(.top, 8)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The page layer shared by the Mac layout: web view, HTTP error
+    /// page, start page, and the load-error scrim. Same pieces as the
+    /// iPhone ZStack, without the bottom chrome.
+    private var macPageLayer: some View {
+        ZStack {
+            if let tab = session.selectedTab {
+                BrowserWebView(session: session, tabID: tab.id, settings: store.browserSettings, interfaceStyle: BrowserSession.webInterfaceStyle(for: store.settings.themeName))
+                    .id(tab.id)
+                    .background(GeometryReader { proxy in Color.clear.preference(key: WebViewFrameKey.self, value: proxy.frame(in: .global)) })
+            }
+            if let tab = session.selectedTab, let code = tab.httpErrorCode, tab.showsStartPage != true {
+                httpErrorView(tab: tab, code: code)
+            }
+            if session.selectedTab?.showsStartPage == true {
+                StartPageView(session: session, onOpenShield: { showingAdBlock = true })
+            }
+            if let tab = session.selectedTab, tab.loadErrorCode != nil {
+                Color.black.opacity(0.25)
+                    .ignoresSafeArea()
+                    .onTapGesture { session.clearLoadError(for: tab.id) }
+            }
+        }
+        .simultaneousGesture(TapGesture().onEnded {
+            addressFocused = false
+            findFocused = false
+        })
+    }
+
+    /// Safari-style top toolbar: sidebar toggle, back/forward, the
+    /// address field (the same addressPill as iOS, so shield, DRM,
+    /// progress, reload/stop, suggestions and context menu behave
+    /// identically), then share, new tab, media, DevTools, settings,
+    /// and the native more menu.
+    private var macToolbar: some View {
+        HStack(spacing: 8) {
+            Button { macSidebarVisible.toggle() } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            Button { session.goBack() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .disabled(session.selectedTab?.canGoBack != true)
+            .opacity(session.selectedTab?.canGoBack == true ? 1 : 0.4)
+            Button { session.goForward() } label: {
+                Image(systemName: "chevron.right")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .disabled(session.selectedTab?.canGoForward != true)
+            .opacity(session.selectedTab?.canGoForward == true ? 1 : 0.4)
+            addressPill
+            if store.browserSettings.mediaDetectionEnabled, !session.detectedMedia.isEmpty, session.selectedTab?.showsStartPage != true {
+                Button { showingMedia = true } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "film")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                        Text("\(session.detectedMedia.count)")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.red, in: Capsule())
+                            .offset(x: 4, y: -4)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+            }
+            if store.browserSettings.showDevToolsButton, session.selectedTab?.showsStartPage != true {
+                Button { showingDevTools = true } label: {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+            }
+            Button {
+                if let urlString = session.selectedTab?.urlString, let url = URL(string: urlString), url.scheme != nil {
+                    shareURLExternally(url)
+                }
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .disabled((session.selectedTab?.urlString ?? "").isEmpty)
+            .opacity((session.selectedTab?.urlString ?? "").isEmpty ? 0.4 : 1)
+            Button { session.newTab() } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            Button { showingSettingsSheet = true } label: {
+                Image(systemName: "gearshape")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            macMoreMenu
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial)
+    }
+
+    /// Native Mac menu for the ⋯ actions that have no toolbar button:
+    /// a real menu dismisses on outside click, unlike the iOS sheet.
+    private var macMoreMenu: some View {
+        let host = session.selectedTab?.host ?? ""
+        return Menu {
+            Button { toggleNightMode() } label: { Label(isNightMode ? "Mode Malam ✓" : "Mode Malam", systemImage: "moon") }
+            Button { toggleDesktopUA() } label: { Label(isDesktopUA ? "Mode Desktop ✓" : "Mode Desktop", systemImage: "desktopcomputer") }
+            Divider()
+            Button { adjustZoom(by: -0.1) } label: { Label("Perkecil tampilan", systemImage: "minus.magnifyingglass") }
+            Button { adjustZoom(by: 0.1) } label: { Label("Perbesar tampilan", systemImage: "plus.magnifyingglass") }
+            Button { resetZoom() } label: { Label("Reset zoom ke 100%", systemImage: "arrow.counterclockwise") }
+                .disabled(host.isEmpty || zoomScale(for: host) == 1.0)
+            Divider()
+            if !host.isEmpty {
+                Button { toggleFreezeTimer(for: host) } label: { Label("Freeze timer di situs ini", systemImage: "timer") }
+                Button { toggleCompatMode(for: host) } label: { Label("Mode kompatibilitas di situs ini", systemImage: "play.display") }
+            }
+            Button { session.printCurrentPage() } label: { Label("Cetak Halaman", systemImage: "printer") }
+                .disabled(session.selectedTab?.showsStartPage != false)
+            if store.browserSettings.pictureInPicture {
+                Button { enterPictureInPicture() } label: { Label("Picture in Picture", systemImage: "pip.enter") }
+            }
+            Divider()
+            Button { openReaderMode() } label: { Label("Mode Baca", systemImage: "book") }
+                .disabled(session.selectedTab?.showsStartPage != false)
+            Button { showingFind = true } label: { Label("Cari di halaman", systemImage: "magnifyingglass") }
+                .disabled(session.selectedTab?.showsStartPage != false)
+            Button { session.startSourceDownload() } label: { Label("Unduh Source Web", systemImage: "curlybraces") }
+                .disabled(session.selectedTab?.showsStartPage != false)
+            Button { showingForensics = true } label: { Label("Rekam Forensik", systemImage: "magnifyingglass.circle") }
+                .disabled(session.selectedTab?.showsStartPage != false)
+            Button { showingViewSource = true } label: { Label("Lihat Source", systemImage: "doc.text") }
+                .disabled(session.selectedTab?.showsStartPage != false)
+            Button { showingAdBlock = true } label: { Label("AdBlock & ekstensi", systemImage: "shield") }
+            Button { showingPasswords = true } label: { Label("Kata Sandi", systemImage: "key.fill") }
+            Button { showingClearData = true } label: { Label("Hapus Data…", systemImage: "trash") }
+            Divider()
+            Button {
+                teraboxPrefillURL = session.selectedTab?.urlString ?? ""
+                showingTerabox = true
+            } label: { Label("Terabox", systemImage: "icloud.and.arrow.down") }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.body.weight(.semibold))
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+    }
+
+    /// Safari-style sidebar: Start Page, tab groups, the open tabs
+    /// of the selected group (tap to switch, × to close), and the
+    /// saved lists. Tapping a saved row swaps the sidebar to that
+    /// list (same views as the iOS sheets, embedded).
+    private var macSidebar: some View {
+        Group {
+            switch macSidebarPane {
+            case .main:
+                List {
+                    Section {
+                        Button { openStartPageTab() } label: {
+                            Label("Start Page", systemImage: "star")
+                        }
+                    }
+                    Section("Tab Groups") {
+                        Button { macGroupFilter = nil } label: {
+                            HStack {
+                                Label("Semua Tab", systemImage: "square.on.square")
+                                Spacer()
+                                Text("\(session.tabs.count)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        ForEach(session.groups) { group in
+                            Button { macGroupFilter = (macGroupFilter == group.id ? nil : group.id) } label: {
+                                HStack {
+                                    Circle()
+                                        .fill(group.color)
+                                        .frame(width: 10, height: 10)
+                                    Text(group.name)
+                                    Spacer()
+                                    Text("\(group.tabIDs.count)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    Section("Tabs") {
+                        ForEach(filteredMacTabs) { tab in
+                            HStack(spacing: 8) {
+                                Button { session.selectedID = tab.id } label: {
+                                    HStack(spacing: 8) {
+                                        FaviconView(host: tab.host, size: 16)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(tab.displayTitle)
+                                                .font(.subheadline)
+                                                .lineLimit(1)
+                                            Text(tab.host.isEmpty ? "Tab Baru" : tab.host)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Button { session.closeTab(tab.id) } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                            }
+                            .listRowBackground(session.selectedID == tab.id ? Color.accentColor.opacity(0.15) : Color.clear)
+                        }
+                        Button { session.newTab() } label: { Label("Tab Baru", systemImage: "plus") }
+                    }
+                    Section("Saved") {
+                        Button { macSidebarPane = .bookmarks } label: { Label("Bookmark", systemImage: "bookmark") }
+                        Button { macSidebarPane = .readingList } label: { Label("Daftar Bacaan", systemImage: "list.bullet") }
+                        Button { macSidebarPane = .history } label: { Label("Riwayat", systemImage: "clock") }
+                    }
+                }
+                .listStyle(.sidebar)
+            case .bookmarks:
+                VStack(spacing: 0) {
+                    macSidebarBackButton
+                    BookmarksView(session: session)
+                }
+            case .readingList:
+                VStack(spacing: 0) {
+                    macSidebarBackButton
+                    ReadingListView(session: session)
+                }
+            case .history:
+                VStack(spacing: 0) {
+                    macSidebarBackButton
+                    HistoryView(session: session)
+                }
+            }
+        }
+    }
+
+    private var macSidebarBackButton: some View {
+        HStack {
+            Button { macSidebarPane = .main } label: {
+                Label("Sidebar", systemImage: "chevron.left")
+            }
+            .buttonStyle(.plain)
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    /// Open tabs visible in the sidebar: the selected group's tabs,
+    /// or all tabs when no group is selected.
+    private var filteredMacTabs: [BrowserTabState] {
+        guard let filter = macGroupFilter else { return session.tabs }
+        return session.tabs.filter { $0.groupID == filter }
+    }
+
+    /// Select the start-page tab if one is open, else open a new tab.
+    private func openStartPageTab() {
+        if let start = session.tabs.first(where: { $0.showsStartPage }) {
+            session.selectedID = start.id
+        } else {
+            session.newTab()
+        }
+    }
+
     private var menuSheet: some View {
         VStack(spacing: 0) {
             TabView(selection: $menuPage) {
@@ -6501,6 +6850,12 @@ struct BrowserView: View {
         // accounts for the tab bar) before anything ignores it, so the
         // navbar can be lifted exactly above the tab bar.
         GeometryReader { geo in
+            if MacSupport.isMac {
+                // macOS (Catalyst, v1.1.18): Safari-style desktop
+                // layout — sidebar + top toolbar + page. The iPhone
+                // floating bottom pill + ⋯ sheet stay iOS-only.
+                macSafariView
+            } else {
             ZStack(alignment: .bottom) {
                 Color.clear.ignoresSafeArea()
             ZStack {
@@ -6613,6 +6968,7 @@ struct BrowserView: View {
             // while the page still paints to the physical bottom edge.
             .padding(.bottom, geo.safeAreaInsets.bottom + 6)
             .animation(.spring(response: 0.38, dampingFraction: 0.82, blendDuration: 0), value: session.chromeCollapsed)
+            }
         }
         // The whole browser ignores the bottom safe area so the page
         // paints to the physical bottom edge with no white band; the
@@ -7063,6 +7419,12 @@ struct BrowserView: View {
     /// back to the old magic number so the first frames are sane.
     /// Assigning bottomScrollInset re-pushes the lift via its didSet.
     private func refreshBottomInset() {
+        // macOS (v1.1.18): no bottom chrome — the page paints to the
+        // window's bottom edge like Safari; no scroll inset needed.
+        if MacSupport.isMac {
+            session.bottomScrollInset = 0
+            return
+        }
         let chrome = chromeStackHeight > 0 ? 6 + chromeStackHeight + 8 : 66
         session.bottomScrollInset = bottomSafeInset + chrome
     }
