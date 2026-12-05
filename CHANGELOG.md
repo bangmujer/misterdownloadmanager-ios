@@ -2,6 +2,16 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.18] - 2026-12-05
+
+### Added
+
+- The Mac browser now looks and works like Safari on macOS: sidebar (Start Page, tab groups, open tabs, bookmarks, reading list, history), top toolbar (back/forward, address field, share, new tab), and the page filling the window. The iPhone floating bottom pill is gone on Mac.
+
+### Fixed
+
+- The browser ⋯ menu can no longer get stuck open on Mac: on Catalyst it was a centered sheet with no swipe-to-dismiss. Its actions now live in toolbar buttons and a native Mac menu that closes on outside click.
+
 ## [1.1.17] - 2026-12-05
 
 ### Fixed
