@@ -66,6 +66,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: misterdownloadmanager-macos-arm64
@@ -92,11 +93,17 @@ jobs:
           name: misterdownloadmanager-macos-dmg
           path: build/MisterDownloadManager.dmg
           retention-days: 30
-      - name: Publish rolling release
+      - name: Publish versioned + rolling release
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          VERSION=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "Version: $VERSION"
+          if ! gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release create "v$VERSION" --title "v$VERSION" --generate-notes
+          fi
+          gh release upload "v$VERSION" build/MisterDownloadManager.dmg --clobber
           if ! gh release view latest >/dev/null 2>&1; then
             gh release create latest --title "Latest build" --notes "Rolling build from main." --prerelease
           fi
