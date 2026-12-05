@@ -7,6 +7,7 @@ All notable changes to Mister Download Manager are documented here, grouped by v
 ### Added
 
 - The Mac browser now looks and works like Safari on macOS: sidebar (Start Page, tab groups, open tabs, bookmarks, reading list, history), top toolbar (back/forward, address field, share, new tab), and the page filling the window. The iPhone floating bottom pill is gone on Mac.
+- Automatic macOS install script (`install-mdm-mac.sh` at the repo root): downloads the latest DMG, installs the app to Applications, clears the quarantine attribute, and opens the app — one command instead of the manual steps.
 
 ### Fixed
 
