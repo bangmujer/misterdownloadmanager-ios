@@ -422,9 +422,18 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
         var tag = node.tagName;
         if (tag === 'MAIN' || tag === 'BODY' || tag === 'HTML') return;
         if (node.getAttribute && (node.getAttribute('role') === 'main' || node.getAttribute('role') === 'feed')) return;
+        var nid = (node.id || '').toLowerCase();
+        if (nid === 'app' || nid === 'root' || nid === '__next' || nid === '__nuxt' || nid === 'main') return;
         if (!found.trusted) {
           var r = node.getBoundingClientRect();
           if (r.height > window.innerHeight * 2.5 && r.height > 0) return;
+          // Jangan sembunyikan wadah yang berisi postingan asli (v1.1.10):
+          // walk-up 8 level dari label iklan bisa mendarat di wadah feed
+          // selagi komentar belum ke-load — seluruh feed hilang (Reddit blank).
+          try {
+            if (node.querySelector && node.querySelector('shreddit-post, [data-testid="post-container"], article, [role="article"]')) return;
+            if ((node.textContent || '').trim().length > 1000) return;
+          } catch (eQ) {}
         }
         node.style.display = 'none';
         if (node.dataset) node.dataset.mdmFeedAd = '1';
@@ -2751,7 +2760,14 @@ final class BrowserSession: ObservableObject {
     if (!rectIsBar(cssRect(el, z), window.innerHeight, px, slack)) return false;
     if (isDialogOrNotice(el)) return false;
     var pos = cs.position;
-    if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') return true;
+    if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') {
+      // Bar kosong (slot iklan yang tidak terisi, banner kosong) tidak
+      // punya konten yang perlu dilindungi dari pil: mengangkatnya hanya
+      // memarkir kotak kaca kosong yang melayang di halaman (iklan
+      // bottom-anchor MediaFire, v1.1.10). Bar berisi konten tetap diangkat.
+      if (visibleContentBottom(el, z) === -Infinity) return false;
+      return true;
+    }
     return isShellBar(el, z);
   }
   // Tall bottom-anchored panels (bottom sheets): taller than a nav
@@ -4143,7 +4159,7 @@ final class BrowserSession: ObservableObject {
             }
             if (childNag) continue;
             if (inDialog(el)) continue;
-            el.style.display = 'none';
+            hideEl(el);
           }
           var bars = document.querySelectorAll('div, section');
           for (var b = 0; b < bars.length; b++) {
@@ -4155,7 +4171,7 @@ final class BrowserSession: ObservableObject {
             if (be.querySelector('video')) continue;
             if (bt.trim().length > 500) continue;
             if (inDialog(be)) continue;
-            be.style.display = 'none';
+            hideEl(be);
           }
           var videos = document.querySelectorAll('video:not([data-mdm-tb="1"])');
           for (var v = 0; v < videos.length; v++) { videos[v].controls = true; }
@@ -4299,6 +4315,14 @@ final class BrowserSession: ObservableObject {
         if (tag === 'HEADER' || tag === 'NAV' || tag === 'MAIN' || tag === 'BODY' || tag === 'HTML') return;
         var role = (el.getAttribute && el.getAttribute('role')) || '';
         if (role === 'banner' || role === 'navigation' || role === 'main') return;
+        // Pengaman akar aplikasi (v1.1.10): jangan pernah sembunyikan
+        // wadah root SPA atau wadah berisi banyak teks — saat React baru
+        // me-render, walk-up promo bisa mencapai #app selagi teksnya
+        // masih sedikit, dan seluruh halaman hilang (Terabox: #app
+        // tampil:none padahal isinya sudah ter-render).
+        var eid = (el.id || '').toLowerCase();
+        if (eid === 'app' || eid === 'root' || eid === '__next' || eid === '__nuxt' || eid === 'main') return;
+        try { if (textOf(el).trim().length > 500) return; } catch (eT) {}
         el.style.display = 'none';
       }
       function hasVideoExt(t) { var x = (t || '').trim().toLowerCase(); return x.indexOf('.mp4') >= 0 || x.indexOf('.mov') >= 0 || x.indexOf('.mkv') >= 0 || x.indexOf('.avi') >= 0 || x.indexOf('.m4v') >= 0 || x.indexOf('.webm') >= 0; }
@@ -4673,11 +4697,22 @@ final class BrowserSession: ObservableObject {
         } catch (e) {}
         return false;
       }
+      function isAppRoot(el) {
+        if (!el) return true;
+        var rid = (el.id || '').toLowerCase();
+        if (rid === 'app' || rid === 'root' || rid === '__next' || rid === '__nuxt' || rid === 'main') return true;
+        var rtag = (el.tagName || '').toUpperCase();
+        if (rtag === 'MAIN' || rtag === 'BODY' || rtag === 'HTML') return true;
+        var rrole = (el.getAttribute && el.getAttribute('role')) || '';
+        if (rrole === 'main' || rrole === 'banner' || rrole === 'navigation') return true;
+        return false;
+      }
       function hideIfLabelOnly(el) {
         try {
           var text = (el.innerText || '').trim().toLowerCase();
           if (text !== 'advertisement' && text !== 'iklan') return;
           if (el.querySelector('input, button, a[href], form')) return;
+          if (isAppRoot(el)) return;
           el.style.display = 'none';
           // Collapse the slot container too: SnapSave's empty Auto Ads
           // slots are a labelled box (grey background + min-height) whose
@@ -4699,6 +4734,7 @@ final class BrowserSession: ObservableObject {
               if (!kidIsAd && ktext !== '' && ktext !== 'advertisement' && ktext !== 'iklan') { onlyAdOrEmpty = false; break; }
             }
             if (!onlyAdOrEmpty) break;
+            if (isAppRoot(p)) break;
             p.style.display = 'none';
             p = p.parentElement;
           }
@@ -4714,7 +4750,7 @@ final class BrowserSession: ObservableObject {
             var kids = p.querySelectorAll('iframe, ins, [data-ad-client]');
             hasOtherAd = kids.length > 0;
             if (!hasControl && !hasOtherAd && (text === '' || text === 'advertisement' || text === 'iklan')) {
-              var gp = p.parentElement; p.style.display = 'none'; p = gp;
+              var gp = p.parentElement; if (isAppRoot(p)) break; p.style.display = 'none'; p = gp;
             } else break;
           }
         } catch (e) {}
@@ -4812,6 +4848,7 @@ final class BrowserSession: ObservableObject {
             var r = f.getBoundingClientRect();
             if (r.width < window.innerWidth * 0.9 || r.height < window.innerHeight * 0.8) continue;
             if (!hasAdEvidence(f)) continue;
+            if (isAppRoot(f)) continue;
             if (f.parentNode) f.parentNode.removeChild(f);
             try { document.body.style.overflow = ''; document.documentElement.style.overflow = ''; } catch (e3) {}
           }
@@ -6557,10 +6594,10 @@ struct BrowserView: View {
 
     /// Safari-style mini pill (v1.1.6): while the chrome is collapsed
     /// the whole bottom bar shrinks to this small host-only pill.
-    /// Tapping it expands the full bar again (it does not focus the
-    /// address field — that still needs a tap on the expanded pill).
+    /// Tapping it focuses the address field with the whole URL
+    /// selected, Via-style (v1.1.10) — one tap, ready to type/paste.
     private var collapsedHostPill: some View {
-        Button { session.chromeCollapsed = false } label: {
+        Button { focusAddressBar() } label: {
             HStack(spacing: 6) {
                 Image(systemName: (session.selectedTab?.urlString.hasPrefix("https://") == true) ? "lock.fill" : "globe")
                     .font(.caption2.weight(.semibold))
@@ -6740,6 +6777,13 @@ struct BrowserView: View {
                 DispatchQueue.main.async {
                     if let tab = session.selectedTab {
                         addressDraft = editing ? tab.urlString : collapsedAddressText(for: tab.urlString)
+                    }
+                    if editing {
+                        // Via-style: select the whole URL once the
+                        // full address is in the field (v1.1.10).
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                            UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
+                        }
                     }
                     if !editing {
                         // The keyboard dismissal animates the safe area;
