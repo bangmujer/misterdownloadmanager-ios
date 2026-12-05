@@ -165,6 +165,11 @@ Downloads and browsing stay on the device. There is no account, no analytics and
 
 GPL-3.0, like the original. See `LICENSE`.
 
+## v1.1.8 — Scroll ke bawah: tampilan bersih total
+
+- **Perilaku baru:** saat scroll ke bawah, bukan cuma bar bawah yang ciut jadi pil host — tombol melayang DevTools (`</>`) dan tombol media (film, dengan badge jumlah) juga ikut hilang, jadi tampilan halaman bersih total. Scroll ke atas (atau ketuk pil) → semuanya balik lagi, dengan animasi spring yang sama.
+- **Cara kerja:** baris tombol melayang itu kini ikut kondisi `chromeCollapsed` yang sama dengan pil — hilang saat ciut, muncul saat buka — dengan transisi fade + mengecil (scale 0.8).
+
 ## v1.1.7 — Struktur kode dirapikan per folder (tanpa ubah fitur)
 
 - **Satu folder per layanan:** `App/`, `Browser/`, `Userscripts/`, `Extensions/`, `YouTube/` (+ `Playback/`), `Downloads/`, `Media/`, `Tools/`, `Mac/`. Semua 57 file Swift dipindah tanpa satu byte pun berubah isinya (terverifikasi: hash tiap file sama persis dengan sebelum pindah) — tidak ada fitur yang diubah, ditambah, atau dihapus. `project.yml` tidak perlu diubah: glob `Sources` di XcodeGen sudah rekursif (subfolder `Playback/` sudah membuktikannya sejak dulu).
