@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.1.11 — Dialog Summary tidak terangkat"
+name: "MDM iOS IPA v1.1.12 — Terabox video + share ke downloader"
 
 on:
   workflow_dispatch:
@@ -58,44 +58,13 @@ jobs:
             gh release create latest --title "Latest build" --notes "Rolling build from main." --prerelease
           fi
           gh release upload latest build/ipa/misterdownloadmanager-unsigned.ipa --clobber
-          # Standard release body (see BUILDING.md): changelog section +
-          # Downloads + Compatibility + Installation Notes + Full Changelog.
-          PREV=$(gh release list --limit 10 --json tagName -q '.[].tagName' | grep -E '^v[0-9]' | grep -v "^v$VERSION$" | head -n 1)
-          NOTES=$(awk -v ver="$VERSION" 'BEGIN{p=0} $0 ~ "^## \\[" ver "\\]" {p=1; next} /^## / {p=0} p' CHANGELOG.md)
-          if [ -z "$(printf '%s' "$NOTES" | tr -d '[:space:]')" ]; then
-            NOTES="See Full Changelog below for the changes in this release."
-          fi
-          {
-            printf '%s\n\n' "$NOTES"
-            printf '## Downloads\n\n'
-            printf '%s\n' "- **iOS (iPhone / iPad)** — \`misterdownloadmanager-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
-            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MisterDownloadManager.dmg\`: Universal DMG. Open it and drag the app to Applications."
-            printf '\n## Compatibility\n\n'
-            printf '%s\n' "- iOS / iPadOS 16.0 or later."
-            printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
-            printf '\n## Installation Notes\n\n'
-            printf '%s\n' "- The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required."
-            printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
-            if [ -n "$PREV" ]; then
-              printf '\n## Full Changelog\n\n'
-              printf 'https://github.com/bangmujer/misterdownloadmanager-ios/compare/%s...v%s\n' "$PREV" "$VERSION"
-            fi
-          } > /tmp/mdm-body-versioned.md
-          gh release edit "v$VERSION" --notes-file /tmp/mdm-body-versioned.md
-          {
-            printf 'Rolling build from main. See [v%s](https://github.com/bangmujer/misterdownloadmanager-ios/releases/tag/v%s) for the latest versioned release.\n\n' "$VERSION" "$VERSION"
-            printf '## Downloads\n\n'
-            printf '%s\n' "- **iOS (iPhone / iPad)** — \`misterdownloadmanager-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
-            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MisterDownloadManager.dmg\`: Universal DMG. Open it and drag the app to Applications."
-            printf '\n## Compatibility\n\n'
-            printf '%s\n' "- iOS / iPadOS 16.0 or later."
-            printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
-            printf '\n## Installation Notes\n\n'
-            printf '%s\n' "- The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required."
-            printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
-            if [ -n "$PREV" ]; then
-              printf '\n## Full Changelog\n\n'
-              printf 'https://github.com/bangmujer/misterdownloadmanager-ios/compare/%s...v%s\n' "$PREV" "$VERSION"
-            fi
-          } > /tmp/mdm-body-latest.md
-          gh release edit latest --notes-file /tmp/mdm-body-latest.md
+          for TAG in "v$VERSION" latest; do
+            BODY=$(gh release view "$TAG" --json body -q .body)
+            case "$BODY" in
+              *"## Unduhan"*) ;;
+              *)
+                { printf '%s\n' "$BODY"; printf '\n## Unduhan\n\n- **iOS (iPhone / iPad)** — `misterdownloadmanager-unsigned.ipa`: install lewat AltStore / Sideloadly.\n- **macOS (Apple Silicon + Intel)** — `MisterDownloadManager.dmg`: Universal, buka DMG lalu seret aplikasinya ke Applications.\n'; } > /tmp/mdm-release-body.md
+                gh release edit "$TAG" --body-file /tmp/mdm-release-body.md
+                ;;
+            esac
+          done
