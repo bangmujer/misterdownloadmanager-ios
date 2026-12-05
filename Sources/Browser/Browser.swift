@@ -6845,6 +6845,127 @@ struct BrowserView: View {
     @FocusState private var addressFocused: Bool
     @FocusState private var findFocused: Bool
 
+    // iPhone layout (v1.1.18 fix): this ZStack used to live inline in
+    // `body` next to the Mac branch; the combined expression grew too
+    // big for the Swift type-checker ("try breaking up the expression
+    // into distinct sub-expressions", exit 65, all 3 v1.1.18 jobs).
+    // Hoisting it into its own function keeps `body` small enough.
+    private func iphoneBrowserView(bottomSafeInset: CGFloat) -> some View {
+        ZStack(alignment: .bottom) {
+            Color.clear.ignoresSafeArea()
+        ZStack {
+            if let tab = session.selectedTab {
+                BrowserWebView(session: session, tabID: tab.id, settings: store.browserSettings, interfaceStyle: BrowserSession.webInterfaceStyle(for: store.settings.themeName))
+                    .id(tab.id)
+                    .background(GeometryReader { proxy in Color.clear.preference(key: WebViewFrameKey.self, value: proxy.frame(in: .global)) })
+            }
+            if let tab = session.selectedTab, let code = tab.httpErrorCode, tab.showsStartPage != true {
+                httpErrorView(tab: tab, code: code)
+            }
+            if session.selectedTab?.showsStartPage == true {
+                StartPageView(session: session, onOpenShield: { showingAdBlock = true })
+            }
+        }
+        // Tap the page (web page or start page) hides the keyboard:
+        // scoped to the page layer only, never the chrome below —
+        // a blanket gesture would also fire on taps in the address
+        // pill and unfocus it instantly (the BrowserAI/AI-tab
+        // lesson). simultaneousGesture keeps the page's own taps
+        // (links, buttons, text selection) working.
+        .simultaneousGesture(TapGesture().onEnded {
+            addressFocused = false
+            findFocused = false
+        })
+        // Dim the page behind the load-error sheet (Opsi D):
+        // tapping outside the sheet dismisses it, like Tutup.
+        // The chrome VStack below stays above the scrim.
+        if let tab = session.selectedTab, tab.loadErrorCode != nil {
+            Color.black.opacity(0.25)
+                .ignoresSafeArea()
+                .onTapGesture { session.clearLoadError(for: tab.id) }
+        }
+        // No bottom safe-area inset here on purpose: the page must
+        // paint to the physical bottom edge so its content shows
+        // through the translucent tab bar. Scroll clearance for the
+        // navbar comes from the web view's own scroll insets
+        // (see applyScrollInsets), which pad scrolling without
+        // shrinking the layout viewport.
+        VStack(spacing: 8) {
+            if showingFind { findBar }
+            // Floating buttons above the pill (media + DevTools):
+            // side by side in one row, with 100pt clearance below
+            // it, so the buttons never cover a page bottom bar
+            // the lift script raised above the pill. A vertical
+            // stack would reach the height where tall sheets put
+            // their close button (GitHub's X, 23:11), so the pair
+            // stays one button tall. 100pt = lift (chrome + 8)
+            // + tallest usual bar (84) + gap (8), minus the offset
+            // the buttons already had above the pill. The wrapper
+            // only exists while a button shows, so hidden buttons
+            // add no dead space.
+            // The row also hides while the chrome is collapsed
+            // (scroll down) and returns with it, so a scrolled-down
+            // page is fully clean: no pill, no buttons.
+            if !session.chromeCollapsed && ((store.browserSettings.mediaDetectionEnabled && !session.detectedMedia.isEmpty && session.selectedTab?.showsStartPage != true) || (store.browserSettings.showDevToolsButton && session.selectedTab?.showsStartPage != true)) {
+                HStack(spacing: 8) {
+                    Spacer()
+            // Floating media button: appears automatically when the
+            // page scan found downloadable media (Instagram,
+            // Facebook, X, TikTok…).
+            if store.browserSettings.mediaDetectionEnabled, !session.detectedMedia.isEmpty, session.selectedTab?.showsStartPage != true {
+                Button { showingMedia = true } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "film")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                                .background(.ultraThinMaterial, in: Circle())
+                            Text("\(session.detectedMedia.count)")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Color.red, in: Capsule())
+                                .offset(x: 4, y: -4)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+            }
+            // Floating DevTools button (DevSnoop-style): only when
+            // the setting is on and a real page is open.
+            if store.browserSettings.showDevToolsButton, session.selectedTab?.showsStartPage != true {
+                Button { showingDevTools = true } label: {
+                        Image(systemName: "chevron.left.forwardslash.chevron.right")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .foregroundStyle(.primary)
+            }
+                }
+                .padding(.trailing, 4)
+                .padding(.bottom, session.floatingButtonsClearance())
+                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+            if let prompt = session.pendingSavePrompt {
+                saveLoginCard(prompt)
+            } else if let offer = session.autofillOffer {
+                autofillCard(offer)
+            }
+            if let tab = session.selectedTab, let code = tab.loadErrorCode {
+                loadErrorSheet(tab: tab, code: code)
+            }
+            if !addressSuggestions.isEmpty {
+                addressSuggestionList
+            }
+            floatingNavBar
+        }
+        // Lift the chrome above the tab bar by the real bottom
+        // safe-area inset, so the searchbar stays above the tab bar
+        // while the page still paints to the physical bottom edge.
+        .padding(.bottom, bottomSafeInset + 6)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82, blendDuration: 0), value: session.chromeCollapsed)
+        }
+    }
+
     var body: some View {
         // GeometryReader reads the REAL bottom safe-area inset (which
         // accounts for the tab bar) before anything ignores it, so the
@@ -6856,120 +6977,8 @@ struct BrowserView: View {
                 // floating bottom pill + ⋯ sheet stay iOS-only.
                 macSafariView
             } else {
-            ZStack(alignment: .bottom) {
-                Color.clear.ignoresSafeArea()
-            ZStack {
-                if let tab = session.selectedTab {
-                    BrowserWebView(session: session, tabID: tab.id, settings: store.browserSettings, interfaceStyle: BrowserSession.webInterfaceStyle(for: store.settings.themeName))
-                        .id(tab.id)
-                        .background(GeometryReader { proxy in Color.clear.preference(key: WebViewFrameKey.self, value: proxy.frame(in: .global)) })
-                }
-                if let tab = session.selectedTab, let code = tab.httpErrorCode, tab.showsStartPage != true {
-                    httpErrorView(tab: tab, code: code)
-                }
-                if session.selectedTab?.showsStartPage == true {
-                    StartPageView(session: session, onOpenShield: { showingAdBlock = true })
-                }
+                iphoneBrowserView(bottomSafeInset: geo.safeAreaInsets.bottom)
             }
-            // Tap the page (web page or start page) hides the keyboard:
-            // scoped to the page layer only, never the chrome below —
-            // a blanket gesture would also fire on taps in the address
-            // pill and unfocus it instantly (the BrowserAI/AI-tab
-            // lesson). simultaneousGesture keeps the page's own taps
-            // (links, buttons, text selection) working.
-            .simultaneousGesture(TapGesture().onEnded {
-                addressFocused = false
-                findFocused = false
-            })
-            // Dim the page behind the load-error sheet (Opsi D):
-            // tapping outside the sheet dismisses it, like Tutup.
-            // The chrome VStack below stays above the scrim.
-            if let tab = session.selectedTab, tab.loadErrorCode != nil {
-                Color.black.opacity(0.25)
-                    .ignoresSafeArea()
-                    .onTapGesture { session.clearLoadError(for: tab.id) }
-            }
-            // No bottom safe-area inset here on purpose: the page must
-            // paint to the physical bottom edge so its content shows
-            // through the translucent tab bar. Scroll clearance for the
-            // navbar comes from the web view's own scroll insets
-            // (see applyScrollInsets), which pad scrolling without
-            // shrinking the layout viewport.
-            VStack(spacing: 8) {
-                if showingFind { findBar }
-                // Floating buttons above the pill (media + DevTools):
-                // side by side in one row, with 100pt clearance below
-                // it, so the buttons never cover a page bottom bar
-                // the lift script raised above the pill. A vertical
-                // stack would reach the height where tall sheets put
-                // their close button (GitHub's X, 23:11), so the pair
-                // stays one button tall. 100pt = lift (chrome + 8)
-                // + tallest usual bar (84) + gap (8), minus the offset
-                // the buttons already had above the pill. The wrapper
-                // only exists while a button shows, so hidden buttons
-                // add no dead space.
-                // The row also hides while the chrome is collapsed
-                // (scroll down) and returns with it, so a scrolled-down
-                // page is fully clean: no pill, no buttons.
-                if !session.chromeCollapsed && ((store.browserSettings.mediaDetectionEnabled && !session.detectedMedia.isEmpty && session.selectedTab?.showsStartPage != true) || (store.browserSettings.showDevToolsButton && session.selectedTab?.showsStartPage != true)) {
-                    HStack(spacing: 8) {
-                        Spacer()
-                // Floating media button: appears automatically when the
-                // page scan found downloadable media (Instagram,
-                // Facebook, X, TikTok…).
-                if store.browserSettings.mediaDetectionEnabled, !session.detectedMedia.isEmpty, session.selectedTab?.showsStartPage != true {
-                    Button { showingMedia = true } label: {
-                            ZStack(alignment: .topTrailing) {
-                                Image(systemName: "film")
-                                    .font(.body.weight(.semibold))
-                                    .frame(width: 44, height: 44)
-                                    .background(.ultraThinMaterial, in: Circle())
-                                Text("\(session.detectedMedia.count)")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5).padding(.vertical, 2)
-                                    .background(Color.red, in: Capsule())
-                                    .offset(x: 4, y: -4)
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                }
-                // Floating DevTools button (DevSnoop-style): only when
-                // the setting is on and a real page is open.
-                if store.browserSettings.showDevToolsButton, session.selectedTab?.showsStartPage != true {
-                    Button { showingDevTools = true } label: {
-                            Image(systemName: "chevron.left.forwardslash.chevron.right")
-                                .font(.body.weight(.semibold))
-                                .frame(width: 44, height: 44)
-                                .background(.ultraThinMaterial, in: Circle())
-                        }
-                        .foregroundStyle(.primary)
-                }
-                    }
-                    .padding(.trailing, 4)
-                    .padding(.bottom, session.floatingButtonsClearance())
-                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                }
-                if let prompt = session.pendingSavePrompt {
-                    saveLoginCard(prompt)
-                } else if let offer = session.autofillOffer {
-                    autofillCard(offer)
-                }
-                if let tab = session.selectedTab, let code = tab.loadErrorCode {
-                    loadErrorSheet(tab: tab, code: code)
-                }
-                if !addressSuggestions.isEmpty {
-                    addressSuggestionList
-                }
-                floatingNavBar
-            }
-            // Lift the chrome above the tab bar by the real bottom
-            // safe-area inset, so the searchbar stays above the tab bar
-            // while the page still paints to the physical bottom edge.
-            .padding(.bottom, geo.safeAreaInsets.bottom + 6)
-            .animation(.spring(response: 0.38, dampingFraction: 0.82, blendDuration: 0), value: session.chromeCollapsed)
-            }
-        }
         // The whole browser ignores the bottom safe area so the page
         // paints to the physical bottom edge with no white band; the
         // navbar VStack above is lifted clear of the tab bar.
