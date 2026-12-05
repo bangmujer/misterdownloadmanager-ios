@@ -4312,15 +4312,42 @@ final class BrowserSession: ObservableObject {
           return hex;
         });
       }
+      // Data file dari state halaman (v1.1.16): shorturlinfo menolak
+      // share anonim (errno 2, need verify), tapi halaman pratinjau
+      // me-render dari window.__INITIAL_STATE__ yang berisi daftar
+      // file + shareid + uk pemilik share. Dipakai sebagai fallback
+      // bila API gagal — jalur tryQualities/streamUrl sesudahnya sama.
+      function stateInfo() {
+        try {
+          var st = window.__INITIAL_STATE__;
+          if (!st || !st.share) return null;
+          var fl = st.share.fileList;
+          if (!fl || !fl.length) return null;
+          var s = JSON.stringify(st);
+          var sid = null; var ukv = null;
+          var m = s.match(/\"shareid\": ?([0-9]+)/);
+          if (m) sid = m[1];
+          var re = /\"uk\": ?([0-9]+)/g;
+          var um;
+          while ((um = re.exec(s)) !== null) { if (um[1] !== '0') { ukv = um[1]; break; } }
+          if (!sid || !ukv) return null;
+          return {errno: 0, list: fl, shareid: sid, uk: ukv};
+        } catch (e) { return null; }
+      }
       function resolveInfo(s) {
         if (info) return Promise.resolve(info);
         var jsT = window.jsToken || '';
         var url = '/api/shorturlinfo?app_id=250528&web=1&channel=dubox&clienttype=0&shorturl=' + encodeURIComponent(s) + '&root=1&scene=' + (jsT ? '&jsToken=' + encodeURIComponent(jsT) : '');
         return fetch(url, {credentials: 'same-origin'}).then(function(r) { return r.json(); }).then(function(j) {
-          if (!j || j.errno !== 0 || !j.list) return null;
-          info = j;
-          return j;
-        }).catch(function() { return null; });
+          if (j && j.errno === 0 && j.list) { info = j; return j; }
+          var st = stateInfo();
+          if (st) { info = st; return st; }
+          return null;
+        }).catch(function() {
+          var st = stateInfo();
+          if (st) { info = st; return st; }
+          return null;
+        });
       }
       function pickFile(list) {
         var bodyText = (document.body && document.body.textContent) || '';
