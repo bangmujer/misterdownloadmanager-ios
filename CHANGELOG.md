@@ -2,6 +2,12 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.13] - 2026-12-05
+
+### Fixed
+
+- Terabox share list no longer goes blank after entering selection mode ("Pilih Semua"): the ad cleanup can no longer hide a list container (or any container holding interactive content such as checkboxes, or with many descendants) while React is re-rendering it.
+
 ## [1.1.12] - 2026-12-05
 
 ### Added
