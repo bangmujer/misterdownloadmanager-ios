@@ -1,7 +1,7 @@
 # Mister Download Manager
 
 <p align="center">
-  <img src="Sources/Assets.xcassets/Logo.imageset/logo.png" width="128" alt="Mister Download Manager logo">
+  <img src="Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png" width="128" alt="Mister Download Manager logo">
 </p>
 
 <p align="center">
