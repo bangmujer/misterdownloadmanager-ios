@@ -1,4 +1,4 @@
-name: "MDM macOS DMG v1.1.7 — Catalyst + restruktur"
+name: "MDM macOS DMG v1.1.9 — Catalyst Universal + UI Mac"
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-mac:
+  build-mac-arm64:
     runs-on: macos-15
     permissions:
       contents: write
@@ -25,15 +25,65 @@ jobs:
         run: brew install xcodegen
       - name: Generate Xcode project
         run: xcodegen generate
-      - name: Build Mac Catalyst archive
+      - name: Build Mac Catalyst archive (arm64)
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-      - name: Package DMG
+          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac-arm64.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Upload arm64 archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: misterdownloadmanager-macos-arm64
+          path: build/MDM-Mac-arm64.xcarchive
+          retention-days: 30
+
+  build-mac-intel:
+    runs-on: macos-15-intel
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
         run: |
-          APP=$(ls -d build/MDM-Mac.xcarchive/Products/Applications/*.app | head -n 1)
-          echo "App: $APP"
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build Mac Catalyst archive (Intel)
+        run: |
+          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac-intel.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Upload Intel archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: misterdownloadmanager-macos-intel
+          path: build/MDM-Mac-intel.xcarchive
+          retention-days: 30
+
+  merge-dmg:
+    needs: [build-mac-arm64, build-mac-intel]
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: misterdownloadmanager-macos-arm64
+          path: mac-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: misterdownloadmanager-macos-intel
+          path: mac-intel
+      - name: Merge Universal app + package DMG
+        run: |
+          ARM_APP=$(find mac-arm64 -name "*.app" -maxdepth 4 | head -n 1)
+          INTEL_APP=$(find mac-intel -name "*.app" -maxdepth 4 | head -n 1)
+          APP_NAME=$(basename "$ARM_APP")
+          echo "App: $APP_NAME"
           mkdir -p build/dmg
-          cp -R "$APP" build/dmg/
+          cp -R "$ARM_APP" build/dmg/
+          lipo -create "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager" "$INTEL_APP/Contents/MacOS/Mister Download Manager" -output "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
+          lipo -info "build/dmg/$APP_NAME/Contents/MacOS/Mister Download Manager"
           hdiutil create -volname "Mister Download Manager" -srcfolder build/dmg -ov -format UDZO build/MisterDownloadManager.dmg
           ls -lh build/
       - name: Upload DMG
