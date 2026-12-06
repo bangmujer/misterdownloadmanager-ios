@@ -1388,6 +1388,22 @@ final class BrowserSession: ObservableObject {
     @Published var pendingBreakpoint: ForensicEvent?
 
     init() {
+        reloadTabs()
+        // A backup restore reloads the tabs live (no restart).
+        backupObserver = NotificationCenter.default.addObserver(forName: BackupEngine.restoredNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.reloadTabs()
+        }
+    }
+
+    private var backupObserver: NSObjectProtocol?
+
+    deinit {
+        if let token = backupObserver { NotificationCenter.default.removeObserver(token) }
+    }
+
+    /// Restores the saved tabs (URLs only, private tabs excluded) — run
+    /// at launch and after a backup restore.
+    func reloadTabs() {
         // Restore the previous session: open tabs (URLs only, private
         // tabs excluded) survive the app being closed or swiped out of
         // the app switcher, and reload when the browser opens again.

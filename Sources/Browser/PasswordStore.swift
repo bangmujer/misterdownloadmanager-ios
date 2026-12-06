@@ -126,6 +126,22 @@ final class PasswordStore: ObservableObject {
         persist()
     }
 
+    /// Re-reads mdm-logins.json (the password values themselves are
+    /// read from the Keychain on demand).
+    func reloadFromDisk() {
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode([SavedLogin].self, from: data) {
+            logins = decoded
+        }
+    }
+
+    /// Writes one password value straight to the Keychain (backup
+    /// restore — the metadata file already carries the login's
+    /// original id, so the value must land under that same id).
+    func importPassword(id: UUID, value: String) {
+        Self.keychainSave(account: id.uuidString, value: value)
+    }
+
     // MARK: - Host matching
 
     static func normalizeHost(_ host: String) -> String {
