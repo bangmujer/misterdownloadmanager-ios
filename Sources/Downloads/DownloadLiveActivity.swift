@@ -99,12 +99,12 @@ final class DownloadLiveActivityCenter {
         guard !existing.isEmpty else { return }
         if let match = existing.first(where: { old in items.contains { $0.id == old.attributes.downloadID } }) {
             activity = match
-            MDMLog("[LA] Live Activity dipulihkan dari peluncuran sebelumnya")
+            MJRLog("[LA] Live Activity dipulihkan dari peluncuran sebelumnya")
         } else {
             for stale in existing {
                 Task { await stale.end(nil, dismissalPolicy: .immediate) }
             }
-            MDMLog("[LA] Live Activity basi diakhiri (unduhan tidak ada lagi)")
+            MJRLog("[LA] Live Activity basi diakhiri (unduhan tidak ada lagi)")
         }
     }
 
@@ -115,7 +115,7 @@ final class DownloadLiveActivityCenter {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             if !Self.didLogDisabled {
                 Self.didLogDisabled = true
-                MDMLog("[LA] Live Activity dimatikan di Pengaturan")
+                MJRLog("[LA] Live Activity dimatikan di Pengaturan")
             }
             return
         }
@@ -130,10 +130,10 @@ final class DownloadLiveActivityCenter {
             lastUpdate = Date()
             lastProgress = item.progress
             lastState = item.state
-            MDMLog("[LA] Live Activity dimulai: \(item.fileName)")
+            MJRLog("[LA] Live Activity dimulai: \(item.fileName)")
         } catch {
             // Live Activity tidak tersedia: unduhan tetap jalan normal.
-            MDMLog("[LA] Live Activity gagal dimulai: \(error.localizedDescription)")
+            MJRLog("[LA] Live Activity gagal dimulai: \(error.localizedDescription)")
         }
     }
 
@@ -142,7 +142,7 @@ final class DownloadLiveActivityCenter {
         self.activity = nil
         lastProgress = -1
         lastState = nil
-        MDMLog("[LA] Live Activity diakhiri")
+        MJRLog("[LA] Live Activity diakhiri")
         Task { await activity.end(nil, dismissalPolicy: .immediate) }
     }
 }
