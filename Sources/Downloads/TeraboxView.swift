@@ -40,7 +40,7 @@ struct TeraboxView: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Cari file") { Task { await resolve() } }
                         .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Text("Tanpa login dan tanpa aplikasi Terabox. Video dan gambar masuk ke antrean Unduhan seperti biasa; ketuk Putar untuk streaming langsung di dalam MDM. Di halaman web Terabox sendiri, tombol \"Putar di dalam App\" dan banner unduh aplikasinya juga disembunyikan. Link yang butuh login, dibatasi wilayah, atau sudah kedaluwarsa akan gagal dengan pesan Terabox-nya — itu batasan Terabox, bukan bug download.")
+                    Text("Tanpa login dan tanpa aplikasi Terabox. Video dan gambar masuk ke antrean Unduhan seperti biasa; ketuk Putar untuk streaming langsung di dalam MJR Browser. Di halaman web Terabox sendiri, tombol \"Putar di dalam App\" dan banner unduh aplikasinya juga disembunyikan. Link yang butuh login, dibatasi wilayah, atau sudah kedaluwarsa akan gagal dengan pesan Terabox-nya — itu batasan Terabox, bukan bug download.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
@@ -98,7 +98,7 @@ struct TeraboxView: View {
             }
             .navigationTitle("Terabox")
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Tutup") { dismiss() } }
                 if stack.count > 1 {

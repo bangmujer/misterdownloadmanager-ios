@@ -103,24 +103,24 @@ enum MediaMuxer {
                     guard !refreshed, let videoID, let itag = itag(of: currentURL),
                           let fresh = await YouTubeExtraction.freshURL(videoID: videoID, itag: itag),
                           let freshURL = URL(string: fresh) else {
-                        MDMLog("[DL] segment status=\(status) host=\(currentURL.host ?? "-") menyerah")
-                        throw NSError(domain: "MDMMuxer", code: status, userInfo: [
+                        MJRLog("[DL] segment status=\(status) host=\(currentURL.host ?? "-") menyerah")
+                        throw NSError(domain: "MJRMuxer", code: status, userInfo: [
                             NSLocalizedDescriptionKey: "Signed URL ditolak (\(status))."
                         ])
                     }
                     refreshed = true
                     currentURL = freshURL
                     token = try? await PoTokenService.shared.token(for: videoID)
-                    MDMLog("[DL] segment status=\(status) refresh pot=\(token == nil ? 0 : 1)")
+                    MJRLog("[DL] segment status=\(status) refresh pot=\(token == nil ? 0 : 1)")
                     continue
                 }
                 guard (200..<300).contains(status) else {
-                    throw NSError(domain: "MDMMuxer", code: status, userInfo: [
+                    throw NSError(domain: "MJRMuxer", code: status, userInfo: [
                         NSLocalizedDescriptionKey: "Segment HTTP \(status)."
                     ])
                 }
                 guard !data.isEmpty else {
-                    throw NSError(domain: "MDMMuxer", code: status, userInfo: [
+                    throw NSError(domain: "MJRMuxer", code: status, userInfo: [
                         NSLocalizedDescriptionKey: "Segment kosong."
                     ])
                 }
@@ -144,7 +144,7 @@ enum MediaMuxer {
                 try await Task.sleep(nanoseconds: 800_000_000)
             }
         }
-        MDMLog("[DL] track selesai bytes=\(offset) host=\(currentURL.host ?? "-") pot=\(token == nil ? 0 : 1)")
+        MJRLog("[DL] track selesai bytes=\(offset) host=\(currentURL.host ?? "-") pot=\(token == nil ? 0 : 1)")
         return mimeType
     }
 
@@ -155,12 +155,12 @@ enum MediaMuxer {
         let videoAsset = AVURLAsset(url: videoFile)
         let duration = try await videoAsset.load(.duration)
         guard duration.seconds > 0 else {
-            throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Video DASH kosong."])
+            throw NSError(domain: "MJRMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Video DASH kosong."])
         }
         let composition = AVMutableComposition()
         guard let videoTrack = try await videoAsset.loadTracks(withMediaType: .video).first,
               let compVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
-            throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Track video DASH tidak ditemukan."])
+            throw NSError(domain: "MJRMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Track video DASH tidak ditemukan."])
         }
         compVideo.preferredTransform = try await videoTrack.load(.preferredTransform)
         try compVideo.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: videoTrack, at: .zero)
@@ -183,7 +183,7 @@ enum MediaMuxer {
     static func mux(videoFile: URL, audioFile: URL?, outputFile: URL) async throws {
         let composition = try await composition(videoFile: videoFile, audioFile: audioFile)
         guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
-            throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Export video tidak tersedia."])
+            throw NSError(domain: "MJRMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Export video tidak tersedia."])
         }
         exporter.shouldOptimizeForNetworkUse = true
         try await exporter.export(to: outputFile, as: .mp4)
@@ -202,7 +202,7 @@ enum MediaMuxer {
         do {
             try await mux(videoFile: videoFile, audioFile: audioFile, outputFile: outputFile)
         } catch {
-            MDMLog("[YT] mux passthrough gagal: \(error.localizedDescription), coba remux ke H.264")
+            MJRLog("[YT] mux passthrough gagal: \(error.localizedDescription), coba remux ke H.264")
             try await transcodeMux(videoFile: videoFile, audioFile: audioFile, outputFile: outputFile)
         }
     }
@@ -217,17 +217,17 @@ enum MediaMuxer {
         // is skipped instead of failing mid-export.
         let presets = AVAssetExportSession.exportPresets(compatibleWith: composition)
         guard presets.contains(AVAssetExportPresetHighestQuality) else {
-            throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Perangkat ini tidak bisa membaca codec video ini (tidak ada decoder VP9/AV1)."])
+            throw NSError(domain: "MJRMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Perangkat ini tidak bisa membaca codec video ini (tidak ada decoder VP9/AV1)."])
         }
         guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
-            throw NSError(domain: "MDMMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Export video tidak tersedia."])
+            throw NSError(domain: "MJRMuxer", code: 0, userInfo: [NSLocalizedDescriptionKey: "Export video tidak tersedia."])
         }
         exporter.shouldOptimizeForNetworkUse = true
-        MDMLog("[YT] remux mulai (VP9/AV1 → H.264, resolusi asli)")
+        MJRLog("[YT] remux mulai (VP9/AV1 → H.264, resolusi asli)")
         let progressTask = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
-                MDMLog("[YT] remux progres=\(Int(exporter.progress * 100))%")
+                MJRLog("[YT] remux progres=\(Int(exporter.progress * 100))%")
             }
         }
         do {
@@ -237,6 +237,6 @@ enum MediaMuxer {
             throw error
         }
         progressTask.cancel()
-        MDMLog("[YT] remux selesai")
+        MJRLog("[YT] remux selesai")
     }
 }

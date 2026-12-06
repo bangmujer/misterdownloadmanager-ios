@@ -79,17 +79,17 @@ final class DownloadStore: ObservableObject {
         return dir
     }
     nonisolated static func segmentsDirectory() -> URL {
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("mdm-segments", isDirectory: true)
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("mjr-segments", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
     var downloadsDir: URL { DownloadStore.downloadsDirectory() }
     var segmentsDir: URL { DownloadStore.segmentsDirectory() }
     private var stateURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mdm-state.json")
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mjr-state.json")
     }
     private var browserSettingsURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mdm-browser-settings.json")
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mjr-browser-settings.json")
     }
     func saveBrowserSettings() {
         if let data = try? JSONEncoder().encode(browserSettings) {
@@ -350,7 +350,7 @@ final class DownloadStore: ObservableObject {
     // MARK: - Browser history
 
     private var browserHistoryURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mdm-browser-history.json")
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mjr-browser-history.json")
     }
     func saveBrowserHistory() {
         let capped = Array(browserHistory.suffix(500))
@@ -381,7 +381,7 @@ final class DownloadStore: ObservableObject {
     // MARK: - Reading list
 
     private var readingListURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mdm-reading-list.json")
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mjr-reading-list.json")
     }
     func saveReadingList() {
         if let data = try? JSONEncoder().encode(readingList) {
@@ -475,21 +475,9 @@ final class DownloadStore: ObservableObject {
         settings = state.settings
         // S4: plaintext debrid keys from older installs move to the
         // Keychain once; the settings fields stay empty afterwards.
-        if MDMSecrets.migrateDebridKeys(settings: &settings) { save() }
+        if MJRSecrets.migrateDebridKeys(settings: &settings) { save() }
         // A relaunch must never show a stale "downloading" state.
         for i in items.indices where items[i].state == .downloading { items[i].state = .paused }
-    }
-
-    /// Re-reads every persisted file (state, browser settings, history,
-    /// reading list, login metadata) — called after a backup restore so
-    /// the live store matches the restored files without a restart.
-    /// Items that were downloading come back paused, same as a relaunch.
-    func reloadFromDisk() {
-        load()
-        loadBrowserSettings()
-        loadBrowserHistory()
-        loadReadingList()
-        passwords.reloadFromDisk()
     }
 
     func updateItem(_ id: UUID, _ mutate: (inout DownloadItem) -> Void) {
@@ -845,7 +833,7 @@ final class DownloadStore: ObservableObject {
             }
         }
         if !keepSegments, !oldSegments.isEmpty { removeSegmentFiles(id: id) }
-        MDMLog("[DL] refresh url \(oldHost) -> \(newHost) segmenDipertahankan=\(keepSegments)")
+        MJRLog("[DL] refresh url \(oldHost) -> \(newHost) segmenDipertahankan=\(keepSegments)")
         return true
     }
 
@@ -879,7 +867,7 @@ final class DownloadStore: ObservableObject {
 
     private func isRefreshableURLError(_ error: Error, id: UUID) -> Bool {
         let nsErr = error as NSError
-        guard nsErr.domain == "MDMDownload", nsErr.code == 403 || nsErr.code == 410 else { return false }
+        guard nsErr.domain == "MJRDownload", nsErr.code == 403 || nsErr.code == 410 else { return false }
         guard let item = item(id) else { return false }
         if item.youTubeVideoID != nil, item.youTubeItag != nil { return true }
         // A non-YouTube item is recoverable when its original URL
@@ -944,9 +932,9 @@ final class DownloadStore: ObservableObject {
             if let vid = item.youTubeVideoID {
                 do {
                     poToken = try await PoTokenService.shared.token(for: vid)
-                    MDMLog("[PO] mint ok len=\(poToken?.count ?? 0) videoID=\(vid)")
+                    MJRLog("[PO] mint ok len=\(poToken?.count ?? 0) videoID=\(vid)")
                 } catch {
-                    MDMLog("[PO] mint gagal (\(error.localizedDescription)), lanjut tanpa token videoID=\(vid)")
+                    MJRLog("[PO] mint gagal (\(error.localizedDescription)), lanjut tanpa token videoID=\(vid)")
                     poToken = nil
                 }
             }
@@ -1066,7 +1054,7 @@ final class DownloadStore: ObservableObject {
             if existingPartSize >= total {
                 let anySegmentFileExists = segments.contains { FileManager.default.fileExists(atPath: segmentsDir.appendingPathComponent($0.fileName).path) }
                 if !anySegmentFileExists {
-                    MDMLog("[DL] RECOVER part lengkap (\(existingPartSize)/\(total)) tanpa segmen, selesaikan langsung")
+                    MJRLog("[DL] RECOVER part lengkap (\(existingPartSize)/\(total)) tanpa segmen, selesaikan langsung")
                     try await finishDownload(id: id, partURL: existingPartURL)
                     return .done
                 }
@@ -1138,7 +1126,7 @@ final class DownloadStore: ObservableObject {
                 let size = (try? FileManager.default.attributesOfItem(atPath: segURL.path)[.size] as? Int64) ?? 0
                 let expected = seg.end - seg.start + 1
                 guard size >= expected else {
-                    throw NSError(domain: "MDMDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Segmen tidak lengkap (\(size)/\(expected) byte); unduhan gagal, bukan selesai."])
+                    throw NSError(domain: "MJRDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Segmen tidak lengkap (\(size)/\(expected) byte); unduhan gagal, bukan selesai."])
                 }
             }
             // Merge segments in order — DI LUAR main actor.
@@ -1149,13 +1137,13 @@ final class DownloadStore: ObservableObject {
             // detached; UI tetap responsif dan jeda tetap bekerja
             // selama merge berjalan.
             let partURL = downloadsDir.appendingPathComponent(item.fileName + ".part")
-            MDMLog("[DL] MERGE start segments=\(segments.count) total=\(total)")
+            MJRLog("[DL] MERGE start segments=\(segments.count) total=\(total)")
             let mergeSegURLs = segments.map { segmentsDir.appendingPathComponent($0.fileName) }
             let mergeSegLens = segments.map { $0.end - $0.start + 1 }
             try await Task.detached(priority: .userInitiated) {
                 try DownloadStore.mergeSegments(mergeSegURLs, lengths: mergeSegLens, into: partURL)
             }.value
-            MDMLog("[DL] MERGE done partBytes=\((try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? -1)")
+            MJRLog("[DL] MERGE done partBytes=\((try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? -1)")
             removeSegmentFiles(id: id)
             try await finishDownload(id: id, partURL: partURL)
         } catch is CancellationError {
@@ -1216,7 +1204,7 @@ final class DownloadStore: ObservableObject {
         if let total = item.totalBytes {
             let size = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
             guard size >= total else {
-                throw NSError(domain: "MDMDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "File tidak lengkap (\(size)/\(total) byte); unduhan gagal, bukan selesai."])
+                throw NSError(domain: "MJRDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "File tidak lengkap (\(size)/\(total) byte); unduhan gagal, bukan selesai."])
             }
         }
         let finalURL = downloadsDir.appendingPathComponent(item.fileName)
@@ -1296,13 +1284,13 @@ final class DownloadStore: ObservableObject {
         let audioURL = downloadsDir.appendingPathComponent(isVideo ? partner.fileName : done.fileName)
         guard fm.fileExists(atPath: videoURL.path), fm.fileExists(atPath: audioURL.path) else { return }
         let dest = downloadsDir.appendingPathComponent(mergedName)
-        MDMLog("[YT] gabung otomatis mulai: \(base)")
+        MJRLog("[YT] gabung otomatis mulai: \(base)")
         do {
             try await MediaMuxer.muxOrTranscode(videoFile: videoURL, audioFile: audioURL, outputFile: dest)
             registerCompletedFile(at: dest, sourceURL: done.url, fileName: mergedName)
-            MDMLog("[YT] gabung otomatis selesai: \(mergedName)")
+            MJRLog("[YT] gabung otomatis selesai: \(mergedName)")
         } catch {
-            MDMLog("[YT] gabung otomatis gagal: \(error.localizedDescription)")
+            MJRLog("[YT] gabung otomatis gagal: \(error.localizedDescription)")
         }
     }
 

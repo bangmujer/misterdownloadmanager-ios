@@ -158,7 +158,7 @@ final class TeraboxSession {
             do {
                 let json = try await shorturlinfo()
                 let files = try parseShareResponse(json)
-                MDMLog("[TB] resolve OK files=\(files.count)")
+                MJRLog("[TB] resolve OK files=\(files.count)")
                 return files
             } catch let error as TeraboxError where error.errno == 4000023 && attempt == 0 {
                 lastError = error
@@ -208,7 +208,7 @@ final class TeraboxSession {
         ]
         let json = try await postJSON(path: "/share/download", query: query, body: body, referer: baseReferer)
         let errno = Self.intValue(json["errno"])
-        if errno != 0 { MDMLog("[TB] download errno=\(errno)") }
+        if errno != 0 { MJRLog("[TB] download errno=\(errno)") }
         guard errno == 0 else { throw Self.error(for: json) }
         // /share/download answers dlink as an ARRAY of objects
         // [{"dlink":"https://…","fs_id":…}], not a top-level string —
@@ -224,10 +224,10 @@ final class TeraboxSession {
         }
         if dlinkString == nil { dlinkString = Self.stringValue(json["dlink"]) }
         guard let dlink = dlinkString, let url = URL(string: dlink) else {
-            MDMLog("[TB] download no-dlink errno=\(errno)")
+            MJRLog("[TB] download no-dlink errno=\(errno)")
             throw TeraboxError(errno: Int(errno), message: "Terabox tidak mengembalikan link unduhan (errno \(errno)).")
         }
-        MDMLog("[TB] download dlinkHost=\(url.host ?? "-")")
+        MJRLog("[TB] download dlinkHost=\(url.host ?? "-")")
         return url
     }
 
@@ -269,14 +269,14 @@ final class TeraboxSession {
                 let (data, _) = try await getData(url: url, referer: baseReferer)
                 let text = String(data: data, encoding: .utf8) ?? ""
                 if text.hasPrefix("#EXTM3U") {
-                    MDMLog("[TB] stream quality=\(quality) ok")
+                    MJRLog("[TB] stream quality=\(quality) ok")
                     return url
                 }
                 // A JSON errno (e.g. 130 = transcode missing) — try the
                 // next quality down instead of failing the whole Putar.
-                MDMLog("[TB] stream quality=\(quality) miss prefix=\(text.prefix(40))")
+                MJRLog("[TB] stream quality=\(quality) miss prefix=\(text.prefix(40))")
             } catch {
-                MDMLog("[TB] stream quality=\(quality) error=\(error.localizedDescription)")
+                MJRLog("[TB] stream quality=\(quality) error=\(error.localizedDescription)")
             }
         }
         throw TeraboxError(errno: -1, message: "Terabox tidak punya streaming untuk video ini (semua kualitas gagal).")
@@ -291,7 +291,7 @@ final class TeraboxSession {
         let json = try await getJSON(path: "/api/home/info", query: commonQueryItems(), referer: baseReferer)
         let errno = Self.intValue(json["errno"])
         guard errno == 0 else {
-            MDMLog("[TB] homeinfo errno=\(errno)")
+            MJRLog("[TB] homeinfo errno=\(errno)")
             throw Self.error(for: json)
         }
         guard let sign1 = Self.stringValue(json["sign1"]),
@@ -299,7 +299,7 @@ final class TeraboxSession {
               let sign3 = Self.stringValue(json["sign3"]),
               let timestamp = Self.stringValue(json["timestamp"]) ?? (json["timestamp"] as? NSNumber)?.stringValue,
               !sign1.isEmpty, !sign2.isEmpty, !sign3.isEmpty, !timestamp.isEmpty else {
-            MDMLog("[TB] homeinfo missing sign fields keys=\(json.keys.sorted())")
+            MJRLog("[TB] homeinfo missing sign fields keys=\(json.keys.sorted())")
             throw TeraboxError(errno: -1, message: "Terabox tidak mengembalikan bahan tanda tangan unduhan (home/info).")
         }
         guard let context = JSContext() else {
@@ -307,16 +307,16 @@ final class TeraboxSession {
         }
         context.setObject(sign2, forKeyedSubscript: "sign2src" as NSString)
         guard let fn = context.evaluateScript("new Function('return ' + sign2src)()"), !fn.isUndefined else {
-            MDMLog("[TB] homeinfo sign2 eval failed")
+            MJRLog("[TB] homeinfo sign2 eval failed")
             throw TeraboxError(errno: -1, message: "Gagal menjalankan fungsi tanda tangan Terabox.")
         }
         guard let result = fn.call(withArguments: [sign3, sign1])?.toString(), !result.isEmpty else {
-            MDMLog("[TB] homeinfo sign2 call empty")
+            MJRLog("[TB] homeinfo sign2 call empty")
             throw TeraboxError(errno: -1, message: "Fungsi tanda tangan Terabox tidak mengembalikan nilai.")
         }
         // zd() in the web client is standard base64 of the string's bytes.
         let sign = Data(result.utf8).base64EncodedString()
-        MDMLog("[TB] homeinfo ok sign=true ts=\(timestamp)")
+        MJRLog("[TB] homeinfo ok sign=true ts=\(timestamp)")
         let cached = (sign: sign, timestamp: timestamp)
         downloadSign = cached
         return cached
@@ -363,7 +363,7 @@ final class TeraboxSession {
         // Diagnostics only: which session pieces the WAP page actually
         // yielded (booleans, never values), so a phone test can be
         // read honestly. No behavior change.
-        MDMLog("[TB] WAP jsToken=\(jsToken != nil) pageParams shareid=\(!shareID.isEmpty) uk=\(!uk.isEmpty) sign=\(!sign.isEmpty) ts=\(!timestamp.isEmpty)")
+        MJRLog("[TB] WAP jsToken=\(jsToken != nil) pageParams shareid=\(!shareID.isEmpty) uk=\(!uk.isEmpty) sign=\(!sign.isEmpty) ts=\(!timestamp.isEmpty)")
     }
 
     private func shorturlinfo() async throws -> [String: Any] {
@@ -371,7 +371,7 @@ final class TeraboxSession {
         items.append(URLQueryItem(name: "root", value: "1"))
         let json = try await getJSON(path: "/api/shorturlinfo", query: items, referer: baseReferer)
         let errno = Self.intValue(json["errno"])
-        if errno != 0 { MDMLog("[TB] shorturlinfo errno=\(errno)") }
+        if errno != 0 { MJRLog("[TB] shorturlinfo errno=\(errno)") }
         guard errno == 0 else { throw Self.error(for: json) }
         return json
     }

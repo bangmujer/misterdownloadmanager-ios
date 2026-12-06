@@ -27,7 +27,7 @@ final class TorrentPeerSession {
 
     func connect() async throws {
         let host = NWEndpoint.Host(peer.host)
-        guard let port = NWEndpoint.Port(rawValue: peer.port) else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Port peer rusak."]) }
+        guard let port = NWEndpoint.Port(rawValue: peer.port) else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Port peer rusak."]) }
         let conn = NWConnection(host: host, port: port, using: .tcp)
         self.connection = conn
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -39,7 +39,7 @@ final class TorrentPeerSession {
                 case .failed(let err):
                     if !resumed { resumed = true; cont.resume(throwing: err) }
                 case .cancelled:
-                    if !resumed { resumed = true; cont.resume(throwing: NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Koneksi peer dibatalkan."])) }
+                    if !resumed { resumed = true; cont.resume(throwing: NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Koneksi peer dibatalkan."])) }
                 default: break
                 }
             }
@@ -72,9 +72,9 @@ final class TorrentPeerSession {
                 self.drainBuffer()
             }
             if isComplete || error != nil {
-                self.handshakeContinuation?.resume(throwing: NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Peer menutup koneksi."]))
+                self.handshakeContinuation?.resume(throwing: NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Peer menutup koneksi."]))
                 self.handshakeContinuation = nil
-                self.pieceContinuation?.resume(throwing: NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Peer menutup koneksi."]))
+                self.pieceContinuation?.resume(throwing: NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Peer menutup koneksi."]))
                 self.pieceContinuation = nil
                 return
             }
@@ -89,7 +89,7 @@ final class TorrentPeerSession {
             buffer.removeFirst(68)
             // Validate info hash echoed back (bytes 28..<48).
             guard hs.count == 68, hs.subdata(in: 28..<48) == info.infoHash else {
-                handshakeContinuation?.resume(throwing: NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Peer menolak info-hash."]))
+                handshakeContinuation?.resume(throwing: NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Peer menolak info-hash."]))
                 handshakeContinuation = nil
                 return
             }
@@ -182,13 +182,13 @@ final class TorrentPeerSession {
     }
 
     static func downloadTorrent(info: TorrentInfo, destination: URL, onProgress: ((Double) -> Void)?) async throws {
-        var peerID = Data("MDM-IOS-".utf8)
+        var peerID = Data("MJR-IOS-".utf8)
         peerID.append(Data((0..<12).map { _ in UInt8.random(in: 0...9) + 48 }))
         let left = info.totalLength
         let peers = try await TorrentClient.announce(info: info, peerID: peerID, port: 6881, left: left)
-        guard !peers.isEmpty else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tracker tidak mengembalikan peer."]) }
+        guard !peers.isEmpty else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tracker tidak mengembalikan peer."]) }
         // Single-file only for the actual bytes; multi-file torrents are listed in UI.
-        guard info.isSingleFile else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Torrent multi-file belum didukung di port iOS ini (baru metadata + daftar file)."]) }
+        guard info.isSingleFile else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Torrent multi-file belum didukung di port iOS ini (baru metadata + daftar file)."]) }
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let handle = try FileHandle(forWritingTo: destination)
         var lastError: Error?
@@ -209,7 +209,7 @@ final class TorrentPeerSession {
                 do {
                     let data = try await session.downloadPiece(index: pieceIndex, length: pieceLen)
                     let hash = Data(Insecure.SHA1.hash(data: data))
-                    guard hash == info.pieces[pieceIndex] else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Piece \(pieceIndex) gagal verifikasi SHA1."]) }
+                    guard hash == info.pieces[pieceIndex] else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Piece \(pieceIndex) gagal verifikasi SHA1."]) }
                     try handle.seek(toOffset: UInt64(Int64(pieceIndex) * info.pieceLength))
                     try handle.write(contentsOf: data)
                     completedPieces += 1
@@ -224,7 +224,7 @@ final class TorrentPeerSession {
         }
         try? handle.close()
         if completedPieces < info.pieces.count {
-            throw lastError ?? NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Semua peer gagal sebelum torrent selesai."])
+            throw lastError ?? NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Semua peer gagal sebelum torrent selesai."])
         }
     }
 }

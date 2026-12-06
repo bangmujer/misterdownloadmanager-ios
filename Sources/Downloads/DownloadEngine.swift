@@ -203,8 +203,8 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         // didCompleteWithError memenangkannya atas error task
         // (-999) seperti sebelumnya.
         if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            MDMLog("[DL] SEGMENT status=\(http.statusCode) mime=\(http.mimeType ?? "-")")
-            let responseError = NSError(domain: "MDMDownload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(http.statusCode)"])
+            MJRLog("[DL] SEGMENT status=\(http.statusCode) mime=\(http.mimeType ?? "-")")
+            let responseError = NSError(domain: "MJRDownload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(http.statusCode)"])
             try? record.fileHandle.close()
             finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: responseError, bytes: 0)
             return
@@ -240,23 +240,23 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
 
     /// Tempel hasil tugas yatim (proses baru tanpa record — app
     /// dibunuh lalu dibangunkan sistem di background): tujuan
-    /// dibaca dari taskDescription ("mdm:<namaFile>") yang ditulis
+    /// dibaca dari taskDescription ("mjr:<namaFile>") yang ditulis
     /// downloadRange saat tugas dibuat. Tanpa ini, byte yang
     /// selesai di background terbuang dan progres tampak beku
     /// sampai app dibuka lagi (1 Des 2026). Respons non-2xx
     /// dibuang seperti jalur record biasa.
     private func adoptOrphanDownload(downloadTask: URLSessionDownloadTask, location: URL) {
         if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            MDMLog("[DL] orphan status=\(http.statusCode) dibuang")
+            MJRLog("[DL] orphan status=\(http.statusCode) dibuang")
             return
         }
-        guard let desc = downloadTask.taskDescription, desc.hasPrefix("mdm:") else {
-            MDMLog("[DL] orphan tanpa taskDescription, temp dibuang")
+        guard let desc = downloadTask.taskDescription, desc.hasPrefix("mjr:") else {
+            MJRLog("[DL] orphan tanpa taskDescription, temp dibuang")
             return
         }
         let name = String(desc.dropFirst(4))
         guard !name.isEmpty, !name.contains("/") else {
-            MDMLog("[DL] orphan taskDescription aneh, temp dibuang")
+            MJRLog("[DL] orphan taskDescription aneh, temp dibuang")
             return
         }
         let dest = name.hasSuffix(".part")
@@ -283,9 +283,9 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         }
         BackgroundDownloadDelegate.orphanCopyLock.unlock()
         if let copyError {
-            MDMLog("[DL] orphan tempel gagal \(name): \(copyError.localizedDescription)")
+            MJRLog("[DL] orphan tempel gagal \(name): \(copyError.localizedDescription)")
         } else {
-            MDMLog("[DL] orphan ditempel \(name) bytes=\(copied)")
+            MJRLog("[DL] orphan ditempel \(name) bytes=\(copied)")
         }
     }
 
@@ -308,19 +308,19 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         let bytesWritten = record.bytesWritten
         lock.unlock()
         if let responseError {
-            MDMLog("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
+            MJRLog("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
             finishRecord(record, taskIdentifier: task.taskIdentifier, error: responseError, bytes: bytesWritten)
         } else if let error {
             // Jeda pengguna membatalkan task (-999); dicatat sebagai
             // cancel, bukan kegagalan, supaya log tes perangkat jujur.
             if (error as NSError).code == NSURLErrorCancelled {
-                MDMLog("[DL] END bytes=\(bytesWritten) cancelled")
+                MJRLog("[DL] END bytes=\(bytesWritten) cancelled")
             } else {
-                MDMLog("[DL] END bytes=\(bytesWritten) error=\(error.localizedDescription)")
+                MJRLog("[DL] END bytes=\(bytesWritten) error=\(error.localizedDescription)")
             }
             finishRecord(record, taskIdentifier: task.taskIdentifier, error: error, bytes: bytesWritten)
         } else {
-            MDMLog("[DL] END bytes=\(bytesWritten) done")
+            MJRLog("[DL] END bytes=\(bytesWritten) done")
             finishRecord(record, taskIdentifier: task.taskIdentifier, error: nil, bytes: bytesWritten)
         }
     }
@@ -330,7 +330,7 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
     /// dititipkan AppDelegate.
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         if let handler = BackgroundDownloadSession.takeBackgroundCompletionHandler() {
-            MDMLog("[DL] event sesi background selesai")
+            MJRLog("[DL] event sesi background selesai")
             handler()
         }
     }
@@ -383,7 +383,7 @@ enum BackgroundDownloadSession {
             // di downloadRangeForeground.
             let config = DownloadEngine.backgroundSessionConfiguration(settings: settings)
             // Antrean delegate konkuren: callback segmen yang berbeda
-            // boleh jalan bersamaan (ini yang membuat pola MDM cepat);
+            // boleh jalan bersamaan (ini yang membuat pola MJR Browser cepat);
             // callback untuk satu task tetap diserikan URLSession.
             // Batas 64 menampung slider koneksi 1-60 + tugas probe
             // tanpa antrean yang tersumbat Thread.sleep limiter.
@@ -438,10 +438,10 @@ enum BackgroundDownloadSession {
                 }
             }
             if cancelled > 0 {
-                MDMLog("[DL] tugas yatim dari peluncuran sebelumnya dibatalkan: \(cancelled) (byte di disk utuh, dipakai resume)")
+                MJRLog("[DL] tugas yatim dari peluncuran sebelumnya dibatalkan: \(cancelled) (byte di disk utuh, dipakai resume)")
             }
             if leftRunning > 0 {
-                MDMLog("[DL] tugas yatim dibiarkan jalan di background: \(leftRunning)")
+                MJRLog("[DL] tugas yatim dibiarkan jalan di background: \(leftRunning)")
             }
         }
     }
@@ -455,14 +455,14 @@ enum BackgroundDownloadSession {
         session.getAllTasks { tasks in
             var cancelled = 0
             for task in tasks where !BackgroundDownloadDelegate.shared.hasRecord(taskIdentifier: task.taskIdentifier) {
-                guard let desc = task.taskDescription, desc.hasPrefix("mdm:") else { continue }
+                guard let desc = task.taskDescription, desc.hasPrefix("mjr:") else { continue }
                 if fileNames.contains(String(desc.dropFirst(4))) {
                     task.cancel()
                     cancelled += 1
                 }
             }
             if cancelled > 0 {
-                MDMLog("[DL] tugas yatim item ini dibatalkan sebelum percobaan baru: \(cancelled)")
+                MJRLog("[DL] tugas yatim item ini dibatalkan sebelum percobaan baru: \(cancelled)")
             }
             completion()
         }
@@ -490,7 +490,7 @@ enum BackgroundDownloadSession {
 /// Delegate pola lama (pra-1.0.18, dipulihkan di 1.0.37): satu sesi
 /// foreground + satu delegate per panggilan downloadRange, memakai
 /// DATA task yang menulis langsung ke file handle begitu data tiba.
-/// Pola inilah yang membuat unduhan MDM cepat (5-7 MB/s, 60
+/// Pola inilah yang membuat unduhan MJR Browser cepat (5-7 MB/s, 60
 /// koneksi); sesi background bersama (1.0.18+) memelankan throughput
 /// lewat daemon sistem — Mode Cepat sesi-bersama (1.0.35) hanya
 /// mencapai 500 KB/s di perangkat, Mode Latar 229 KB/s.
@@ -530,8 +530,8 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            MDMLog("[DL] SEGMENT status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
-            responseError = NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
+            MJRLog("[DL] SEGMENT status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
+            responseError = NSError(domain: "MJRDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
             completionHandler(.cancel)
             return
         }
@@ -563,19 +563,19 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
         // palsu yang sunyi itu menjadi kegagalan yang terlihat
         // dengan penyebab yang benar.
         if let responseError {
-            MDMLog("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
+            MJRLog("[DL] END bytes=\(bytesWritten) error=\(responseError.localizedDescription)")
             continuation?.resume(throwing: responseError)
         } else if let err = error {
             // Pembatalan pengguna (-999) dicatat sebagai cancel,
             // bukan kegagalan, supaya log perangkat terbaca jujur.
             if (err as NSError).code == NSURLErrorCancelled {
-                MDMLog("[DL] END bytes=\(bytesWritten) cancelled")
+                MJRLog("[DL] END bytes=\(bytesWritten) cancelled")
             } else {
-                MDMLog("[DL] END bytes=\(bytesWritten) error=\(err.localizedDescription)")
+                MJRLog("[DL] END bytes=\(bytesWritten) error=\(err.localizedDescription)")
             }
             continuation?.resume(throwing: err)
         } else {
-            MDMLog("[DL] END bytes=\(bytesWritten) done")
+            MJRLog("[DL] END bytes=\(bytesWritten) done")
             continuation?.resume(returning: bytesWritten)
         }
         continuation = nil
@@ -661,8 +661,8 @@ enum DownloadEngine {
             // Diagnostics only: the exact status + mime the CDN answered
             // with, so a phone test can be read honestly (status, bytes,
             // HTML-vs-binary) without guessing. No behavior change.
-            MDMLog("[DL] PROBE status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
-            throw NSError(domain: "MDMDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
+            MJRLog("[DL] PROBE status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
+            throw NSError(domain: "MJRDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
         }
         var total: Int64?
         if let cr = http.value(forHTTPHeaderField: "Content-Range") {
@@ -684,7 +684,7 @@ enum DownloadEngine {
         // The 1-byte probe body is already in hand; sniffing its head
         // costs nothing and changes nothing about the download.
         let head = String(data: data.prefix(64), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        MDMLog("[DL] PROBE status=\(http.statusCode) mime=\(http.mimeType ?? "-") total=\(total.map(String.init) ?? "-") acceptRanges=\(accept) htmlBody=\(head.hasPrefix("<"))")
+        MJRLog("[DL] PROBE status=\(http.statusCode) mime=\(http.mimeType ?? "-") total=\(total.map(String.init) ?? "-") acceptRanges=\(accept) htmlBody=\(head.hasPrefix("<"))")
         return ProbeResult(totalBytes: total, acceptRanges: accept, fileName: fileName, mimeType: http.mimeType, finalURL: http.url ?? url)
     }
 
@@ -749,7 +749,7 @@ enum DownloadEngine {
         // 0/93224 byte). Range nil (unduh utuh) tidak kena aturan
         // ini: file kosong yang sah tetap ditangani size guard.
         if range != nil && landed == 0 {
-            throw NSError(domain: "MDMDownload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Server menjawab 0 byte untuk rentang yang diminta; mencoba lagi."])
+            throw NSError(domain: "MJRDownload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Server menjawab 0 byte untuk rentang yang diminta; mencoba lagi."])
         }
         return landed
     }
@@ -781,7 +781,7 @@ enum DownloadEngine {
         // Kunci tugas untuk log/adopsi: tugas tanpa record (yatim
         // dari peluncuran sebelumnya) dibatalkan delegate saat
         // callback-nya tiba.
-        task.taskDescription = "mdm:\(destination.lastPathComponent)"
+        task.taskDescription = "mjr:\(destination.lastPathComponent)"
         let record = BackgroundDownloadDelegate.Record(fileHandle: handle, onBytes: onBytes, limiter: limiter)
         BackgroundDownloadDelegate.shared.attach(taskIdentifier: task.taskIdentifier, record: record)
         return try await withTaskCancellationHandler {

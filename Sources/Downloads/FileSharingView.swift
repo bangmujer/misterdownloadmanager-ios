@@ -49,7 +49,7 @@ struct FileSharingView: View {
                     } else if store.settings.remoteControlEnabled {
                         Image(systemName: "wifi.exclamationmark")
                             .font(.largeTitle)
-                            .foregroundStyle(Color.mdmAccent)
+                            .foregroundStyle(Color.mjrAccent)
                         Text("Perangkat ini belum terhubung ke WiFi, jadi tidak ada alamat berbagi. Hubungkan perangkat ini ke WiFi yang sama dengan perangkat tujuan, lalu nonaktifkan dan aktifkan lagi Remote control agar alamat berbagi diperbarui.")
                             .multilineTextAlignment(.center)
                             .foregroundStyle(.secondary)
@@ -60,7 +60,7 @@ struct FileSharingView: View {
                     } else {
                         Image(systemName: "wifi")
                             .font(.largeTitle)
-                            .foregroundStyle(Color.mdmAccent)
+                            .foregroundStyle(Color.mjrAccent)
                         Text("Berbagi berkas via WiFi memakai server yang sama dengan Remote control. Aktifkan untuk menampilkan kode QR dan alamat berbagi.")
                             .multilineTextAlignment(.center)
                             .foregroundStyle(.secondary)
@@ -74,7 +74,7 @@ struct FileSharingView: View {
                 }
                 .padding()
             }
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .navigationTitle("Berbagi via WiFi")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }

@@ -21,14 +21,14 @@ struct BencodeParser {
     var index: Data.Index
     init(data: Data) { self.data = data; self.index = data.startIndex }
     mutating func parse() throws -> BValue {
-        guard index < data.endIndex else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Torrent tidak lengkap."]) }
+        guard index < data.endIndex else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Torrent tidak lengkap."]) }
         let byte = data[index]
         switch byte {
         case UInt8(ascii: "i"):
             index += 1
             var end = index
             while end < data.endIndex && data[end] != UInt8(ascii: "e") { end += 1 }
-            guard end < data.endIndex, let str = String(data: data[index..<end], encoding: .utf8), let v = Int64(str) else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Bilangan bencode rusak."]) }
+            guard end < data.endIndex, let str = String(data: data[index..<end], encoding: .utf8), let v = Int64(str) else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Bilangan bencode rusak."]) }
             index = data.index(after: end)
             return .int(v)
         case UInt8(ascii: "l"):
@@ -42,16 +42,16 @@ struct BencodeParser {
             var dict: [String: BValue] = [:]
             while data[index] != UInt8(ascii: "e") {
                 let key = try parse()
-                guard case .bytes(let kb) = key, let ks = String(data: kb, encoding: .utf8) else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Kunci bencode rusak."]) }
+                guard case .bytes(let kb) = key, let ks = String(data: kb, encoding: .utf8) else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Kunci bencode rusak."]) }
                 dict[ks] = try parse()
             }
             index += 1
             return .dict(dict)
         default:
-            guard byte >= 48 && byte <= 57 else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Bencode tidak dikenali."]) }
+            guard byte >= 48 && byte <= 57 else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Bencode tidak dikenali."]) }
             var end = index
             while end < data.endIndex && data[end] != UInt8(ascii: ":") { end += 1 }
-            guard end < data.endIndex, let lenStr = String(data: data[index..<end], encoding: .utf8), let len = Int(lenStr) else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Panjang string bencode rusak."]) }
+            guard end < data.endIndex, let lenStr = String(data: data[index..<end], encoding: .utf8), let len = Int(lenStr) else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Panjang string bencode rusak."]) }
             let start = data.index(after: end)
             let stop = data.index(start, offsetBy: len, limitedBy: data.endIndex) ?? data.endIndex
             let slice = data[start..<stop]
@@ -84,12 +84,12 @@ struct TorrentInfo {
 enum TorrentClient {
     static func parseTorrent(data: Data) throws -> TorrentInfo {
         // Find the raw "4:info" dict slice so the info-hash is over the exact bytes.
-        guard let infoRange = findInfoDict(in: data) else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Info dict tidak ditemukan."]) }
+        guard let infoRange = findInfoDict(in: data) else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Info dict tidak ditemukan."]) }
         let infoBytes = data[infoRange]
         let infoHash = Data(Insecure.SHA1.hash(data: infoBytes))
         var parser = BencodeParser(data: data)
         let top = try parser.parse()
-        guard case .dict(let root) = top, case .dict(let info) = root["info"] else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Struktur .torrent rusak."]) }
+        guard case .dict(let root) = top, case .dict(let info) = root["info"] else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Struktur .torrent rusak."]) }
         func str(_ v: BValue?) -> String? { guard case .bytes(let d) = v else { return nil }; return String(data: d, encoding: .utf8) }
         func int(_ v: BValue?) -> Int64? { guard case .int(let i) = v else { return nil }; return i }
         let name = str(info["name"]) ?? "torrent"
@@ -156,18 +156,18 @@ enum TorrentClient {
     static func announce(info: TorrentInfo, peerID: Data, port: UInt16, uploaded: Int64 = 0, downloaded: Int64 = 0, left: Int64) async throws -> [Peer] {
         let trackers = ([info.announce] + info.announceList).filter { $0.hasPrefix("http") }
         guard let tracker = trackers.first, var comps = URLComponents(string: tracker) else {
-            throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tidak ada tracker HTTP. Tracker UDP tidak didukung di port iOS ini."])
+            throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tidak ada tracker HTTP. Tracker UDP tidak didukung di port iOS ini."])
         }
         let hashEscaped = info.infoHash.map { String(format: "%%%02X", $0) }.joined()
         let peerEscaped = peerID.map { String(format: "%%%02X", $0) }.joined()
         comps.percentEncodedQuery = "info_hash=\(hashEscaped)&peer_id=\(peerEscaped)&port=\(port)&uploaded=\(uploaded)&downloaded=\(downloaded)&left=\(left)&compact=1&event=started"
-        guard let url = comps.url else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "URL tracker rusak."]) }
+        guard let url = comps.url else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "URL tracker rusak."]) }
         let (data, _) = try await URLSession.shared.data(from: url)
         var parser = BencodeParser(data: data)
         let resp = try parser.parse()
-        guard case .dict(let dict) = resp else { throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Respons tracker rusak."]) }
+        guard case .dict(let dict) = resp else { throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Respons tracker rusak."]) }
         if case .bytes(let failure) = dict["failure reason"], let msg = String(data: failure, encoding: .utf8) {
-            throw NSError(domain: "MDMTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tracker: \(msg)"])
+            throw NSError(domain: "MJRTorrent", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tracker: \(msg)"])
         }
         var peers: [Peer] = []
         if case .bytes(let compact) = dict["peers"] {

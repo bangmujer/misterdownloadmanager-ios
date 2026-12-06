@@ -37,7 +37,7 @@ enum ArchiveExtractor {
 
 extension String {
     /// S2: escape for interpolation into the remote control page's HTML.
-    var mdmHTMLEscaped: String {
+    var mjrHTMLEscaped: String {
         var out = self
         out = out.replacingOccurrences(of: "&", with: "&amp;")
         out = out.replacingOccurrences(of: "<", with: "&lt;")
@@ -49,7 +49,7 @@ extension String {
 
     /// Escape for interpolation into a single-quoted JavaScript string
     /// literal in the remote pages (file names can contain quotes).
-    var mdmJSEscaped: String {
+    var mjrJSEscaped: String {
         var out = self
         out = out.replacingOccurrences(of: "\\", with: "\\\\")
         out = out.replacingOccurrences(of: "'", with: "\\'")
@@ -59,7 +59,7 @@ extension String {
     }
 }
 
-/// Minimal LAN remote control, mirroring MDM's mdm-remote idea: while the app
+/// Minimal LAN remote control, mirroring the upstream remote-control idea: while the app
 /// is in the foreground, a paired phone/browser on the same Wi-Fi can list
 /// downloads and add/pause/resume them over plain HTTP on the chosen port.
 /// S1: every request must carry the pairing token — as a `?token=` query
@@ -85,12 +85,12 @@ final class RemoteServer {
     /// `store.downloadsDir` here needs this context (run #172 failed
     /// without it: "main actor-isolated property 'downloadsDir' can not
     /// be referenced from a nonisolated context"). Call sites are
-    /// MDMApp onAppear/onChange — already on the main actor.
+    /// MJRApp onAppear/onChange — already on the main actor.
     @MainActor
     func start(store: DownloadStore, port: UInt16) {
         self.store = store
         shareBaseDir = store.downloadsDir
-        _ = MDMSecrets.ensureRemoteToken()
+        _ = MJRSecrets.ensureRemoteToken()
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
@@ -102,7 +102,7 @@ final class RemoteServer {
         listener?.stateUpdateHandler = { state in
             if case .ready = state {
                 if let ip = Self.localIPAddress() {
-                    let address = "http://\(ip):\(port)/?token=\(MDMSecrets.ensureRemoteToken())"
+                    let address = "http://\(ip):\(port)/?token=\(MJRSecrets.ensureRemoteToken())"
                     Task { @MainActor in store.remoteAddress = address }
                 } else {
                     // No LAN address (phone not on Wi-Fi): leave the
@@ -154,7 +154,7 @@ final class RemoteServer {
     /// Token check shared by the HTML pages and the file-sharing routes:
     /// returns the token when the request carries it, nil otherwise.
     private func authorizedToken(rawPath: String, headers: [String: String]) -> String? {
-        let token = MDMSecrets.ensureRemoteToken()
+        let token = MJRSecrets.ensureRemoteToken()
         let comps = URLComponents(string: "http://x\(rawPath)")
         let queryToken = comps?.queryItems?.first(where: { $0.name == "token" })?.value
         let headerToken = headers["authorization"].map { $0.replacingOccurrences(of: "Bearer ", with: "") }
@@ -169,14 +169,14 @@ final class RemoteServer {
         }
         let comps = URLComponents(string: "http://x\(rawPath)")
         let path = comps?.path ?? rawPath
-        guard let store = store else { return ("200 OK", "<h1>MDM iOS</h1>") }
+        guard let store = store else { return ("200 OK", "<h1>MJR Browser (iOS)</h1>") }
         // Actions are read synchronously from the store's published state on the
         // main actor via a quick hop; mutations go through Task so the HTTP
         // reply is never blocked on the UI thread.
         if path.hasPrefix("/add") {
             if let url = comps?.queryItems?.first(where: { $0.name == "url" })?.value {
                 Task { @MainActor in _ = store.addItem(urlString: url) }
-                return ("200 OK", "<h1>Added</h1><p>\(url.mdmHTMLEscaped)</p><a href='/?token=\(token.mdmHTMLEscaped)'>Back</a>")
+                return ("200 OK", "<h1>Added</h1><p>\(url.mjrHTMLEscaped)</p><a href='/?token=\(token.mjrHTMLEscaped)'>Back</a>")
             }
         }
         if path.hasPrefix("/pause/") {
@@ -209,16 +209,16 @@ final class RemoteServer {
         // cannot safely read @Published state, so render from a cached copy
         // refreshed by the store (see RemoteSnapshot below).
         let rows = RemoteSnapshot.shared.rows.map { row in
-            "<li>\(row.name.mdmHTMLEscaped) — \(row.state.mdmHTMLEscaped) \(Int(row.progress * 100))% — <a href='/pause/\(row.id)?token=\(token.mdmHTMLEscaped)'>Pause</a> <a href='/resume/\(row.id)?token=\(token.mdmHTMLEscaped)'>Resume</a></li>"
+            "<li>\(row.name.mjrHTMLEscaped) — \(row.state.mjrHTMLEscaped) \(Int(row.progress * 100))% — <a href='/pause/\(row.id)?token=\(token.mjrHTMLEscaped)'>Pause</a> <a href='/resume/\(row.id)?token=\(token.mjrHTMLEscaped)'>Resume</a></li>"
         }.joined()
-        return ("200 OK", "<html><head><meta name='viewport' content='width=device-width'></head><body><h1>MJR Browser (iOS)</h1><p>Remote control — token pairing aktif.</p><p><a href='/files?token=\(token.mdmHTMLEscaped)'>Berkas unduhan — berbagi via WiFi</a></p><form action='/add'><input type='hidden' name='token' value='\(token.mdmHTMLEscaped)'><input name='url' placeholder='https://…' size='40'><button>Add</button></form><ul>\(rows)</ul></body></html>")
+        return ("200 OK", "<html><head><meta name='viewport' content='width=device-width'></head><body><h1>MJR Browser (iOS)</h1><p>Remote control — token pairing aktif.</p><p><a href='/files?token=\(token.mjrHTMLEscaped)'>Berkas unduhan — berbagi via WiFi</a></p><form action='/add'><input type='hidden' name='token' value='\(token.mjrHTMLEscaped)'><input name='url' placeholder='https://…' size='40'><button>Add</button></form><ul>\(rows)</ul></body></html>")
     }
 
     /// `GET /files` listing (and 404 for paths outside the shared folder or
     /// that do not exist). File downloads themselves are intercepted in
     /// `handle` and streamed by `serveFileDownloadIfNeeded`.
     private func filesListingResponse(relativePath: String, token: String) -> (String, String) {
-        let pageHead = "<html><head><meta name='viewport' content='width=device-width'><style>button{margin-left:8px}</style><script>function mdmDelete(rel,name){if(!confirm('Hapus '+JSON.stringify(name)+'? Salinannya dicadangkan dulu bila cadangan otomatis aktif.'))return;fetch('/files/delete?token=\(token.mdmHTMLEscaped)&file='+encodeURIComponent(rel),{method:'POST'}).then(function(r){if(r.ok){location.reload();}else{alert('Gagal menghapus ('+r.status+').');}}).catch(function(){alert('Gagal menghapus.');});}</script></head><body>"
+        let pageHead = "<html><head><meta name='viewport' content='width=device-width'><style>button{margin-left:8px}</style><script>function mjrDelete(rel,name){if(!confirm('Hapus '+JSON.stringify(name)+'? Salinannya dicadangkan dulu bila cadangan otomatis aktif.'))return;fetch('/files/delete?token=\(token.mjrHTMLEscaped)&file='+encodeURIComponent(rel),{method:'POST'}).then(function(r){if(r.ok){location.reload();}else{alert('Gagal menghapus ('+r.status+').');}}).catch(function(){alert('Gagal menghapus.');});}</script></head><body>"
         guard let base = shareBaseDir else {
             return ("200 OK", "\(pageHead)<h1>Berbagi berkas belum siap</h1></body></html>")
         }
@@ -242,26 +242,26 @@ final class RemoteServer {
         let rows = sorted.map { entry -> String in
             let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
             let rel = relativePath.isEmpty ? entry.lastPathComponent : relativePath + "/" + entry.lastPathComponent
-            let href = "/files/" + (rel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rel) + "?token=\(token.mdmHTMLEscaped)"
-            let name = entry.lastPathComponent.mdmHTMLEscaped
-            let deleteButton = "<button onclick=\"mdmDelete('\(rel.mdmJSEscaped)','\(entry.lastPathComponent.mdmJSEscaped)')\">Hapus</button>"
+            let href = "/files/" + (rel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rel) + "?token=\(token.mjrHTMLEscaped)"
+            let name = entry.lastPathComponent.mjrHTMLEscaped
+            let deleteButton = "<button onclick=\"mjrDelete('\(rel.mjrJSEscaped)','\(entry.lastPathComponent.mjrJSEscaped)')\">Hapus</button>"
             if isDirectory {
                 return "<li>📁 <a href='\(href)'>\(name)/</a>\(deleteButton)</li>"
             }
             let size = (try? entry.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             let sizeText = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
-            return "<li>📄 <a href='\(href)'>\(name)</a> (\(sizeText.mdmHTMLEscaped))\(deleteButton)</li>"
+            return "<li>📄 <a href='\(href)'>\(name)</a> (\(sizeText.mjrHTMLEscaped))\(deleteButton)</li>"
         }.joined()
         let parentLink: String
         if relativePath.isEmpty {
             parentLink = ""
         } else {
             let parent = (relativePath as NSString).deletingLastPathComponent
-            let parentHref = parent.isEmpty ? "/files?token=\(token.mdmHTMLEscaped)" : "/files/\(parent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? parent)?token=\(token.mdmHTMLEscaped)"
+            let parentHref = parent.isEmpty ? "/files?token=\(token.mjrHTMLEscaped)" : "/files/\(parent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? parent)?token=\(token.mjrHTMLEscaped)"
             parentLink = "<p><a href='\(parentHref)'>← Kembali</a></p>"
         }
-        let title = relativePath.isEmpty ? "Berkas unduhan" : "Berkas unduhan — \(relativePath.mdmHTMLEscaped)"
-        return ("200 OK", "\(pageHead)<h1>\(title)</h1><p><a href='/?token=\(token.mdmHTMLEscaped)'>← Remote control</a></p>\(parentLink)<ul>\(rows)</ul><p>Unduhan langsung dari folder Unduhan di perangkat ini, selama aplikasi terbuka. Berkas bisa dihapus dari halaman ini — salinannya dicadangkan dulu bila cadangan otomatis aktif (File Saya → Cadangan & Baru dihapus).</p></body></html>")
+        let title = relativePath.isEmpty ? "Berkas unduhan" : "Berkas unduhan — \(relativePath.mjrHTMLEscaped)"
+        return ("200 OK", "\(pageHead)<h1>\(title)</h1><p><a href='/?token=\(token.mjrHTMLEscaped)'>← Remote control</a></p>\(parentLink)<ul>\(rows)</ul><p>Unduhan langsung dari folder Unduhan di perangkat ini, selama aplikasi terbuka. Berkas bisa dihapus dari halaman ini — salinannya dicadangkan dulu bila cadangan otomatis aktif (File Saya → Cadangan & Baru dihapus).</p></body></html>")
     }
 
     /// Removes one file or folder from the shared Downloads folder.
@@ -288,11 +288,11 @@ final class RemoteServer {
         do {
             try WQRemoval.remove(target)
         } catch {
-            return ("500 Internal Server Error", "\(pageHead)<h1>500 — gagal menghapus</h1><p>\(error.localizedDescription.mdmHTMLEscaped)</p></body></html>")
+            return ("500 Internal Server Error", "\(pageHead)<h1>500 — gagal menghapus</h1><p>\(error.localizedDescription.mjrHTMLEscaped)</p></body></html>")
         }
         let parent = (relativePath as NSString).deletingLastPathComponent
-        let backHref = parent.isEmpty ? "/files?token=\(token.mdmHTMLEscaped)" : "/files/\(parent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? parent)?token=\(token.mdmHTMLEscaped)"
-        return ("200 OK", "\(pageHead)<h1>Terhapus</h1><p>\(target.lastPathComponent.mdmHTMLEscaped) sudah dihapus.</p><p><a href='\(backHref)'>← Kembali ke daftar berkas</a></p></body></html>")
+        let backHref = parent.isEmpty ? "/files?token=\(token.mjrHTMLEscaped)" : "/files/\(parent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? parent)?token=\(token.mjrHTMLEscaped)"
+        return ("200 OK", "\(pageHead)<h1>Terhapus</h1><p>\(target.lastPathComponent.mjrHTMLEscaped) sudah dihapus.</p><p><a href='\(backHref)'>← Kembali ke daftar berkas</a></p></body></html>")
     }
 
     /// Streams one shared file in 64 KB chunks so a large download never

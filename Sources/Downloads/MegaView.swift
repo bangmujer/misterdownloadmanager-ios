@@ -77,7 +77,7 @@ struct MegaView: View {
             }
             .navigationTitle("MEGA")
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Tutup") { dismiss() } }
             }
