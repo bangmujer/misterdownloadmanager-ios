@@ -82,6 +82,7 @@ See [FEATURES.md](FEATURES.md) for the detailed feature reference, including wha
 |---|---|---|---|
 | iOS / iPadOS (iPhone, iPad) | iOS 16.0 | Unsigned IPA | Available |
 | macOS (Apple Silicon + Intel) | Mac Catalyst | Universal DMG | Available |
+| macOS Native (Chromium / CEF) | TBD | Universal DMG | Pre-release |
 | Android / Windows / Linux | — | Flutter port | Separate repo: [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) |
 
 iPad has its own layout (sectioned sidebar, two-column Downloads); macOS opens on the Browser in Floating Chrome: a full-bleed page with a floating pill toolbar and a slide-in sidebar (Start Page, tab groups, tabs, Saved), AI/My Files/Tools as panel overlays. Other tabs live in a unified Mac shell (app sidebar with navigation + recent + favourites); Downloads is a compact table with filters/search/sort, My Files is Finder-style with a locations sidebar, and Tools is a category workspace. Builds run on GitHub Actions for every push to `main`.
@@ -101,6 +102,8 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
   ```sh
   curl -L -o MisterDownloadManager.dmg https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg
   ```
+
+- **macOS Native (Chromium)** — **Pre-release:** a separate native Mac app with the Chromium engine (CEF) is in development in this repo, alongside the Catalyst app above. No downloadable build yet — the first native DMG will appear on the [releases page](https://github.com/bangmujer/misterdownloadmanager-ios/releases).
 
 ### Installing on macOS (including Hackintosh)
 
