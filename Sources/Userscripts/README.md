@@ -1,6 +1,6 @@
 # Userscripts — skrip injeksi halaman web
 
-Skrip JavaScript yang disuntikkan ke setiap halaman web MDM.
+Skrip JavaScript yang disuntikkan ke setiap halaman web MJR Browser.
 Saat ini: `TimerBypassScript` (lewati timer / jam virtual).
 
 Skrip inline yang masih menempel di `Browser.swift` dan
