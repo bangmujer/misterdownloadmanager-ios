@@ -146,7 +146,7 @@ enum GzipIO {
         defer { try? outHandle.close() }
         try outHandle.write(Data(gzipHeader))
 
-        var stream = compression_stream()
+        var stream = compression_stream(dst_ptr: nil, dst_size: 0, src_ptr: nil, src_size: 0, state: nil)
         guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
             throw BackupError.ioError("Gagal memulai kompresi")
         }
@@ -168,7 +168,7 @@ enum GzipIO {
             while true {
                 stream.dst_ptr = outBuffer
                 stream.dst_size = chunkSize
-                let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE : 0)
+                let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE : compression_stream_flags(rawValue: 0))
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
                     stuck = 0
@@ -281,7 +281,7 @@ enum GzipIO {
         let storedCRC = trailer.withUnsafeBytes { $0.load(as: UInt32.self) }.littleEndian
         let storedSize = trailer.withUnsafeBytes { $0.load(fromByteOffset: 4, as: UInt32.self) }.littleEndian
 
-        var stream = compression_stream()
+        var stream = compression_stream(dst_ptr: nil, dst_size: 0, src_ptr: nil, src_size: 0, state: nil)
         guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
             throw BackupError.ioError("Gagal memulai dekompresi")
         }
@@ -305,7 +305,7 @@ enum GzipIO {
                 while true {
                     stream.dst_ptr = outBuffer
                     stream.dst_size = chunkSize
-                    let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE : 0)
+                    let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE : compression_stream_flags(rawValue: 0))
                     let produced = chunkSize - stream.dst_size
                     if produced > 0 {
                         stuck = 0
@@ -507,12 +507,12 @@ enum TarIO {
             pendingLongName = nil
             if typeflag == UInt8(ascii: "L") {
                 let nameData = try readExact(handle: handle, count: Int(size))
-                skipPadding(handle: handle, size: size)
+                skipPadding(handle: handle, size: UInt64(size))
                 pendingLongName = String(bytes: nameData.prefix(while: { $0 != 0 }), encoding: .utf8)
                 continue
             }
             guard !name.isEmpty else {
-                skipPadding(handle: handle, size: size)
+                skipPadding(handle: handle, size: UInt64(size))
                 continue
             }
             guard isSafeRelativePath(name) else {
@@ -524,7 +524,7 @@ enum TarIO {
                 continue
             }
             guard typeflag == UInt8(ascii: "0") || typeflag == 0 else {
-                skipPadding(handle: handle, size: size)
+                skipPadding(handle: handle, size: UInt64(size))
                 continue
             }
             try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -535,16 +535,16 @@ enum TarIO {
             }
             var remaining = size
             while remaining > 0 {
-                let want = Int(min(UInt64(GzipIO.chunkSize), remaining))
+                let want = Int(min(UInt64(GzipIO.chunkSize), UInt64(remaining)))
                 guard let chunk = try handle.read(upToCount: want), !chunk.isEmpty else {
                     try? outHandle.close()
                     throw BackupError.corruptArchive("tar terpotong di \(name)")
                 }
-                remaining -= UInt64(chunk.count)
+                remaining -= chunk.count
                 try outHandle.write(chunk)
             }
             try? outHandle.close()
-            skipPadding(handle: handle, size: size)
+            skipPadding(handle: handle, size: UInt64(size))
             extracted.append(name)
         }
         return extracted
