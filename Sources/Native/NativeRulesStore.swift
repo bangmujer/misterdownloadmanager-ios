@@ -33,7 +33,11 @@ final class NativeRulesStore: @unchecked Sendable {
     private var rules: Rules
 
     private init() {
-        if let data = try? Data(contentsOf: file),
+        // `file` is a computed property on self — it cannot be read
+        // before all stored properties are initialized. Build the URL
+        // from the static support dir instead.
+        let rulesURL = NativeDownloadIntake.supportDir.appendingPathComponent("native-rules.json")
+        if let data = try? Data(contentsOf: rulesURL),
            let loaded = try? JSONDecoder().decode(Rules.self, from: data) {
             rules = loaded
         } else {
