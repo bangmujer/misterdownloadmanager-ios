@@ -867,7 +867,7 @@ enum BackupEngine {
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmm"
-        let fileName = "MisterDownloadManager-Backup-\(formatter.string(from: Date())).tgz"
+        let fileName = "MJRBrowser-Backup-\(formatter.string(from: Date())).tgz"
 
         var includedJSON: [String] = []
         var entries: [TarIO.Entry] = []
