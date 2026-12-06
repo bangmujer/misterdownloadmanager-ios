@@ -2,7 +2,7 @@
 import ActivityKit
 import Foundation
 
-/// Atribut Live Activity untuk unduhan MDM (Dynamic Island + Lock
+/// Atribut Live Activity untuk unduhan MJR Browser (Dynamic Island + Lock
 /// Screen), pola yang sama seperti LlamaChat.
 ///
 /// File ini dipakai DUA target yang berbeda modul: app utama (yang
