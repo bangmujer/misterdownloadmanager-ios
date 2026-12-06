@@ -59,7 +59,7 @@ public actor PoTokenService {
         do {
             return try await mintOnce(current, videoId: videoId)
         } catch {
-            MDMLog("[PO] mint gagal (\(error.localizedDescription)) videoID=\(videoId)")
+            MJRLog("[PO] mint gagal (\(error.localizedDescription)) videoID=\(videoId)")
             await release(current)
             minter = nil
             throw error
@@ -73,7 +73,7 @@ public actor PoTokenService {
         inFlight?.cancel()
         await release(minter)
         minter = nil
-        MDMLog("[PO] invalidate, minter dilepas")
+        MJRLog("[PO] invalidate, minter dilepas")
     }
 
     /// Cache expiry for an integrity token: `estimatedTtlSecs * 0.8`,
@@ -103,12 +103,12 @@ public actor PoTokenService {
             let fresh = try await task.value
             minter = fresh
             cooldownUntil = nil
-            MDMLog("[PO] mint ok, minter siap ttl=\(Int(fresh.validUntil.timeIntervalSince(clock())))s")
+            MJRLog("[PO] mint ok, minter siap ttl=\(Int(fresh.validUntil.timeIntervalSince(clock())))s")
             return fresh
         } catch {
             cooldownUntil = clock().addingTimeInterval(Self.cooldown)
             cooldownStep = (error as? PoTokenError)?.stepName ?? "attestation"
-            MDMLog("[PO] attest gagal, cooldown \(Int(Self.cooldown))s langkah=\(cooldownStep)")
+            MJRLog("[PO] attest gagal, cooldown \(Int(Self.cooldown))s langkah=\(cooldownStep)")
             throw error
         }
     }
@@ -123,7 +123,7 @@ public actor PoTokenService {
     private func mintOnce(_ minter: PoTokenMinter, videoId: String) async throws -> String {
         let token = try await mintWithTimeout(minter, videoId: videoId)
         guard let bytes = Base64URL.decode(token), bytes.count <= 96 else {
-            MDMLog("[PO] mint \(token.count) char, diduga fallback videoID=\(videoId)")
+            MJRLog("[PO] mint \(token.count) char, diduga fallback videoID=\(videoId)")
             if let fallback = minter.fallback, !fallback.isEmpty {
                 await self.invalidate()
                 return fallback
@@ -241,11 +241,11 @@ public struct LivePoTokenAttestor: PoTokenAttesting {
         // (YouTubeKit extracts them while building the decipher
         // Player). Only lengths are logged, never the values.
         let webPo = try await Self.webPoConfiguration(for: videoId)
-        MDMLog("[PO] webpo ok apiKeyLen=\(webPo.apiKey.count) requestKeyLen=\(webPo.requestKey.count)")
+        MJRLog("[PO] webpo ok apiKeyLen=\(webPo.apiKey.count) requestKeyLen=\(webPo.requestKey.count)")
         let client = WebAntiAbuseClient(apiKey: webPo.apiKey)
         // Langkah 1: challenge (challenge + interpreter script).
         let challenge = try await client.createChallenge(requestKey: webPo.requestKey)
-        MDMLog("[PO] challenge ok programLen=\(challenge.program.count) globalNameLen=\(challenge.globalName.count)")
+        MJRLog("[PO] challenge ok programLen=\(challenge.program.count) globalNameLen=\(challenge.globalName.count)")
         // Langkah 2-4: runtime, program, snapshot.
         let runner = await PoTokenWebViewRunner()
         try await runner.prepare()
@@ -263,7 +263,7 @@ public struct LivePoTokenAttestor: PoTokenAttesting {
         // Langkah 6: minter.
         try await runner.createMinter(integrityToken: integrity.token)
         let validUntil = PoTokenService.cacheExpiry(estimatedTtlSecs: integrity.estimatedTtlSecs, now: Date())
-        MDMLog("[PO] attest ok ttl=\(Int(integrity.estimatedTtlSecs))s")
+        MJRLog("[PO] attest ok ttl=\(Int(integrity.estimatedTtlSecs))s")
         return PoTokenMinter(
             validUntil: validUntil,
             mint: { videoId in try await runner.mint(videoId: videoId) },
@@ -334,7 +334,7 @@ final class PoTokenWebViewRunner {
                 break
             }
         }
-        MDMLog("[PO] runtime siap=\(ready)")
+        MJRLog("[PO] runtime siap=\(ready)")
         guard ready else {
             throw PoTokenError.notAttested(step: "Langkah 2 (runtime)")
         }
@@ -360,7 +360,7 @@ final class PoTokenWebViewRunner {
     /// instead (an object with a function `a` and a numeric `m`).
     func loadInterpreter(_ challenge: BotGuardChallenge) async throws {
         try await step(.vmUnavailable(step: "Langkah 2 (runtime)")) {
-            MDMLog("[PO] interpreter len=\(challenge.interpreterJavascript.count) dariUrl=\(challenge.interpreterUrl != nil)")
+            MJRLog("[PO] interpreter len=\(challenge.interpreterJavascript.count) dariUrl=\(challenge.interpreterUrl != nil)")
             if let found = try await self.probeInterpreter(challenge: challenge) {
                 self.vmGlobalName = found
                 return
@@ -396,10 +396,10 @@ final class PoTokenWebViewRunner {
             tagResult = (try await self.evaluate(viaTag)) as? String ?? "eval-nil"
         } catch {
             let nsError = error as NSError
-            MDMLog("[PO] interpreter via script-tag error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
+            MJRLog("[PO] interpreter via script-tag error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
             tagResult = "eval-threw"
         }
-        MDMLog("[PO] interpreter via script-tag: \(tagResult)")
+        MJRLog("[PO] interpreter via script-tag: \(tagResult)")
         if tagResult == "ok" { return global }
         // 2) Direct evaluation, the previous method.
         let viaEval = challenge.interpreterJavascript
@@ -408,9 +408,9 @@ final class PoTokenWebViewRunner {
             if (try await self.evaluate(viaEval)) as? Bool == true { return global }
         } catch {
             let nsError = error as NSError
-            MDMLog("[PO] interpreter via eval error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
+            MJRLog("[PO] interpreter via eval error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
         }
-        MDMLog("[PO] interpreter via eval: gagal")
+        MJRLog("[PO] interpreter via eval: gagal")
         // 2b) Same script-tag injection through the classic
         // evaluateJavaScript (synchronous script, no promise):
         // callAsyncJavaScript returned nil for the big script on
@@ -431,14 +431,14 @@ final class PoTokenWebViewRunner {
         """
         do {
             if let syncResult = try await self.evaluateSync(viaTagSync) as? String {
-                MDMLog("[PO] interpreter via script-tag (sync): \(syncResult)")
+                MJRLog("[PO] interpreter via script-tag (sync): \(syncResult)")
                 if syncResult == "ok" { return global }
             } else {
-                MDMLog("[PO] interpreter via script-tag (sync): eval-nil")
+                MJRLog("[PO] interpreter via script-tag (sync): eval-nil")
             }
         } catch {
             let nsError = error as NSError
-            MDMLog("[PO] interpreter via script-tag (sync) error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
+            MJRLog("[PO] interpreter via script-tag (sync) error code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
         }
         // 3) Shape probe: any window property shaped like the VM
         // ({m: number, a: function}) — covers a stale globalName.
@@ -454,14 +454,14 @@ final class PoTokenWebViewRunner {
         })()
         """
         if let found = (try? await self.evaluate(shapeProbe)) as? String, !found.isEmpty {
-            MDMLog("[PO] vm ditemukan di global lain len=\(found.count)")
+            MJRLog("[PO] vm ditemukan di global lain len=\(found.count)")
             return found
         }
         return nil
     }
 
     /// Langkah 3: `vm.a(program, ...)`; keeps the snapshot function
-    /// in `window.__mdmPoSnap`. Prefers `r[0]`; falls back to a
+    /// in `window.__mjrPoSnap`. Prefers `r[0]`; falls back to a
     /// function delivered through the setup callback.
     func loadProgram(_ challenge: BotGuardChallenge) async throws {
         try await step(.vmUnavailable(step: "Langkah 3 (load program)")) {
@@ -485,13 +485,13 @@ final class PoTokenWebViewRunner {
                 snap = scan(delivered);
                 if (typeof snap === 'function') source = 'callback';
               }
-              window.__mdmPoSnap = snap;
+              window.__mjrPoSnap = snap;
               return source;
             })()
             """
             let value = try await self.evaluate(script)
             let source = value as? String ?? "missing"
-            MDMLog("[PO] snap source=\(source)")
+            MJRLog("[PO] snap source=\(source)")
             guard source != "missing" else {
                 throw PoTokenError.vmUnavailable(step: "Langkah 3 (load program)")
             }
@@ -507,7 +507,7 @@ final class PoTokenWebViewRunner {
             new Promise((resolve, reject) => {
               try {
                 const out = [];
-                const snap = window.__mdmPoSnap;
+                const snap = window.__mjrPoSnap;
                 if (typeof snap !== 'function') { reject(new Error('no snapshot function')); return; }
                 snap((response) => { resolve(typeof response === 'string' ? response : String(response ?? '')); }, [undefined, undefined, out, undefined]);
                 window.__out = out;
@@ -620,7 +620,7 @@ final class PoTokenWebViewRunner {
             throw error
         } catch {
             let nsError = error as NSError
-            MDMLog("[PO] error langkah code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
+            MJRLog("[PO] error langkah code=\(nsError.code) domain=\(nsError.domain) desc=\(nsError.localizedDescription)")
             throw fallback
         }
     }

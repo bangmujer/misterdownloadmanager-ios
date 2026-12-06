@@ -69,7 +69,7 @@ public enum BotGuardChallengeParser {
             // device round cannot fix the parser. (Device, .200:
             // "bentuk respons tidak dikenal" with no HTTP line — the
             // Create call had returned 200.)
-            MDMLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
+            MJRLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
             throw PoTokenError.badResponse(step: step, detail: "respons bukan array")
         }
         // Unwrap one extra nesting level, then apply the rules above;
@@ -79,7 +79,7 @@ public enum BotGuardChallengeParser {
             array = nested
         }
         guard array.count >= 1 else {
-            MDMLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
+            MJRLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
             throw PoTokenError.badResponse(step: step, detail: "respons bukan array")
         }
         if let object = array.first as? [String: Any] {
@@ -87,7 +87,7 @@ public enum BotGuardChallengeParser {
         }
         guard array.count >= 2,
               let scrambled = array[1] as? String, !scrambled.isEmpty else {
-            MDMLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
+            MJRLog("[PO] \(step) bentuk tak dikenal: \(shapeDescription(of: top, bytes: data.count))")
             throw PoTokenError.badResponse(step: step, detail: "bentuk respons tidak dikenal")
         }
         // The outer first element is the messageId when present, but
@@ -326,10 +326,10 @@ public struct WebAntiAbuseClient: Sendable {
             switch error.code {
             case .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet,
                  .cannotConnectToHost, .networkConnectionLost, .timedOut:
-                MDMLog("[PO] \(step) unreachable host=\(host) code=\(error.code.rawValue)")
+                MJRLog("[PO] \(step) unreachable host=\(host) code=\(error.code.rawValue)")
                 throw PoTokenError.unreachable(step: step, host: host)
             default:
-                MDMLog("[PO] \(step) transport code=\(error.code.rawValue) host=\(host)")
+                MJRLog("[PO] \(step) transport code=\(error.code.rawValue) host=\(host)")
                 throw PoTokenError.badResponse(step: step, detail: "transport \(error.code.rawValue)")
             }
         }
@@ -343,7 +343,7 @@ public struct WebAntiAbuseClient: Sendable {
                 .replacingOccurrences(of: "\r", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
             let status = httpResponse?.statusCode ?? -1
-            MDMLog("[PO] \(step) HTTP \(status) body=\(snippet)")
+            MJRLog("[PO] \(step) HTTP \(status) body=\(snippet)")
             throw PoTokenError.badResponse(step: step, detail: "HTTP \(status) body=\(snippet)")
         }
         return data
