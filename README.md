@@ -13,6 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/bangmujer/mjr-browser" alt="License: GPL-3.0"></a>
   <a href="#platform-compatibility"><img src="https://img.shields.io/badge/iOS-16.0%2B-black?logo=apple&logoColor=white" alt="iOS 16.0 or later"></a>
   <a href="#platform-compatibility"><img src="https://img.shields.io/badge/macOS-Catalyst-blue?logo=apple&logoColor=white" alt="macOS via Mac Catalyst"></a>
+  <a href="#platform-compatibility"><img src="https://img.shields.io/badge/macOS-Native%20(Chromium)-green?logo=apple&logoColor=white" alt="macOS native (Chromium)"></a>
   <a href="https://github.com/bangmujer/mjr-browser/actions/workflows/build-ipa.yml"><img src="https://github.com/bangmujer/mjr-browser/actions/workflows/build-ipa.yml/badge.svg" alt="iOS build status"></a>
   <a href="https://github.com/bangmujer/mjr-browser/actions/workflows/build-mac.yml"><img src="https://github.com/bangmujer/mjr-browser/actions/workflows/build-mac.yml/badge.svg" alt="macOS build status"></a>
 </p>
