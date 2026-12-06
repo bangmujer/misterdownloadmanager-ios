@@ -1,4 +1,5 @@
 import AppKit
+import CefChromium
 import CefSwiftUI
 import Foundation
 import SwiftUI
@@ -66,12 +67,17 @@ enum NativeExtensions {
 
     // Pilih folder ekstensi (berisi manifest.json) lalu muat langsung.
     static func loadUnpacked(page: CefPage) async throws -> CefExtension {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.message = "Pilih folder ekstensi (yang berisi manifest.json)"
-        guard panel.runModal() == .OK, let url = panel.url else {
+        // NSOpenPanel is MainActor-isolated in Swift 6 — show it on the main actor.
+        let url: URL? = await MainActor.run {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            panel.message = "Pilih folder ekstensi (yang berisi manifest.json)"
+            guard panel.runModal() == .OK else { return nil }
+            return panel.url
+        }
+        guard let url else {
             throw NativeExtensionError.cancelled
         }
         return try await page.profile.extensions.loadUnpacked(at: url)
