@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-native:
+  build-native-arm64:
     runs-on: macos-15
     permissions:
       contents: write
@@ -26,31 +26,144 @@ jobs:
         run: brew install xcodegen
       - name: Generate Xcode project
         run: xcodegen generate
-      # NOTE (v1.1.21 fix, Native run #3): do NOT use `xcodebuild archive`
-      # here. The CefSwift embed phase resolves its script via
+      # NOTE (v1.1.21 fix, Native run #6): build ONE architecture per job.
+      # CefSwift's helper link passes ld-only flags (-needed_library,
+      # -needed_framework) to `swift build`; with ARCHS="arm64 x86_64" the
+      # helper is built with `--arch arm64 --arch x86_64` and that multi-arch
+      # SwiftPM path feeds the flags to the clang driver, which rejects them
+      # ("clang: error: unknown argument: '-needed_library'"). Upstream's own
+      # Xcode example builds single-arch (ARCHS=$(NATIVE_ARCH_ACTUAL)) and
+      # its CI never covers a universal helper build. One arch per job keeps
+      # the helper build on the upstream-tested path; the merge job below
+      # joins the two apps into one Universal app with lipo.
+      # Also do NOT use `xcodebuild archive` here (Native run #3): the
+      # CefSwift embed phase resolves its script via
       # $(BUILD_DIR)/../../SourcePackages/checkouts/CefSwift — correct for a
       # plain `build` (BUILD_DIR = DerivedData/.../Build/Products), but under
       # `archive` BUILD_DIR points into ArchiveIntermediates, so the script
       # path lands in the wrong place ("xcode-embed.sh: No such file or
       # directory"). A plain `build` with -derivedDataPath keeps the path
       # correct and still produces a complete .app (embed phase runs).
-      - name: Build native Universal app
+      - name: Build native app (arm64)
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDMNative -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData build ARCHS="arm64 x86_64" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-      - name: Package native DMG
+          xcodebuild -project MDM.xcodeproj -scheme MDMNative -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Upload arm64 app
+        uses: actions/upload-artifact@v4
+        with:
+          name: misterdownloadmanager-native-arm64
+          path: build/DerivedData/Build/Products/Release/*.app
+          retention-days: 30
+
+  build-native-intel:
+    runs-on: macos-15-intel
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
         run: |
-          APP=$(find build/DerivedData -name "*.app" -maxdepth 5 | head -n 1)
-          echo "App: $APP"
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          swift --version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build native app (Intel)
+        run: |
+          xcodebuild -project MDM.xcodeproj -scheme MDMNative -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData build ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Upload Intel app
+        uses: actions/upload-artifact@v4
+        with:
+          name: misterdownloadmanager-native-intel
+          path: build/DerivedData/Build/Products/Release/*.app
+          retention-days: 30
+
+  merge-dmg:
+    needs: [build-native-arm64, build-native-intel]
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: misterdownloadmanager-native-arm64
+          path: mac-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: misterdownloadmanager-native-intel
+          path: mac-intel
+      - name: Merge Universal app + package DMG
+        run: |
+          ARM_APP=$(find mac-arm64 -name "*.app" -maxdepth 2 | head -n 1)
+          INTEL_APP=$(find mac-intel -name "*.app" -maxdepth 2 | head -n 1)
+          [ -n "$ARM_APP" ] && [ -n "$INTEL_APP" ] || { echo "error: .app not found in artifacts" >&2; exit 1; }
+          APP_NAME=$(basename "$ARM_APP")
+          echo "arm64 app: $ARM_APP"
+          echo "intel app: $INTEL_APP"
           mkdir -p build/dmg-native
-          cp -R "$APP" build/dmg-native/
-          APP_NAME=$(basename "$APP")
-          echo "--- bundle tree (proof CEF embedded) ---"
-          find "build/dmg-native/$APP_NAME" -maxdepth 3 | sort
+          cp -R "$ARM_APP" build/dmg-native/
+          OUT="build/dmg-native/$APP_NAME"
+          # Merge every Mach-O binary present in both apps (main executable,
+          # the 5 helper apps, the CEF framework, the startup dylib, ...).
+          # lipo -create drops the executable bit (DMG v1.1.15/16 lesson:
+          # "permission denied" on launch) — restore it on files that had it.
+          # The file list goes through a temp file, not a pipe, so the merge
+          # loop runs in this shell and a failure inside it aborts the step
+          # instead of dying silently in a subshell.
+          find "$OUT" -type f -print0 > /tmp/mdm-merge-files.txt
+          while IFS= read -r -d '' f; do
+            rel="${f#"$OUT"/}"
+            other="$INTEL_APP/$rel"
+            [ -f "$other" ] || continue
+            lipo -info "$f" >/dev/null 2>&1 || continue
+            lipo -info "$other" >/dev/null 2>&1 || continue
+            was_exec=0
+            [ -x "$f" ] && was_exec=1
+            lipo -create "$f" "$other" -output "$f.tmp" || { echo "error: lipo failed for $rel" >&2; exit 1; }
+            mv "$f.tmp" "$f"
+            if [ "$was_exec" = 1 ]; then chmod +x "$f"; fi
+          done < /tmp/mdm-merge-files.txt || true
+          # CEF resources named by architecture (v8_context_snapshot.x86_64.bin,
+          # webui_code_cache.x86_64.pak, ...) exist only in the Intel app —
+          # copy them in (the arm64 app already has the .arm64. ones).
+          (cd "$INTEL_APP" && find . -type f \( -name "*x86_64*" -o -name "*x86-64*" \) -print0 > /tmp/mdm-merge-intel-res.txt)
+          while IFS= read -r -d '' rel; do
+            rel="${rel#./}"
+            if [ ! -e "$OUT/$rel" ]; then
+              mkdir -p "$OUT/$(dirname "$rel")"
+              cp "$INTEL_APP/$rel" "$OUT/$rel"
+            fi
+          done < /tmp/mdm-merge-intel-res.txt || true
+          # The CEF framework is reached through symlinks (top-level binary,
+          # Versions/Current); artifact transfer may drop them, so restore
+          # the two load-critical ones if they are missing.
+          FW="$OUT/Contents/Frameworks/Chromium Embedded Framework.framework"
+          [ -e "$FW/Chromium Embedded Framework" ] || ln -s "Versions/Current/Chromium Embedded Framework" "$FW/Chromium Embedded Framework"
+          [ -e "$FW/Versions/Current" ] || ln -s "A" "$FW/Versions/Current"
+          echo "--- proof: every Mach-O must be fat (arm64 + x86_64) ---"
+          find "$OUT" -type f -print0 > /tmp/mdm-merge-check.txt
+          thin=0
+          while IFS= read -r -d '' f; do
+            info=$(lipo -info "$f" 2>/dev/null) || continue
+            case "$info" in
+              *"Non-fat"*) echo "THIN (not merged): $f ($info)"; thin=1 ;;
+            esac
+          done < /tmp/mdm-merge-check.txt || true
+          [ "$thin" = 0 ] || { echo "error: thin Mach-O files remain" >&2; exit 1; }
+          echo "--- proof: no broken symlinks ---"
+          broken=$(find "$OUT" -type l ! -exec test -e {} \; -print)
+          [ -z "$broken" ] || { echo "error: broken symlinks:"; echo "$broken"; exit 1; }
+          echo "--- proof: CEF framework binary resolves and is fat ---"
+          test -e "$FW/Chromium Embedded Framework" || { echo "error: CEF framework binary missing" >&2; exit 1; }
+          lipo -info "$FW/Chromium Embedded Framework"
           echo "--- main binary ---"
-          ls -l "build/dmg-native/$APP_NAME/Contents/MacOS/"*
-          lipo -info "build/dmg-native/$APP_NAME/Contents/MacOS/Mister Download Manager Native"
+          ls -l "$OUT/Contents/MacOS/"*
+          lipo -info "$OUT/Contents/MacOS/Mister Download Manager Native"
           echo "--- CEF framework ---"
-          ls -lh "build/dmg-native/$APP_NAME/Contents/Frameworks/" | head -20
+          ls -lh "$OUT/Contents/Frameworks/" | head -20
           hdiutil create -volname "Mister Download Manager Native" -srcfolder build/dmg-native -ov -format UDZO build/MisterDownloadManager-Native.dmg
           ls -lh build/
       - name: Upload native DMG
