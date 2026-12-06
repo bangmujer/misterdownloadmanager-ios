@@ -1,4 +1,4 @@
-name: "MDM macOS DMG v1.1.20 — Floating Chrome (K)"
+name: "MDM macOS DMG v1.1.21 — Native slice 1"
 
 on:
   workflow_dispatch:

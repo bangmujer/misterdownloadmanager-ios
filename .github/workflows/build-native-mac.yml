@@ -1,0 +1,53 @@
+name: "MDM macOS Native DMG v1.1.21 — Slice 1 (CEF shell)"
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: build-native-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-native:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: |
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          swift --version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build native Universal archive
+        run: |
+          xcodebuild -project MDM.xcodeproj -scheme MDMNative -configuration Release -destination 'generic/platform=macOS' -archivePath build/MDM-Native.xcarchive archive ARCHS="arm64 x86_64" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package native DMG
+        run: |
+          APP=$(find build/MDM-Native.xcarchive -name "*.app" -maxdepth 4 | head -n 1)
+          echo "App: $APP"
+          mkdir -p build/dmg-native
+          cp -R "$APP" build/dmg-native/
+          APP_NAME=$(basename "$APP")
+          echo "--- bundle tree (proof CEF embedded) ---"
+          find "build/dmg-native/$APP_NAME" -maxdepth 3 | sort
+          echo "--- main binary ---"
+          ls -l "build/dmg-native/$APP_NAME/Contents/MacOS/"*
+          lipo -info "build/dmg-native/$APP_NAME/Contents/MacOS/Mister Download Manager Native"
+          echo "--- CEF framework ---"
+          ls -lh "build/dmg-native/$APP_NAME/Contents/Frameworks/" | head -20
+          hdiutil create -volname "Mister Download Manager Native" -srcfolder build/dmg-native -ov -format UDZO build/MisterDownloadManager-Native.dmg
+          ls -lh build/
+      - name: Upload native DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: misterdownloadmanager-macos-native-dmg
+          path: build/MisterDownloadManager-Native.dmg
+          retention-days: 30
