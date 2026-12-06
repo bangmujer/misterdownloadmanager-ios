@@ -8,7 +8,7 @@ import Security
 /// keys, and API Tester auth secrets. The JSON files keep metadata only.
 /// Old plaintext values are migrated once on load (see the two
 /// `migrate…` functions) and then cleared from the JSON.
-enum MDMSecrets {
+enum MJRSecrets {
     static let service = "com.bangmujer.mjrbrowser.secrets"
 
     static func load(account: String) -> String? {
@@ -78,13 +78,6 @@ enum MDMSecrets {
         let token = UUID().uuidString
         save(token, account: remoteTokenAccount)
         return token
-    }
-
-    /// Restores a previously exported pairing token (backup restore) so
-    /// already-paired remote clients keep working.
-    static func restoreRemoteToken(_ token: String) {
-        guard !token.isEmpty else { return }
-        save(token, account: remoteTokenAccount)
     }
 
     // MARK: - Debrid keys (S4)
