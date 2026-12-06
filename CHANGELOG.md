@@ -18,6 +18,7 @@ All notable changes to Mister Download Manager are documented here, grouped by v
 ### Fixed
 
 - On Mac the sidebar no longer takes 264pt of website width by default; it only appears when summoned.
+- Fixed a Mac build break in v1.1.20: `macPageLayer` (the shared Mac page layer: web view, start page, load-error scrim) was accidentally deleted with the old Safari-style layout while the new Floating Chrome view still used it (`cannot find 'macPageLayer' in scope`). Restored verbatim from v1.1.19.
 
 ## [1.1.19] - 2026-12-06
 
