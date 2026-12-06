@@ -5,14 +5,14 @@ import SwiftUI
 /// state view langsung, jadi perintah dikirim lewat NotificationCenter.
 extension Notification.Name {
     /// Buka sheet "Add URL…" (Unduhan Baru, Cmd+N).
-    static let mdmNewDownload = Notification.Name("mdmNewDownload")
+    static let mjrNewDownload = Notification.Name("mjrNewDownload")
     /// Pindah tab; userInfo["tab"] berisi String ("downloads",
     /// "browser", "ai", "files", "tools").
-    static let mdmSelectTab = Notification.Name("mdmSelectTab")
+    static let mjrSelectTab = Notification.Name("mjrSelectTab")
     /// Tampilkan/sembunyikan sidebar browser Mac (Floating Chrome, v1.1.20).
-    static let mdmToggleSidebar = Notification.Name("mdmToggleSidebar")
+    static let mjrToggleSidebar = Notification.Name("mjrToggleSidebar")
     /// Buka Settings (Cmd+,).
-    static let mdmOpenSettings = Notification.Name("mdmOpenSettings")
+    static let mjrOpenSettings = Notification.Name("mjrOpenSettings")
 }
 
 #if targetEnvironment(macCatalyst)
@@ -20,11 +20,11 @@ extension Notification.Name {
 /// (Cmd+N) + Buka Downloads (Cmd+J), Lihat → pindah tab (Cmd+1…Cmd+5) +
 /// sidebar (Cmd+Shift+B), app menu → Settings (Cmd+,). Tidak ada di iOS:
 /// struct ini hanya dikompilasi di Catalyst.
-struct MDMCommands: Commands {
+struct MJRCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("Unduhan Baru…") {
-                NotificationCenter.default.post(name: .mdmNewDownload, object: nil)
+                NotificationCenter.default.post(name: .mjrNewDownload, object: nil)
             }
             .keyboardShortcut("n", modifiers: .command)
             Button("Buka Downloads") {
@@ -34,7 +34,7 @@ struct MDMCommands: Commands {
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") {
-                NotificationCenter.default.post(name: .mdmOpenSettings, object: nil)
+                NotificationCenter.default.post(name: .mjrOpenSettings, object: nil)
             }
             .keyboardShortcut(",", modifiers: .command)
         }
@@ -51,14 +51,14 @@ struct MDMCommands: Commands {
                 .keyboardShortcut("5", modifiers: .command)
             Divider()
             Button("Tampilkan/Sembunyikan Sidebar") {
-                NotificationCenter.default.post(name: .mdmToggleSidebar, object: nil)
+                NotificationCenter.default.post(name: .mjrToggleSidebar, object: nil)
             }
             .keyboardShortcut("b", modifiers: [.command, .shift])
         }
     }
 
     private func selectTab(_ name: String) {
-        NotificationCenter.default.post(name: .mdmSelectTab, object: nil, userInfo: ["tab": name])
+        NotificationCenter.default.post(name: .mjrSelectTab, object: nil, userInfo: ["tab": name])
     }
 }
 #endif

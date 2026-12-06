@@ -56,25 +56,25 @@ struct MacToolsView: View {
     }
 
     private var cards: [MacToolCard] {
-        let storedDebrid = DebridService.allCases.filter { MDMSecrets.hasDebridKey(for: $0) }.count
+        let storedDebrid = DebridService.allCases.filter { MJRSecrets.hasDebridKey(for: $0) }.count
         let remoteOn = store.settings.remoteControlEnabled
         let hasSession = store.browserSession != nil
         return [
-            MacToolCard(icon: "music.note", accent: .mdmAccent, title: "Musik", subtitle: "Putar lagu & video yang sudah diunduh", destination: .music, category: .unduhan),
-            MacToolCard(icon: "play.rectangle", accent: .mdmAccent, title: "Video Grabber", subtitle: "Temukan link media langsung di HTML", sheet: .grabber, category: .unduhan),
-            MacToolCard(icon: "icloud.and.arrow.down", accent: .mdmAccent2, title: "Terabox", subtitle: "Unduh video & gambar dari link Terabox", sheet: .terabox, category: .unduhan),
+            MacToolCard(icon: "music.note", accent: .mjrAccent, title: "Musik", subtitle: "Putar lagu & video yang sudah diunduh", destination: .music, category: .unduhan),
+            MacToolCard(icon: "play.rectangle", accent: .mjrAccent, title: "Video Grabber", subtitle: "Temukan link media langsung di HTML", sheet: .grabber, category: .unduhan),
+            MacToolCard(icon: "icloud.and.arrow.down", accent: .mjrAccent2, title: "Terabox", subtitle: "Unduh video & gambar dari link Terabox", sheet: .terabox, category: .unduhan),
             MacToolCard(icon: "play.circle.fill", accent: .red, title: "YouTube", subtitle: "Unduh video dari link YouTube", sheet: .youtube, category: .unduhan),
-            MacToolCard(icon: "m.circle.fill", accent: .mdmAccent2, title: "MEGA", subtitle: "Unduh file & folder dari link MEGA", sheet: .mega, category: .unduhan),
-            MacToolCard(icon: "magnet.fill", accent: .mdmWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", sheet: .torrent, category: .unduhan),
-            MacToolCard(icon: "key.fill", accent: .mdmSuccess, title: "Debrid", subtitle: "Akses premium & link debrid", pill: "\(storedDebrid)/5 Key", destination: .settings(.debrid), category: .unduhan),
-            MacToolCard(icon: "wifi", accent: .mdmAccent2, title: "Remote Control", subtitle: remoteOn ? "Aktif — \(store.remoteAddress ?? "")" : "Kontrol unduhan via jaringan lokal • Atur di Pengaturan", pill: remoteOn ? "Aktif" : "Mati", destination: .settings(.remote), category: .unduhan),
-            MacToolCard(icon: "bolt.horizontal.circle", accent: .mdmAccent, title: "API Tester", subtitle: "Kirim & uji permintaan HTTP", destination: .apiTester, category: .developer),
-            MacToolCard(icon: "chevron.left.forwardslash.chevron.right", accent: .mdmAccent2, title: "DevTools", subtitle: hasSession ? "Konsol, elemen, jaringan & penyimpanan" : "Buka tab Browser dulu", destination: .devTools, disabled: !hasSession, category: .developer),
-            MacToolCard(icon: "list.bullet.rectangle", accent: .mdmWarning, title: "Log Diagnostik", subtitle: "Baris log [TB]/[DL] dari diagnostik aplikasi", destination: .diagnosticLog, category: .developer),
-            MacToolCard(icon: "shield", accent: .mdmSuccess, title: "AdBlock & Ekstensi", subtitle: "Blokir iklan & skrip pengguna", sheet: .adBlock, category: .privasi),
-            MacToolCard(icon: "key", accent: .mdmAccent, title: "Kata Sandi", subtitle: "Simpan login • Face ID • Keychain", destination: .passwords, category: .privasi),
-            MacToolCard(icon: "qrcode", accent: .mdmAccent, title: "Berbagi Berkas", subtitle: remoteOn ? "Kode QR + alamat untuk perangkat di WiFi yang sama" : "Belum aktif — kirim file via Wi-Fi lokal", sheet: .fileSharing, category: .jaringan),
-            MacToolCard(icon: "network", accent: .mdmAccent2, title: "Proxy & DNS", subtitle: "Pengaturan proxy & DNS jaringan", destination: .settings(.network), category: .jaringan),
+            MacToolCard(icon: "m.circle.fill", accent: .mjrAccent2, title: "MEGA", subtitle: "Unduh file & folder dari link MEGA", sheet: .mega, category: .unduhan),
+            MacToolCard(icon: "magnet.fill", accent: .mjrWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", sheet: .torrent, category: .unduhan),
+            MacToolCard(icon: "key.fill", accent: .mjrSuccess, title: "Debrid", subtitle: "Akses premium & link debrid", pill: "\(storedDebrid)/5 Key", destination: .settings(.debrid), category: .unduhan),
+            MacToolCard(icon: "wifi", accent: .mjrAccent2, title: "Remote Control", subtitle: remoteOn ? "Aktif — \(store.remoteAddress ?? "")" : "Kontrol unduhan via jaringan lokal • Atur di Pengaturan", pill: remoteOn ? "Aktif" : "Mati", destination: .settings(.remote), category: .unduhan),
+            MacToolCard(icon: "bolt.horizontal.circle", accent: .mjrAccent, title: "API Tester", subtitle: "Kirim & uji permintaan HTTP", destination: .apiTester, category: .developer),
+            MacToolCard(icon: "chevron.left.forwardslash.chevron.right", accent: .mjrAccent2, title: "DevTools", subtitle: hasSession ? "Konsol, elemen, jaringan & penyimpanan" : "Buka tab Browser dulu", destination: .devTools, disabled: !hasSession, category: .developer),
+            MacToolCard(icon: "list.bullet.rectangle", accent: .mjrWarning, title: "Log Diagnostik", subtitle: "Baris log [TB]/[DL] dari diagnostik aplikasi", destination: .diagnosticLog, category: .developer),
+            MacToolCard(icon: "shield", accent: .mjrSuccess, title: "AdBlock & Ekstensi", subtitle: "Blokir iklan & skrip pengguna", sheet: .adBlock, category: .privasi),
+            MacToolCard(icon: "key", accent: .mjrAccent, title: "Kata Sandi", subtitle: "Simpan login • Face ID • Keychain", destination: .passwords, category: .privasi),
+            MacToolCard(icon: "qrcode", accent: .mjrAccent, title: "Berbagi Berkas", subtitle: remoteOn ? "Kode QR + alamat untuk perangkat di WiFi yang sama" : "Belum aktif — kirim file via Wi-Fi lokal", sheet: .fileSharing, category: .jaringan),
+            MacToolCard(icon: "network", accent: .mjrAccent2, title: "Proxy & DNS", subtitle: "Pengaturan proxy & DNS jaringan", destination: .settings(.network), category: .jaringan),
         ]
     }
 
@@ -119,11 +119,11 @@ struct MacToolsView: View {
                         }
                         Text("Torrent dan Debrid masih eksperimental.")
                             .font(.caption)
-                            .foregroundStyle(Color.mdmMuted)
+                            .foregroundStyle(Color.mjrMuted)
                     }
                     .padding(16)
                 }
-                .background(Color.mdmBackground)
+                .background(Color.mjrBackground)
                 .navigationTitle(selectedCategory?.title ?? "Tools")
                 .navigationDestination(for: MacToolDestination.self) { dest in
                     destinationView(dest)
@@ -138,21 +138,21 @@ struct MacToolsView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(Color.mdmMuted)
+                .foregroundStyle(Color.mjrMuted)
             TextField("Cari perkakas...", text: $query)
                 .textFieldStyle(.plain)
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Color.mdmMuted)
+                        .foregroundStyle(Color.mjrMuted)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: MacDesign.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: MacDesign.cardRadius).stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: MacDesign.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: MacDesign.cardRadius).stroke(Color.mjrBorder, lineWidth: 1))
     }
 
     @ViewBuilder
@@ -180,7 +180,7 @@ struct MacToolsView: View {
             if let session = store.browserSession {
                 DevToolsView(session: session)
             } else {
-                MDMEmptyState(icon: "chevron.left.forwardslash.chevron.right", title: "DevTools", message: "Open the Browser tab first, then come back here.")
+                MJREmptyState(icon: "chevron.left.forwardslash.chevron.right", title: "DevTools", message: "Open the Browser tab first, then come back here.")
             }
         case .passwords:
             PasswordsView()
@@ -227,7 +227,7 @@ private struct MacToolCardLabel: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.mdmAccent, in: Capsule())
+                            .background(Color.mjrAccent, in: Capsule())
                     }
                 }
                 Text(card.subtitle)
@@ -238,7 +238,7 @@ private struct MacToolCardLabel: View {
             Spacer()
         }
         .padding(12)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: MacDesign.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: MacDesign.cardRadius).stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: MacDesign.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: MacDesign.cardRadius).stroke(Color.mjrBorder, lineWidth: 1))
     }
 }

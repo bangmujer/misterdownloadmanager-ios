@@ -93,7 +93,7 @@ struct MacDownloadsView: View {
                 DownloadDetailView(item: item)
             } else {
                 ZStack {
-                    Color.mdmBackground.ignoresSafeArea()
+                    Color.mjrBackground.ignoresSafeArea()
                     VStack(spacing: 12) {
                         Image(systemName: "arrow.down.circle")
                             .font(.system(size: 48))
@@ -140,7 +140,7 @@ struct MacDownloadsView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.mjrSurfaceMuted, in: RoundedRectangle(cornerRadius: 8))
         }
         .padding(10)
     }
@@ -209,7 +209,7 @@ struct MacDownloadTableRow: View {
                     .foregroundStyle(.secondary)
             }
             .frame(width: 72, alignment: .trailing)
-            MDMProgressBar(progress: item.progress, segments: item.segments, totalBytes: item.totalBytes, failed: item.state == .failed)
+            MJRProgressBar(progress: item.progress, segments: item.segments, totalBytes: item.totalBytes, failed: item.state == .failed)
                 .frame(width: 110)
         }
         .padding(.vertical, 4)
@@ -228,12 +228,12 @@ struct MacDownloadTableRow: View {
 
     private var stateColor: Color {
         switch item.state {
-        case .downloading: return .mdmAccent
-        case .verifying: return .mdmAccent2
+        case .downloading: return .mjrAccent
+        case .verifying: return .mjrAccent2
         case .queued: return .secondary
-        case .paused: return .mdmWarning
-        case .completed: return .mdmSuccess
-        case .failed: return .mdmError
+        case .paused: return .mjrWarning
+        case .completed: return .mjrSuccess
+        case .failed: return .mjrError
         }
     }
 }

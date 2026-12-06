@@ -3,7 +3,7 @@ import SwiftUI
 /// Unified Mac app shell (v1.1.20, Fase 3): the Browser tab is the
 /// full-window Floating Chrome browser; every other tab lives in a
 /// NavigationSplitView with the Mac app sidebar (navigation + Terbaru +
-/// Favorit) and a collapsible, resizable sidebar. iPad keeps MDMSidebar
+/// Favorit) and a collapsible, resizable sidebar. iPad keeps MJRSidebar
 /// and iPhone keeps the tab bar — this shell is only used from
 /// ContentView's Mac branch.
 struct MacAppShell: View {
@@ -56,7 +56,7 @@ struct MacAppShell: View {
     }
 }
 
-/// Mac app sidebar (v1.1.20, Fase 3): same five tabs as MDMSidebar, plus
+/// Mac app sidebar (v1.1.20, Fase 3): same five tabs as MJRSidebar, plus
 /// Terbaru (5 riwayat browser terakhir) and Favorit (5 reading list
 /// terakhir). Tapping a history/favourite entry opens it in the browser
 /// via store.pendingBrowserURL — BrowserView consumes it on appear.
@@ -80,7 +80,7 @@ struct MacAppSidebar: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.mdmAccent, in: Capsule())
+                            .background(Color.mjrAccent, in: Capsule())
                     }
                 }
                 .tag(AppTab.downloads)
