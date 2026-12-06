@@ -15,7 +15,7 @@
 //
 // Regenerate: python3 regenerate-timer-script.py (lihat README).
 //
-// Revisi 2026-12-02: TANPA bridge mdmTimerResolver, TANPA panel, TANPA
+// Revisi 2026-12-02: TANPA bridge mjrTimerResolver, TANPA panel, TANPA
 // clipboard, TANPA log link. Setelah timer dilewati, tombol "Get Link"
 // diketuk SENDIRI oleh Ruslim (auto-klik default OFF; hanya diklik
 // otomatis kalau toggle "Otomatis klik Get Link" dihidupkan).
@@ -41,7 +41,7 @@ extension BrowserSession {
     /// v1.0.74: initialTrigger boleh jadi target auto-klik kalau
     /// teksnya sudah berubah sejak di-tap (satu elemen yang berubah
     /// wujud, freesupportfiles) + klik auto-klik tidak re-arm episode
-    /// — dibuktikan harness lokal jsdom di /tmp/mdm-test (2026-12-03).
+    /// — dibuktikan harness lokal jsdom di /tmp/mjr-test (2026-12-03).
     /// v1.0.75: generalisasi semua-situs (permintaan Ruslim "berlaku
     /// ke semua web juga") — trigger yang sempat terkunci boleh diklik
     /// walau teksnya tetap, tombol download yang sempat terkunci jadi
@@ -51,8 +51,8 @@ extension BrowserSession {
         return #"""
         (function () {
           'use strict';
-          if (window.__mdmTimerBypass) return;
-          window.__mdmTimerBypass = true;
+          if (window.__mjrTimerBypass) return;
+          window.__mjrTimerBypass = true;
           var MDN_TIMER_MODE = '\#(mode.rawValue)'; // 'virtualClock' | 'resolver' | 'both'
           // Default OFF (Ruslim klik Get Link sendiri di halaman web).
           var MDN_AUTO_GET_LINK = \#(autoGetLink); // true = auto-klik tombol Get Link (default false)
@@ -162,7 +162,7 @@ extension BrowserSession {
           }
           function wrap(native, isInterval) {
             return function (fn, delay) {
-              if (window.__mdmTimerFrozen) return 0;
+              if (window.__mjrTimerFrozen) return 0;
               var args = Array.prototype.slice.call(arguments, 2);
               var d = Number(delay) || 0;
               if (!isArmed()) { /* native */ }
@@ -278,7 +278,7 @@ extension BrowserSession {
           // per episode, hanya setelah episode timer selesai, dan hanya dalam
           // jendela 60 detik. Berhenti diam-diam kalau tombol tidak muncul.
           // (el.click()), tanpa preventDefault: handler halaman + no-redirect
-          // MDM tetap jalan seperti kalau user mengetuknya sendiri.
+          // MJR Browser tetap jalan seperti kalau user mengetuknya sendiri.
           // v1.0.72: jangan auto-klik selama teks countdown masih terlihat di
           // halaman — klik prematur saat timer masih jalan bisa me-restart /
           // memindah alur halaman, dan countdown setelahnya jalan normal
@@ -331,7 +331,7 @@ extension BrowserSession {
             return text;
           }
           document.addEventListener('click', function (ev) {
-            if (window.__mdmTimerFrozen) return;
+            if (window.__mjrTimerFrozen) return;
             if (autoClicking) return; // v1.0.74: klik auto-klik bukan tap user
             var t = ev.target;
             var el = t && t.closest ? t.closest('a[href], button, [role="button"]') : null;
@@ -371,7 +371,7 @@ extension BrowserSession {
             if (episodeDone) tryClickGetLink(nativeDateNow());
           }
           function scan() {
-            if (window.__mdmTimerFrozen) { deactivateClock(); return; }
+            if (window.__mjrTimerFrozen) { deactivateClock(); return; }
             try {
               if (!document.body) return;
               healWraps(); // v1.0.71: pulihkan wrapper kalau halaman restore native
