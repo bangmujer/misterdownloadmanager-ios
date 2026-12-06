@@ -6597,14 +6597,18 @@ struct BrowserView: View {
     }
 
     /// Bottom of the Mac sidebar (v1.1.19 mock): the app title plus
-    /// AI / My Files / Tools, which open as panel overlays instead of
-    /// switching the whole window away from the browser.
+    /// Unduhan / AI / My Files / Tools. Unduhan switches to the
+    /// Downloads tab; the other three open as panel overlays instead
+    /// of switching the whole window away from the browser.
     private var macSidebarAppFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Mister Download Manager")
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             HStack(spacing: 8) {
+                macSidebarAppButton(title: "Unduhan", systemImage: "arrow.down.circle") {
+                    if let exit = onExitToDownloads { exit() } else { dismiss() }
+                }
                 macSidebarAppButton(title: "AI", systemImage: "sparkles") { macPanel = .ai }
                 macSidebarAppButton(title: "My Files", systemImage: "folder") { macPanel = .files }
                 macSidebarAppButton(title: "Tools", systemImage: "wrench.and.screwdriver") { macPanel = .tools }
