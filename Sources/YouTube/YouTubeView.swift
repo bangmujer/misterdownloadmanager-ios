@@ -113,7 +113,7 @@ struct YouTubeView: View {
             }
             .navigationTitle("YouTube")
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Tutup") { dismiss() } }
             }
@@ -174,12 +174,12 @@ struct YouTubeView: View {
                     let file = try await MediaMuxer.downloadFile(url: videoURL, referer: linkText, userAgent: store.settings.userAgent, poToken: poToken, videoID: videoID, onProgress: { f in Task { @MainActor in progress[key(media, "a")] = f } })
                     let asset = AVURLAsset(url: file)
                     guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
-                        throw NSError(domain: "MDM", code: -1, userInfo: [NSLocalizedDescriptionKey: "Tidak bisa mengekstrak audio."])
+                        throw NSError(domain: "MJR", code: -1, userInfo: [NSLocalizedDescriptionKey: "Tidak bisa mengekstrak audio."])
                     }
                     try await exporter.export(to: dest, as: .m4a)
                     try? FileManager.default.removeItem(at: file)
                 } else {
-                    throw NSError(domain: "MDM", code: -3, userInfo: [NSLocalizedDescriptionKey: "Tidak ada trek audio."])
+                    throw NSError(domain: "MJR", code: -3, userInfo: [NSLocalizedDescriptionKey: "Tidak ada trek audio."])
                 }
                 await MainActor.run {
                     store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name)
