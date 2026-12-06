@@ -11,7 +11,7 @@ enum AppTab: Hashable {
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
     @StateObject private var player = MediaPlayer()
-    @Environment(\.mdmScale) var scale
+    @Environment(\.mjrScale) var scale
     // v1.1.19: di Mac, tab awal adalah Browser (mock) — bukan Downloads.
     @State private var selectedTab: AppTab = MacSupport.isMac ? .browser : .downloads
     @State private var showingAdd = false
@@ -41,14 +41,14 @@ struct ContentView: View {
                 // macOS (Catalyst, v1.1.20): unified app shell — Browser
                 // tab is the full-window Floating Chrome browser, other
                 // tabs use the Mac sidebar + detail shell. iPad keeps
-                // MDMSidebar, iPhone keeps the tab bar.
+                // MJRSidebar, iPhone keeps the tab bar.
                 MacAppShell(selectedTab: $selectedTab)
                     .safeAreaInset(edge: .bottom) { MiniPlayerView() }
             } else if UIDevice.current.userInterfaceIdiom == .pad {
                 // iPad (v1.1.9): sidebar berseksi (bukan daftar datar)
                 // dengan badge; detail Unduhan dua kolom (list + detail).
                 NavigationSplitView {
-                    MDMSidebar(selectedTab: $selectedTab)
+                    MJRSidebar(selectedTab: $selectedTab)
                 } detail: {
                     detailView(for: selectedTab)
                         .safeAreaInset(edge: .bottom) { MiniPlayerView() }
@@ -84,16 +84,16 @@ struct ContentView: View {
         .onChange(of: store.aiHandoff) { handoff in
             if handoff != nil { selectedTab = .ai }
         }
-        // Menu bar macOS (v1.1.9): perintah dari MDMCommands datang
+        // Menu bar macOS (v1.1.9): perintah dari MJRCommands datang
         // lewat NotificationCenter. Di iOS notifikasi ini tidak
         // pernah dikirim, jadi observer ini tidak berbuat apa-apa.
-        .onReceive(NotificationCenter.default.publisher(for: .mdmNewDownload)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .mjrNewDownload)) { _ in
             showingAdd = true
         }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmOpenSettings)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .mjrOpenSettings)) { _ in
             showingSettings = true
         }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmSelectTab)) { note in
+        .onReceive(NotificationCenter.default.publisher(for: .mjrSelectTab)) { note in
             if let name = note.userInfo?["tab"] as? String {
                 switch name {
                 case "downloads": selectedTab = .downloads
@@ -135,7 +135,7 @@ struct ContentView: View {
                         DownloadDetailView(item: item)
                     } else {
                         ZStack {
-                            Color.mdmBackground.ignoresSafeArea()
+                            Color.mjrBackground.ignoresSafeArea()
                             VStack(spacing: 12) {
                                 Image(systemName: "arrow.down.circle")
                                     .font(.system(size: 48))
@@ -149,7 +149,7 @@ struct ContentView: View {
                             }
                             .padding(24)
                             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
                         }
                     }
                 }
@@ -239,7 +239,7 @@ struct ContentView: View {
             Menu {
                 Button { addURLPreset = ""; showingAdd = true } label: { Label("Add URL…", systemImage: "link") }
                 Button { showingTorrent = true } label: {
-                    Label { Text("Add Torrent…") } icon: { MagnetMark(color: Color.mdmWarning) }
+                    Label { Text("Add Torrent…") } icon: { MagnetMark(color: Color.mjrWarning) }
                 }
                 Button { showingGrabber = true } label: { Label("Grab Video from Page…", systemImage: "play.rectangle") }
                 if let clip = store.lastClipboardURL {
@@ -285,16 +285,16 @@ struct ContentView: View {
         List {
             Section {
                 HStack(spacing: 12) {
-                    MDMStatCard(icon: "arrow.down.circle", label: "Aktif", value: "\(activeDownloadCount)", accent: .mdmAccent)
-                    MDMStatCard(icon: "speedometer", label: "Kecepatan", value: formatSpeed(aggregateSpeed), accent: .mdmAccent2)
-                    MDMStatCard(icon: "archivebox", label: "Total", value: formatBytes(totalDownloadedBytes), accent: .mdmSuccess)
+                    MJRStatCard(icon: "arrow.down.circle", label: "Aktif", value: "\(activeDownloadCount)", accent: .mjrAccent)
+                    MJRStatCard(icon: "speedometer", label: "Kecepatan", value: formatSpeed(aggregateSpeed), accent: .mjrAccent2)
+                    MJRStatCard(icon: "archivebox", label: "Total", value: formatBytes(totalDownloadedBytes), accent: .mjrSuccess)
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 4, trailing: 16))
                 .listRowSeparator(.hidden)
             }
             if store.filteredItems().isEmpty {
-                MDMEmptyState(icon: "arrow.down.circle", title: "No downloads", message: "Tap + to add a link, a torrent, or grab a video from a page.")
+                MJREmptyState(icon: "arrow.down.circle", title: "No downloads", message: "Tap + to add a link, a torrent, or grab a video from a page.")
             }
             ForEach(store.filteredItems()) { item in
                 // Tap + long-press as gestures, not a Button: a Button's
@@ -321,7 +321,7 @@ struct ContentView: View {
                 .accessibilityAddTraits(.isButton)
                 .onTapGesture {
                     if isDownloadEditing {
-                        MDMHaptics.select()
+                        MJRHaptics.select()
                         if downloadSelection.contains(item.id) {
                             downloadSelection.remove(item.id)
                         } else {
@@ -364,7 +364,7 @@ struct ContentView: View {
         .searchable(text: $store.searchText, prompt: "Search downloads")
         .refreshable { store.checkClipboard() }
         .scrollContentBackground(.hidden)
-        .background(Color.mdmBackground)
+        .background(Color.mjrBackground)
         .onChange(of: isDownloadEditing) { editing in
             // A stale selection must never linger: leaving Edit mode clears it.
             if !editing { downloadSelection.removeAll() }
@@ -387,7 +387,7 @@ struct ContentView: View {
                                 .font(.headline)
                             Text("dipilih")
                                 .font(.caption2).fontWeight(.semibold)
-                                .foregroundStyle(Color.mdmMuted)
+                                .foregroundStyle(Color.mjrMuted)
                         }
                         .padding(.horizontal, 15)
                         Rectangle()
@@ -399,10 +399,10 @@ struct ContentView: View {
                             VStack(spacing: 1) {
                                 Image(systemName: "checkmark.circle")
                                     .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(Color.mdmAccent)
+                                    .foregroundStyle(Color.mjrAccent)
                                 Text("Semua")
                                     .font(.caption2).fontWeight(.semibold)
-                                    .foregroundStyle(Color.mdmMuted)
+                                    .foregroundStyle(Color.mjrMuted)
                             }
                             .frame(maxHeight: .infinity)
                             .padding(.horizontal, 15)
@@ -420,10 +420,10 @@ struct ContentView: View {
                                         .foregroundStyle(.white)
                                 }
                                 .frame(width: 40, height: 40)
-                                .mdmGlassDestructiveDisc()
+                                .mjrGlassDestructiveDisc()
                                 Text("Hapus")
                                     .font(.caption2).fontWeight(.semibold)
-                                    .foregroundStyle(Color.mdmError)
+                                    .foregroundStyle(Color.mjrError)
                             }
                             .frame(maxHeight: .infinity)
                             .padding(.horizontal, 15)
@@ -441,7 +441,7 @@ struct ContentView: View {
                                     .font(.system(size: 20, weight: .semibold))
                                 Text("Batal")
                                     .font(.caption2).fontWeight(.semibold)
-                                    .foregroundStyle(Color.mdmMuted)
+                                    .foregroundStyle(Color.mjrMuted)
                             }
                             .frame(maxHeight: .infinity)
                             .padding(.horizontal, 15)
@@ -453,7 +453,7 @@ struct ContentView: View {
                     // tanpa tinggi pasti akan mengembang mengisi
                     // seluruh layar di dalam safeAreaInset (.204).
                     .frame(height: 56)
-                    .mdmGlassCapsule()
+                    .mjrGlassCapsule()
                     Spacer()
                 }
                 .padding(.horizontal, 12)
@@ -491,9 +491,9 @@ struct DownloadSelectionMark: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(selected ? Color.mdmAccent : Color.clear)
+                .fill(selected ? Color.mjrAccent : Color.clear)
             Circle()
-                .strokeBorder(selected ? Color.mdmAccent : Color.mdmBorder, lineWidth: 2)
+                .strokeBorder(selected ? Color.mjrAccent : Color.mjrBorder, lineWidth: 2)
             if selected {
                 Image(systemName: "checkmark")
                     .font(.system(size: 12, weight: .bold))
@@ -504,7 +504,7 @@ struct DownloadSelectionMark: View {
         .overlay {
             // Cincin halo tipis di sekeliling tanda yang aktif (Opsi C/E).
             Circle()
-                .strokeBorder(Color.mdmAccent.opacity(selected ? 0.20 : 0), lineWidth: 3)
+                .strokeBorder(Color.mjrAccent.opacity(selected ? 0.20 : 0), lineWidth: 3)
                 .frame(width: 30, height: 30)
         }
         .scaleEffect(selected ? 1.0 : 0.9)
@@ -518,19 +518,19 @@ struct DownloadRowView: View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(item.category.mdmTint.opacity(0.16))
+                    .fill(item.category.mjrTint.opacity(0.16))
                     .frame(width: 44, height: 44)
                 Image(systemName: item.category.systemImage)
-                    .foregroundStyle(item.category.mdmTint)
+                    .foregroundStyle(item.category.mjrTint)
                     .font(.system(size: 18, weight: .semibold))
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(item.fileName).lineLimit(1).font(.headline)
                     Spacer()
-                    MDMStatusBadge(text: item.state.label, tone: statusTone)
+                    MJRStatusBadge(text: item.state.label, tone: statusTone)
                 }
-                MDMProgressBar(progress: item.progress, segments: item.segments, totalBytes: item.totalBytes, failed: item.state == .failed)
+                MJRProgressBar(progress: item.progress, segments: item.segments, totalBytes: item.totalBytes, failed: item.state == .failed)
                 HStack {
                     Text(item.totalBytes.map { formatBytes($0) } ?? "Unknown size").font(.caption).foregroundStyle(.secondary)
                     if item.state == .downloading {
@@ -550,7 +550,7 @@ struct DownloadRowView: View {
         }
         .padding(.vertical, 4)
     }
-    private var statusTone: MDMStatusTone {
+    private var statusTone: MJRStatusTone {
         switch item.state {
         case .completed: return .success
         case .failed: return .error
@@ -647,7 +647,7 @@ struct AddURLView: View {
             }
             .navigationTitle("Add Download")
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -719,11 +719,11 @@ struct DownloadDetailView: View {
         Form {
             Section {
                 HStack {
-                    MDMStatusBadge(text: item.state.label, tone: detailStatusTone)
+                    MJRStatusBadge(text: item.state.label, tone: detailStatusTone)
                     Spacer()
                     Text("\(Int(item.progress * 100))%").font(.caption.monospacedDigit())
                 }
-                MDMProgressBar(progress: item.progress, segments: item.segments, totalBytes: item.totalBytes, failed: item.state == .failed)
+                MJRProgressBar(progress: item.progress, segments: item.segments, totalBytes: item.totalBytes, failed: item.state == .failed)
             }
             Section("File") {
                 LabeledContent("Name", value: item.fileName)
@@ -795,7 +795,7 @@ struct DownloadDetailView: View {
         .navigationTitle(item.fileName)
         .navigationBarTitleDisplayMode(.inline)
         .scrollContentBackground(.hidden)
-        .background(Color.mdmBackground)
+        .background(Color.mjrBackground)
         .sheet(isPresented: $showingRelink) {
             NavigationStack {
                 Form {
@@ -845,7 +845,7 @@ struct DownloadDetailView: View {
         }
     }
 
-    private var detailStatusTone: MDMStatusTone {
+    private var detailStatusTone: MJRStatusTone {
         switch item.state {
         case .completed: return .success
         case .failed: return .error

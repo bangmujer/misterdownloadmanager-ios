@@ -159,7 +159,7 @@ struct AppSettings: Codable {
     var remoteControlEnabled: Bool = false
     var remotePort: Int = 8080
     // Legacy plaintext holders: values from older installs are migrated to
-    // the Keychain on load (see MDMSecrets) and these stay empty at rest.
+    // the Keychain on load (see MJRSecrets) and these stay empty at rest.
     var realDebridKey: String = ""
     var allDebridKey: String = ""
     var premiumizeKey: String = ""

@@ -143,7 +143,7 @@ private struct SpeedLimitRow: View {
 /// Settings open a focused slice — only that card's own section — instead
 /// of the whole form; nil means the full form (gear, Downloads toolbar).
 enum SettingsFocus: Hashable {
-    case debrid, remote, network, download, appearance, browser, about, backup
+    case debrid, remote, network, download, appearance, browser, about
 
     var title: String {
         switch self {
@@ -154,7 +154,6 @@ enum SettingsFocus: Hashable {
         case .appearance: return "Tampilan & Bahasa"
         case .browser: return "Browser"
         case .about: return "Tentang"
-        case .backup: return "Backup & Restore"
         }
     }
 }
@@ -312,7 +311,7 @@ struct SettingsView: View {
                         .buttonStyle(.bordered)
                         .confirmationDialog("Buat token baru?", isPresented: $showingRegenerateConfirm) {
                             Button("Buat token baru", role: .destructive) {
-                                remoteToken = MDMSecrets.regenerateRemoteToken()
+                                remoteToken = MJRSecrets.regenerateRemoteToken()
                                 tokenCopied = false
                             }
                             Button("Batal", role: .cancel) { }
@@ -378,9 +377,6 @@ struct SettingsView: View {
                     Link("License: GPL-3.0", destination: URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!)
                 }
             }
-            if focus == .backup {
-                BackupRestoreView()
-            }
             }
             .onChange(of: store.settings.language) { _ in store.save() }
             .toolbar {
@@ -389,11 +385,11 @@ struct SettingsView: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { store.save(); dismiss() } }
                 }
             }
-            .onAppear { cacheBytes = store.downloadCacheSize(); remoteToken = MDMSecrets.ensureRemoteToken() }
+            .onAppear { cacheBytes = store.downloadCacheSize(); remoteToken = MJRSecrets.ensureRemoteToken() }
             .onReceive(store.$settings.dropFirst()) { _ in store.save() }
             .onReceive(store.$browserSettings.dropFirst()) { _ in store.saveBrowserSettings() }
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             // Pushed slices always show the bar (back button), even
             // when the hub hid it in sheet mode.
             .toolbar(.visible, for: .navigationBar)
@@ -433,17 +429,16 @@ struct SettingsView: View {
     private var hubGroups: [(header: String, entries: [HubEntry])] {
         [
             ("PENGATURAN UNDUHAN", [
-                HubEntry(icon: "square.and.arrow.down", tint: .mdmAccent, title: "Download", detail: "Koneksi, antrean, scheduler, penyimpanan", focus: .download),
-                HubEntry(icon: "key.fill", tint: .mdmSuccess, title: "Debrid", detail: "API Key, status Keychain, & autentikasi", focus: .debrid),
+                HubEntry(icon: "square.and.arrow.down", tint: .mjrAccent, title: "Download", detail: "Koneksi, antrean, scheduler, penyimpanan", focus: .download),
+                HubEntry(icon: "key.fill", tint: .mjrSuccess, title: "Debrid", detail: "API Key, status Keychain, & autentikasi", focus: .debrid),
                 HubEntry(icon: "globe", tint: .purple, title: "Proxy & DNS", detail: "Konfigurasi server proxy & DNS kustom", focus: .network),
             ]),
             ("PREFERENSI APLIKASI", [
                 HubEntry(icon: "paintpalette.fill", tint: .purple, title: "Tampilan & Bahasa", detail: "Tema gelap/terang, bahasa, notifikasi", focus: .appearance),
-                HubEntry(icon: "wifi", tint: .mdmWarning, title: "Remote Control", detail: "Kontrol unduhan dari jaringan lokal", focus: .remote),
-                HubEntry(icon: "globe", tint: .mdmAccent2, title: "Browser", detail: "AdBlock, media, konten, kata sandi", focus: .browser),
+                HubEntry(icon: "wifi", tint: .mjrWarning, title: "Remote Control", detail: "Kontrol unduhan dari jaringan lokal", focus: .remote),
+                HubEntry(icon: "globe", tint: .mjrAccent2, title: "Browser", detail: "AdBlock, media, konten, kata sandi", focus: .browser),
             ]),
             ("INFORMASI & LAINNYA", [
-                HubEntry(icon: "externaldrive.fill", tint: .mdmAccent, title: "Backup & Restore", detail: "Simpan & pulihkan semua data", focus: .backup),
                 HubEntry(icon: "info.circle.fill", tint: .gray, title: "Tentang Aplikasi", detail: "Tentang app & batasan", focus: .about),
             ]),
         ]
@@ -472,39 +467,39 @@ struct SettingsView: View {
                         Label("v\(appVersion)", systemImage: "checkmark.seal.fill")
                             .font(.subheadline)
                             .fontWeight(.medium)
-                            .foregroundStyle(Color.mdmAccent)
+                            .foregroundStyle(Color.mjrAccent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(Color.mdmSurfaceMuted, in: Capsule())
+                            .background(Color.mjrSurfaceMuted, in: Capsule())
                         Spacer()
                         Text("Pengaturan")
                             .font(.headline)
                         Spacer()
                         Button("Selesai") { store.save(); dismiss() }
                             .font(.headline)
-                            .foregroundStyle(Color.mdmAccent)
+                            .foregroundStyle(Color.mjrAccent)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 7)
-                            .background(Color.mdmSurface, in: Capsule())
-                            .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
+                            .background(Color.mjrSurface, in: Capsule())
+                            .overlay(Capsule().stroke(Color.mjrBorder, lineWidth: 1))
                     }
                 }
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(Color.mdmMuted)
+                        .foregroundStyle(Color.mjrMuted)
                     TextField("Cari pengaturan...", text: $settingsQuery)
                         .font(.body)
                     if !settingsQuery.isEmpty {
                         Button { settingsQuery = "" } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(Color.mdmMuted)
+                                .foregroundStyle(Color.mjrMuted)
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.mdmSurfaceMuted, in: Capsule())
+                .background(Color.mjrSurfaceMuted, in: Capsule())
                 NavigationLink(destination: SettingsView(showsDoneButton: false, focus: .about)) {
                     HStack(spacing: 12) {
                         if let uiImage = appIconImage {
@@ -526,20 +521,20 @@ struct SettingsView: View {
                                 .foregroundStyle(Color.primary)
                             Text("Utility Tools")
                                 .font(.subheadline)
-                                .foregroundStyle(Color.mdmMuted)
+                                .foregroundStyle(Color.mjrMuted)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.mdmMuted)
+                            .foregroundStyle(Color.mjrMuted)
                     }
                     .padding(14)
-                    .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                    .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 if visibleHubGroups.isEmpty {
-                    MDMEmptyState(icon: "magnifyingglass", title: "Tidak ditemukan", message: "Tidak ada pengaturan yang cocok dengan pencarian.")
+                    MJREmptyState(icon: "magnifyingglass", title: "Tidak ditemukan", message: "Tidak ada pengaturan yang cocok dengan pencarian.")
                         .padding(.top, 8)
                 } else {
                     ForEach(visibleHubGroups, id: \.header) { group in
@@ -547,7 +542,7 @@ struct SettingsView: View {
                             Text(group.header)
                                 .font(.caption)
                                 .fontWeight(.semibold)
-                                .foregroundStyle(Color.mdmMuted)
+                                .foregroundStyle(Color.mjrMuted)
                                 .padding(.leading, 4)
                             VStack(spacing: 0) {
                                 ForEach(Array(group.entries.enumerated()), id: \.element.title) { index, entry in
@@ -557,8 +552,8 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                            .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
                         }
                     }
                 }
@@ -566,7 +561,7 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Color.mdmBackground)
+        .background(Color.mjrBackground)
         .toolbar {
             ToolbarItem(placement: .principal) { Text("Pengaturan") }
         }
@@ -590,13 +585,13 @@ struct SettingsView: View {
                         .foregroundStyle(Color.primary)
                     Text(entry.detail)
                         .font(.caption)
-                        .foregroundStyle(Color.mdmMuted)
+                        .foregroundStyle(Color.mjrMuted)
                         .lineLimit(2)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.mdmMuted)
+                    .foregroundStyle(Color.mjrMuted)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
@@ -608,14 +603,14 @@ struct SettingsView: View {
     /// `debridTick` is read so the row refreshes after a Keychain write.
     private func debridKeyRow(_ service: DebridService) -> some View {
         _ = debridTick
-        let hasKey = MDMSecrets.hasDebridKey(for: service)
+        let hasKey = MJRSecrets.hasDebridKey(for: service)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(service.rawValue)
                 Spacer()
                 Text(hasKey ? "Tersimpan" : "Belum diisi")
                     .font(.caption)
-                    .foregroundStyle(hasKey ? Color.mdmSuccess : Color.secondary)
+                    .foregroundStyle(hasKey ? Color.mjrSuccess : Color.secondary)
                 if editingDebrid != service {
                     Button("Ubah") { debridDraft = ""; editingDebrid = service }
                         .font(.subheadline)
@@ -627,7 +622,7 @@ struct SettingsView: View {
                     .autocorrectionDisabled()
                 HStack {
                     Button("Simpan") {
-                        MDMSecrets.saveDebridKey(debridDraft, for: service)
+                        MJRSecrets.saveDebridKey(debridDraft, for: service)
                         editingDebrid = nil; debridDraft = ""; debridTick += 1
                     }
                     .disabled(debridDraft.isEmpty)
@@ -635,7 +630,7 @@ struct SettingsView: View {
                     Spacer()
                     if hasKey {
                         Button("Hapus", role: .destructive) {
-                            MDMSecrets.deleteDebridKey(for: service)
+                            MJRSecrets.deleteDebridKey(for: service)
                             editingDebrid = nil; debridTick += 1
                         }
                     }
@@ -932,7 +927,7 @@ struct WQDirView: View {
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(Color.mdmSurfaceMuted, in: Capsule())
+                .background(Color.mjrSurfaceMuted, in: Capsule())
                 // Chip lokasi + jenis file. Chip lokasi pindah ke
                 // akar lokasi itu; chip jenis memfilter daftar file
                 // di folder ini (folder selalu tampil).
@@ -987,12 +982,12 @@ struct WQDirView: View {
                             Text("\(browser.sort.label) • \(browser.ascending ? "Menaik" : "Menurun")").font(.subheadline)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(Color.mdmSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                        .background(Color.mjrSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.mjrBorder, lineWidth: 1))
                     }
                 }
                 if items.isEmpty {
-                    MDMEmptyState(icon: "folder", title: "Folder kosong", message: "File hasil download dan file yang diimpor muncul di sini.")
+                    MJREmptyState(icon: "folder", title: "Folder kosong", message: "File hasil download dan file yang diimpor muncul di sini.")
                         .frame(maxWidth: .infinity)
                 }
                 ForEach(items, id: \.self) { url in
@@ -1005,21 +1000,21 @@ struct WQDirView: View {
         }
         .navigationTitle(isRoot ? "File Saya" : dir.lastPathComponent)
         .navigationBarTitleDisplayMode(.large)
-        .background(Color.mdmBackground)
+        .background(Color.mjrBackground)
         .safeAreaInset(edge: .top) {
             if !browser.path.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        MDMChip(title: browser.location.label, selected: false) { browser.path.removeAll() }
+                        MJRChip(title: browser.location.label, selected: false) { browser.path.removeAll() }
                         ForEach(browser.path.indices, id: \.self) { i in
-                            MDMChip(title: browser.path[i].lastPathComponent, selected: i == browser.path.count - 1) {
+                            MJRChip(title: browser.path[i].lastPathComponent, selected: i == browser.path.count - 1) {
                                 browser.path = Array(browser.path.prefix(i + 1))
                             }
                         }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8)
                 }
-                .background(Color.mdmBackground)
+                .background(Color.mjrBackground)
             }
         }
         .onChange(of: isEditing) { editing in
@@ -1033,7 +1028,7 @@ struct WQDirView: View {
                 } label: {
                     Text(isEditing ? "Selesai" : "Edit")
                         .font(.subheadline).fontWeight(.medium)
-                        .foregroundStyle(Color.mdmAccent)
+                        .foregroundStyle(Color.mjrAccent)
                         .padding(.horizontal, 14).padding(.vertical, 7)
                 }
             }
@@ -1044,7 +1039,7 @@ struct WQDirView: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Color.mdmAccent)
+                        .foregroundStyle(Color.mjrAccent)
                         .frame(width: 34, height: 34)
                 }
                 Menu {
@@ -1077,7 +1072,7 @@ struct WQDirView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Color.mdmAccent)
+                        .foregroundStyle(Color.mjrAccent)
                         .frame(width: 34, height: 34)
                 }
             }
@@ -1112,9 +1107,9 @@ struct WQDirView: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.mdmSurfaceMuted)
+                    Capsule().fill(Color.mjrSurfaceMuted)
                     Capsule()
-                        .fill(LinearGradient(colors: [Color.mdmAccent, Color.mdmAccent2], startPoint: .leading, endPoint: .trailing))
+                        .fill(LinearGradient(colors: [Color.mjrAccent, Color.mjrAccent2], startPoint: .leading, endPoint: .trailing))
                         .frame(width: max(0, geo.size.width * fraction))
                 }
             }
@@ -1128,8 +1123,8 @@ struct WQDirView: View {
             }
         }
         .padding(16)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mjrBorder, lineWidth: 1))
         .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
     }
 
@@ -1147,9 +1142,9 @@ struct WQDirView: View {
                 Text(title).font(.subheadline).fontWeight(selected ? .semibold : .regular)
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(selected ? Color.mdmAccent : Color.mdmSurface, in: Capsule())
+            .background(selected ? Color.mjrAccent : Color.mjrSurface, in: Capsule())
             .foregroundStyle(selected ? .white : Color.primary)
-            .overlay(Capsule().strokeBorder(Color.mdmBorder.opacity(selected ? 0 : 1), lineWidth: 1))
+            .overlay(Capsule().strokeBorder(Color.mjrBorder.opacity(selected ? 0 : 1), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -1238,16 +1233,16 @@ struct WQDirView: View {
             }
             ZStack {
                 RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.mdmSurfaceMuted)
+                    .fill(Color.mjrSurfaceMuted)
                     .frame(width: 52, height: 52)
                 if isDir {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(LinearGradient(colors: [Color.mdmAccent, Color.indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .foregroundStyle(LinearGradient(colors: [Color.mjrAccent, Color.indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
                 } else {
                     Image(systemName: iconFor(url))
                         .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(DownloadCategory.from(fileName: url.lastPathComponent, mime: nil).mdmTint)
+                        .foregroundStyle(DownloadCategory.from(fileName: url.lastPathComponent, mime: nil).mjrTint)
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -1276,7 +1271,7 @@ struct WQDirView: View {
                     .font(.subheadline).fontWeight(.semibold)
                     .foregroundStyle(.secondary)
                     .frame(width: 32, height: 32)
-                    .background(Color.mdmSurfaceMuted, in: Circle())
+                    .background(Color.mjrSurfaceMuted, in: Circle())
             }
             .buttonStyle(.plain)
             if isDir {
@@ -1289,8 +1284,8 @@ struct WQDirView: View {
             }
         }
         .padding(12)
-        .background(selected && isEditing ? Color.mdmAccent.opacity(0.08) : Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(selected && isEditing ? Color.mdmAccent : Color.mdmBorder, lineWidth: 1))
+        .background(selected && isEditing ? Color.mjrAccent.opacity(0.08) : Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(selected && isEditing ? Color.mjrAccent : Color.mjrBorder, lineWidth: 1))
         .shadow(color: .black.opacity(0.04), radius: 4, y: 1)
         .contentShape(RoundedRectangle(cornerRadius: 20))
     }
@@ -1396,7 +1391,7 @@ struct VideoGrabberView: View {
             }
             .navigationTitle("Video Grabber")
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
     }
@@ -1497,7 +1492,7 @@ struct DetectedMediaView: View {
             }
             .navigationTitle("Media di halaman ini")
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Tutup") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -1720,10 +1715,10 @@ struct DetectedMediaView: View {
                             // throwing when the page fetch yields
                             // nothing — previously silent, so a failed
                             // in-page attempt left no trace at all.
-                            MDMLog("[YT] in-page fetch kosong (video/audio tidak didapat dari halaman)")
+                            MJRLog("[YT] in-page fetch kosong (video/audio tidak didapat dari halaman)")
                         }
                     } catch {
-                        MDMLog("[YT] mux gagal (in-page): \(error.localizedDescription)")
+                        MJRLog("[YT] mux gagal (in-page): \(error.localizedDescription)")
                         muxed = false
                     }
                     // 2) Direct download + mux, as before. The PO
@@ -1738,9 +1733,9 @@ struct DetectedMediaView: View {
                             videoID = vid
                             do {
                                 poToken = try await PoTokenService.shared.token(for: vid)
-                                MDMLog("[PO] mint ok len=\(poToken?.count ?? 0) (mux) videoID=\(vid)")
+                                MJRLog("[PO] mint ok len=\(poToken?.count ?? 0) (mux) videoID=\(vid)")
                             } catch {
-                                MDMLog("[PO] mint gagal (mux) (\(error.localizedDescription)), lanjut tanpa token videoID=\(vid)")
+                                MJRLog("[PO] mint gagal (mux) (\(error.localizedDescription)), lanjut tanpa token videoID=\(vid)")
                                 poToken = nil
                             }
                         }
@@ -1755,7 +1750,7 @@ struct DetectedMediaView: View {
                             await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
                             muxed = true
                         } catch {
-                            MDMLog("[YT] mux gagal (direct): \(error.localizedDescription)")
+                            MJRLog("[YT] mux gagal (direct): \(error.localizedDescription)")
                             muxed = false
                         }
                     }
@@ -1830,7 +1825,7 @@ struct DetectedMediaView: View {
                         await MainActor.run { store.registerCompletedFile(at: dest, sourceURL: media.url, fileName: name) }
                         muxed = true
                     } catch {
-                        MDMLog("[DASH] mux gagal: \(error.localizedDescription)")
+                        MJRLog("[DASH] mux gagal: \(error.localizedDescription)")
                         muxed = false
                     }
                 }
@@ -1956,7 +1951,7 @@ struct TorrentAddView: View {
             }
             .navigationTitle("Add Torrent")
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [UTType(filenameExtension: "torrent") ?? .data], allowsMultipleSelection: false) { result in
                 if case .success(let urls) = result, let url = urls.first {
@@ -1987,7 +1982,7 @@ struct TorrentAddView: View {
     private func announce() async {
         guard let info else { return }
         busy = true; defer { busy = false }
-        var peerID = Data("MDM-IOS-".utf8); peerID.append(Data((0..<12).map { _ in UInt8.random(in: 0...9) + 48 }))
+        var peerID = Data("MJR-IOS-".utf8); peerID.append(Data((0..<12).map { _ in UInt8.random(in: 0...9) + 48 }))
         do { peers = try await TorrentClient.announce(info: info, peerID: peerID, port: 6881, left: info.totalLength) }
         catch { message = "Announce gagal: \(error.localizedDescription)" }
     }

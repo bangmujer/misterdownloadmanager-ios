@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// MDM Design System (Phase 3, Paket B).
+/// MJR Browser Design System (Phase 3, Paket B).
 ///
 /// The single source of truth for color, type, spacing, corner radii and the
 /// reusable components listed in the redesign brief. Colors are adaptive:
@@ -19,70 +19,70 @@ import UIKit
 // MARK: - Color tokens
 
 private extension Color {
-    init(mdmHex: UInt32) {
+    init(mjrHex: UInt32) {
         self.init(
-            red: Double((mdmHex >> 16) & 0xFF) / 255,
-            green: Double((mdmHex >> 8) & 0xFF) / 255,
-            blue: Double(mdmHex & 0xFF) / 255
+            red: Double((mjrHex >> 16) & 0xFF) / 255,
+            green: Double((mjrHex >> 8) & 0xFF) / 255,
+            blue: Double(mjrHex & 0xFF) / 255
         )
     }
 }
 
 private extension UIColor {
-    convenience init(mdmHex: UInt32) {
+    convenience init(mjrHex: UInt32) {
         self.init(
-            red: CGFloat((mdmHex >> 16) & 0xFF) / 255,
-            green: CGFloat((mdmHex >> 8) & 0xFF) / 255,
-            blue: CGFloat(mdmHex & 0xFF) / 255,
+            red: CGFloat((mjrHex >> 16) & 0xFF) / 255,
+            green: CGFloat((mjrHex >> 8) & 0xFF) / 255,
+            blue: CGFloat(mjrHex & 0xFF) / 255,
             alpha: 1
         )
     }
 }
 
-private func mdmDynamicColor(dark: UInt32, light: UInt32) -> Color {
+private func mjrDynamicColor(dark: UInt32, light: UInt32) -> Color {
     Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(mdmHex: dark) : UIColor(mdmHex: light)
+        traits.userInterfaceStyle == .dark ? UIColor(mjrHex: dark) : UIColor(mjrHex: light)
     })
 }
 
 extension Color {
     /// Primary app background.
-    static let mdmBackground = mdmDynamicColor(dark: 0x0B1220, light: 0xF2F5F9)
+    static let mjrBackground = mjrDynamicColor(dark: 0x0B1220, light: 0xF2F5F9)
     /// Card / secondary surface.
-    static let mdmSurface = mdmDynamicColor(dark: 0x131E30, light: 0xFFFFFF)
+    static let mjrSurface = mjrDynamicColor(dark: 0x131E30, light: 0xFFFFFF)
     /// Lower-emphasis surface (progress tracks, icon wells, chips).
-    static let mdmSurfaceMuted = mdmDynamicColor(dark: 0x1B2A44, light: 0xE8EEF5)
+    static let mjrSurfaceMuted = mjrDynamicColor(dark: 0x1B2A44, light: 0xE8EEF5)
     /// 1px card borders.
-    static let mdmBorder = mdmDynamicColor(dark: 0x24344F, light: 0xD9E2EC)
+    static let mjrBorder = mjrDynamicColor(dark: 0x24344F, light: 0xD9E2EC)
     /// Primary accent.
-    static let mdmAccent = Color(mdmHex: 0x237BFA)
+    static let mjrAccent = Color(mjrHex: 0x237BFA)
     /// Secondary accent.
-    static let mdmAccent2 = Color(mdmHex: 0x23C8D8)
-    static let mdmSuccess = Color(mdmHex: 0x26B77A)
-    static let mdmWarning = Color(mdmHex: 0xF0A33B)
-    static let mdmError = Color(mdmHex: 0xEF5B65)
+    static let mjrAccent2 = Color(mjrHex: 0x23C8D8)
+    static let mjrSuccess = Color(mjrHex: 0x26B77A)
+    static let mjrWarning = Color(mjrHex: 0xF0A33B)
+    static let mjrError = Color(mjrHex: 0xEF5B65)
     /// Secondary text.
-    static let mdmMuted = mdmDynamicColor(dark: 0xA4B1C4, light: 0x5B6B80)
+    static let mjrMuted = mjrDynamicColor(dark: 0xA4B1C4, light: 0x5B6B80)
 }
 
 // MARK: - Type, spacing, radii
 
 extension Font {
-    static let mdmDisplay = Font.system(size: 34, weight: .bold)
-    static let mdmTitle = Font.system(size: 20, weight: .semibold)
-    static let mdmHeadline = Font.system(size: 17, weight: .semibold)
-    static let mdmBody = Font.system(size: 17, weight: .regular)
-    static let mdmCaption = Font.system(size: 13, weight: .regular)
-    static func mdmMono(size: CGFloat) -> Font { .system(size: size, design: .monospaced) }
+    static let mjrDisplay = Font.system(size: 34, weight: .bold)
+    static let mjrTitle = Font.system(size: 20, weight: .semibold)
+    static let mjrHeadline = Font.system(size: 17, weight: .semibold)
+    static let mjrBody = Font.system(size: 17, weight: .regular)
+    static let mjrCaption = Font.system(size: 13, weight: .regular)
+    static func mjrMono(size: CGFloat) -> Font { .system(size: size, design: .monospaced) }
 }
 
-enum MDMRadius {
+enum MJRRadius {
     static let card: CGFloat = 20
     static let control: CGFloat = 14
     static let pill: CGFloat = 999
 }
 
-enum MDMSpacing {
+enum MJRSpacing {
     static let section: CGFloat = 20
     static let card: CGFloat = 16
     static let row: CGFloat = 12
@@ -91,7 +91,7 @@ enum MDMSpacing {
 
 // MARK: - Haptics (UIKit, iOS 16-safe)
 
-enum MDMHaptics {
+enum MJRHaptics {
     static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     static func select() { UISelectionFeedbackGenerator().selectionChanged() }
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
@@ -100,17 +100,17 @@ enum MDMHaptics {
 
 // MARK: - Status tones
 
-enum MDMStatusTone {
+enum MJRStatusTone {
     case accent, teal, success, warning, error, muted
 
     var color: Color {
         switch self {
-        case .accent: return .mdmAccent
-        case .teal: return .mdmAccent2
-        case .success: return .mdmSuccess
-        case .warning: return .mdmWarning
-        case .error: return .mdmError
-        case .muted: return .mdmMuted
+        case .accent: return .mjrAccent
+        case .teal: return .mjrAccent2
+        case .success: return .mjrSuccess
+        case .warning: return .mjrWarning
+        case .error: return .mjrError
+        case .muted: return .mjrMuted
         }
     }
 }
@@ -118,7 +118,7 @@ enum MDMStatusTone {
 // MARK: - Cards
 
 /// The standard card container: secondary surface, 20pt radius, 1px border.
-struct MDMCard<Content: View>: View {
+struct MJRCard<Content: View>: View {
     var content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -127,15 +127,15 @@ struct MDMCard<Content: View>: View {
 
     var body: some View {
         content
-            .padding(MDMSpacing.card)
-            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: MDMRadius.card))
-            .overlay(RoundedRectangle(cornerRadius: MDMRadius.card).stroke(Color.mdmBorder, lineWidth: 1))
+            .padding(MJRSpacing.card)
+            .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: MJRRadius.card))
+            .overlay(RoundedRectangle(cornerRadius: MJRRadius.card).stroke(Color.mjrBorder, lineWidth: 1))
             .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
     }
 }
 
 /// Compact stat card for dashboard headers (icon + label + value).
-struct MDMStatCard: View {
+struct MJRStatCard: View {
     var icon: String
     var label: String
     var value: String
@@ -144,13 +144,13 @@ struct MDMStatCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Image(systemName: icon).foregroundStyle(accent).font(.system(size: 16, weight: .semibold))
-            Text(label).font(.mdmCaption).foregroundStyle(Color.mdmMuted)
-            Text(value).font(.mdmTitle).lineLimit(1).minimumScaleFactor(0.7)
+            Text(label).font(.mjrCaption).foregroundStyle(Color.mjrMuted)
+            Text(value).font(.mjrTitle).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: MDMRadius.card))
-        .overlay(RoundedRectangle(cornerRadius: MDMRadius.card).stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: MJRRadius.card))
+        .overlay(RoundedRectangle(cornerRadius: MJRRadius.card).stroke(Color.mjrBorder, lineWidth: 1))
     }
 }
 
@@ -160,7 +160,7 @@ struct MDMStatCard: View {
 /// and a total are known the ticks sit at the real byte boundaries; otherwise
 /// they divide the bar evenly. No explicit animation: the bar follows the
 /// published progress without fighting list scrolling.
-struct MDMProgressBar: View {
+struct MJRProgressBar: View {
     var progress: Double
     var segments: [SegmentState] = []
     var totalBytes: Int64? = nil
@@ -171,20 +171,20 @@ struct MDMProgressBar: View {
             let width = geo.size.width
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.mdmSurfaceMuted)
+                    .fill(Color.mjrSurfaceMuted)
                     .frame(height: 6)
                 if failed {
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(Color.mdmError)
+                        .fill(Color.mjrError)
                         .frame(width: max(0, width * CGFloat(min(1, max(0, progress)))), height: 6)
                 } else {
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(LinearGradient(colors: [Color.mdmAccent, Color.mdmAccent2], startPoint: .leading, endPoint: .trailing))
+                        .fill(LinearGradient(colors: [Color.mjrAccent, Color.mjrAccent2], startPoint: .leading, endPoint: .trailing))
                         .frame(width: max(0, width * CGFloat(min(1, max(0, progress)))), height: 6)
                 }
                 ForEach(dividerFractions.indices, id: \.self) { i in
                     Rectangle()
-                        .fill(Color.mdmBackground)
+                        .fill(Color.mjrBackground)
                         .frame(width: 2, height: 6)
                         .offset(x: width * dividerFractions[i] - 1)
                 }
@@ -210,9 +210,9 @@ struct MDMProgressBar: View {
 
 // MARK: - Badges, headers, chips
 
-struct MDMStatusBadge: View {
+struct MJRStatusBadge: View {
     var text: String
-    var tone: MDMStatusTone
+    var tone: MJRStatusTone
 
     var body: some View {
         Text(text)
@@ -223,41 +223,41 @@ struct MDMStatusBadge: View {
     }
 }
 
-struct MDMSectionHeader: View {
+struct MJRSectionHeader: View {
     var title: String
     var actionTitle: String?
     var action: (() -> Void)?
 
     var body: some View {
         HStack {
-            Text(title).font(.mdmHeadline)
+            Text(title).font(.mjrHeadline)
             Spacer()
             if let actionTitle, let action {
                 Button(actionTitle) {
-                    MDMHaptics.tap()
+                    MJRHaptics.tap()
                     action()
                 }
                 .font(.subheadline)
-                .foregroundStyle(Color.mdmAccent)
+                .foregroundStyle(Color.mjrAccent)
             }
         }
     }
 }
 
-struct MDMChip: View {
+struct MJRChip: View {
     var title: String
     var selected: Bool
     var action: () -> Void
 
     var body: some View {
         Button {
-            MDMHaptics.select()
+            MJRHaptics.select()
             action()
         } label: {
             Text(title)
                 .font(.subheadline).fontWeight(selected ? .semibold : .regular)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(selected ? Color.mdmAccent : Color.mdmSurfaceMuted, in: Capsule())
+                .background(selected ? Color.mjrAccent : Color.mjrSurfaceMuted, in: Capsule())
                 .foregroundStyle(selected ? .white : Color.primary)
         }
         .buttonStyle(.plain)
@@ -266,14 +266,14 @@ struct MDMChip: View {
 
 // MARK: - Buttons
 
-struct MDMPrimaryButton: View {
+struct MJRPrimaryButton: View {
     var title: String
     var systemImage: String?
     var action: () -> Void
 
     var body: some View {
         Button {
-            MDMHaptics.tap()
+            MJRHaptics.tap()
             action()
         } label: {
             HStack(spacing: 6) {
@@ -282,21 +282,21 @@ struct MDMPrimaryButton: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
-            .background(Color.mdmAccent, in: RoundedRectangle(cornerRadius: MDMRadius.control))
+            .background(Color.mjrAccent, in: RoundedRectangle(cornerRadius: MJRRadius.control))
             .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
     }
 }
 
-struct MDMSecondaryButton: View {
+struct MJRSecondaryButton: View {
     var title: String
     var systemImage: String?
     var action: () -> Void
 
     var body: some View {
         Button {
-            MDMHaptics.tap()
+            MJRHaptics.tap()
             action()
         } label: {
             HStack(spacing: 6) {
@@ -305,26 +305,26 @@ struct MDMSecondaryButton: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
-            .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: MDMRadius.control))
+            .background(Color.mjrSurfaceMuted, in: RoundedRectangle(cornerRadius: MJRRadius.control))
             .foregroundStyle(Color.primary)
         }
         .buttonStyle(.plain)
     }
 }
 
-struct MDMIconButton: View {
+struct MJRIconButton: View {
     var systemImage: String
     var action: () -> Void
 
     var body: some View {
         Button {
-            MDMHaptics.tap()
+            MJRHaptics.tap()
             action()
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .semibold))
                 .frame(width: 36, height: 36)
-                .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 11))
+                .background(Color.mjrSurfaceMuted, in: RoundedRectangle(cornerRadius: 11))
                 .foregroundStyle(Color.primary)
         }
         .buttonStyle(.plain)
@@ -333,7 +333,7 @@ struct MDMIconButton: View {
 
 // MARK: - States
 
-struct MDMEmptyState: View {
+struct MJREmptyState: View {
     var icon: String
     var title: String
     var message: String
@@ -344,14 +344,14 @@ struct MDMEmptyState: View {
         VStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.largeTitle)
-                .foregroundStyle(Color.mdmMuted)
+                .foregroundStyle(Color.mjrMuted)
             Text(title).font(.headline)
             Text(message)
                 .font(.subheadline)
-                .foregroundStyle(Color.mdmMuted)
+                .foregroundStyle(Color.mjrMuted)
                 .multilineTextAlignment(.center)
             if let actionTitle, let action {
-                MDMPrimaryButton(title: actionTitle, action: action)
+                MJRPrimaryButton(title: actionTitle, action: action)
                     .frame(maxWidth: 260)
                     .padding(.top, 8)
             }
@@ -361,7 +361,7 @@ struct MDMEmptyState: View {
     }
 }
 
-struct MDMErrorState: View {
+struct MJRErrorState: View {
     var message: String
     var retryTitle: String = "Coba lagi"
     var retry: (() -> Void)?
@@ -370,13 +370,13 @@ struct MDMErrorState: View {
         VStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.largeTitle)
-                .foregroundStyle(Color.mdmError)
+                .foregroundStyle(Color.mjrError)
             Text(message)
                 .font(.subheadline)
-                .foregroundStyle(Color.mdmMuted)
+                .foregroundStyle(Color.mjrMuted)
                 .multilineTextAlignment(.center)
             if let retry {
-                MDMSecondaryButton(title: retryTitle, systemImage: "arrow.counterclockwise", action: retry)
+                MJRSecondaryButton(title: retryTitle, systemImage: "arrow.counterclockwise", action: retry)
                     .frame(maxWidth: 260)
                     .padding(.top, 8)
             }
@@ -386,13 +386,13 @@ struct MDMErrorState: View {
     }
 }
 
-struct MDMLoadingState: View {
+struct MJRLoadingState: View {
     var text: String
 
     var body: some View {
         VStack(spacing: 10) {
             ProgressView()
-            Text(text).font(.subheadline).foregroundStyle(Color.mdmMuted)
+            Text(text).font(.subheadline).foregroundStyle(Color.mjrMuted)
         }
         .frame(maxWidth: .infinity)
         .padding()
@@ -401,28 +401,28 @@ struct MDMLoadingState: View {
 
 // MARK: - Search, settings rows, tool/file/activity cards
 
-struct MDMSearchField: View {
+struct MJRSearchField: View {
     @Binding var text: String
     var placeholder: String
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Color.mdmMuted)
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.mjrMuted)
             TextField(placeholder, text: $text)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.mdmMuted)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.mjrMuted)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.mjrSurfaceMuted, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
-struct MDMSettingsRow<Trailing: View>: View {
+struct MJRSettingsRow<Trailing: View>: View {
     var icon: String
     var iconTint: Color
     var title: String
@@ -440,7 +440,7 @@ struct MDMSettingsRow<Trailing: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(Color.mdmMuted)
+                    Text(subtitle).font(.caption).foregroundStyle(Color.mjrMuted)
                 }
             }
             Spacer()
@@ -450,7 +450,7 @@ struct MDMSettingsRow<Trailing: View>: View {
     }
 }
 
-struct MDMToolCard: View {
+struct MJRToolCard: View {
     var icon: String
     var accent: Color
     var title: String
@@ -459,7 +459,7 @@ struct MDMToolCard: View {
 
     var body: some View {
         Button {
-            MDMHaptics.tap()
+            MJRHaptics.tap()
             action()
         } label: {
             VStack(alignment: .leading, spacing: 10) {
@@ -471,19 +471,19 @@ struct MDMToolCard: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline).foregroundStyle(Color.primary)
-                    Text(subtitle).font(.caption).foregroundStyle(Color.mdmMuted).lineLimit(2)
+                    Text(subtitle).font(.caption).foregroundStyle(Color.mjrMuted).lineLimit(2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: MDMRadius.card))
-            .overlay(RoundedRectangle(cornerRadius: MDMRadius.card).stroke(Color.mdmBorder, lineWidth: 1))
+            .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: MJRRadius.card))
+            .overlay(RoundedRectangle(cornerRadius: MJRRadius.card).stroke(Color.mjrBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
 }
 
-struct MDMFileCard: View {
+struct MJRFileCard: View {
     var icon: String
     var accent: Color
     var name: String
@@ -499,24 +499,24 @@ struct MDMFileCard: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.body).lineLimit(1)
-                Text(meta).font(.caption).foregroundStyle(Color.mdmMuted).lineLimit(1)
+                Text(meta).font(.caption).foregroundStyle(Color.mjrMuted).lineLimit(1)
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.mdmMuted)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.mjrMuted)
         }
         .padding(12)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
     }
 }
 
-struct MDMActivityCard: View {
+struct MJRActivityCard: View {
     var icon: String
     var accent: Color
     var title: String
     var detail: String
     var time: String
-    var tone: MDMStatusTone
+    var tone: MJRStatusTone
 
     var body: some View {
         HStack(spacing: 12) {
@@ -526,23 +526,23 @@ struct MDMActivityCard: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body).lineLimit(1)
-                Text(detail).font(.caption).foregroundStyle(Color.mdmMuted).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(Color.mjrMuted).lineLimit(1)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
                 Circle().fill(tone.color).frame(width: 8, height: 8)
-                Text(time).font(.caption).foregroundStyle(Color.mdmMuted)
+                Text(time).font(.caption).foregroundStyle(Color.mjrMuted)
             }
         }
         .padding(12)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
     }
 }
 
 /// Sheet content container: grabber + surface background. Use with
 /// `.presentationDetents` at the call site.
-struct MDMBottomSheet<Content: View>: View {
+struct MJRBottomSheet<Content: View>: View {
     var content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -552,30 +552,30 @@ struct MDMBottomSheet<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             Capsule()
-                .fill(Color.mdmMuted.opacity(0.5))
+                .fill(Color.mjrMuted.opacity(0.5))
                 .frame(width: 36, height: 5)
                 .padding(.top, 10)
                 .padding(.bottom, 6)
             content
         }
-        .background(Color.mdmBackground)
+        .background(Color.mjrBackground)
     }
 }
 
 // MARK: - Category tints (palette-disciplined)
 
 extension DownloadCategory {
-    var mdmTint: Color {
+    var mjrTint: Color {
         switch self {
-        case .all: return .mdmAccent
-        case .video: return .mdmAccent
-        case .music: return .mdmAccent2
-        case .documents: return .mdmSuccess
-        case .compressed: return .mdmWarning
-        case .programs: return .mdmAccent
-        case .images: return .mdmAccent2
-        case .torrents: return .mdmWarning
-        case .other: return .mdmMuted
+        case .all: return .mjrAccent
+        case .video: return .mjrAccent
+        case .music: return .mjrAccent2
+        case .documents: return .mjrSuccess
+        case .compressed: return .mjrWarning
+        case .programs: return .mjrAccent
+        case .images: return .mjrAccent2
+        case .torrents: return .mjrWarning
+        case .other: return .mjrMuted
         }
     }
 }
@@ -587,7 +587,7 @@ extension View {
     /// material tipis + garis sorot + bayangan di iOS lama. Dipakai
     /// dock seleksi Unduhan; jangan pakai warna solid di atasnya.
     @ViewBuilder
-    func mdmGlassCapsule() -> some View {
+    func mjrGlassCapsule() -> some View {
         if #available(iOS 26.0, *) {
             self.glassEffect(.regular, in: Capsule())
         } else {
@@ -601,11 +601,11 @@ extension View {
     /// Cakram kaca merah untuk aksi destruktif (tombol Hapus di dock):
     /// kaca bernuansa merah di iOS 26+, cakram merah solid di iOS lama.
     @ViewBuilder
-    func mdmGlassDestructiveDisc() -> some View {
+    func mjrGlassDestructiveDisc() -> some View {
         if #available(iOS 26.0, *) {
             self.glassEffect(.regular.tint(.red.opacity(0.55)), in: Circle())
         } else {
-            self.background(Color.mdmError, in: Circle())
+            self.background(Color.mjrError, in: Circle())
         }
     }
 }
