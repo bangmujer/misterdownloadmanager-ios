@@ -84,7 +84,7 @@ enum NativeMediaMuxer {
         }
         exporter.shouldOptimizeForNetworkUse = true
         MDMLog("[YT] remux mulai (VP9/AV1 → H.264, resolusi asli)")
-        let progressTask = Task {
+        let progressTask = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 MDMLog("[YT] remux progres=\(Int(exporter.progress * 100))%")

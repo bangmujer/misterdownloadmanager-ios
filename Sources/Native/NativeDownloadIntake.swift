@@ -9,7 +9,9 @@ import Foundation
 // gagal, kedua file disimpan terpisah ala app iOS.
 // API ke host tetap sama seperti v1 (addDownload / act / recent), jadi
 // host native messaging tidak perlu berubah.
-final class NativeDownloadIntake: NSObject {
+final class NativeDownloadIntake: NSObject, @unchecked Sendable {
+    // @unchecked Sendable: semua mutable state dijaga `lock` (NSLock) dan kelas ini
+    // memang dirancang dipanggil dari thread mana pun (noteBytes/noteSegmentDone).
     static let shared = NativeDownloadIntake()
 
     struct Record: Codable {
@@ -106,20 +108,18 @@ final class NativeDownloadIntake: NSObject {
         } catch is CancellationError {
             // Dijeda (pause) atau dihapus — status sudah diatur pemanggil.
         } catch {
-            lock.lock()
-            let wasPausing = pausingIds.contains(id)
-            lock.unlock()
+            let wasPausing = lock.withLock { pausingIds.contains(id) }
             if wasPausing {
                 update(id: id) { $0.status = "Paused"; $0.speed = 0 }
             } else {
                 update(id: id) { $0.status = "Error"; $0.error = error.localizedDescription; $0.speed = 0 }
             }
         }
-        lock.lock()
-        tasks.removeValue(forKey: id)
-        pausingIds.remove(id)
-        progress.removeValue(forKey: id)
-        lock.unlock()
+        lock.withLock {
+            tasks.removeValue(forKey: id)
+            pausingIds.remove(id)
+            progress.removeValue(forKey: id)
+        }
     }
 
     // MARK: - Unduhan file (segmen)
@@ -228,10 +228,16 @@ final class NativeDownloadIntake: NSObject {
         let videoProbe = try await NativeSegmentedDownloader.probe(
             url: videoURL, referrer: record.referrer, cookies: record.cookies,
             post: nil, postType: nil)
-        let audioProbe = try await audioURL.map {
-            try await NativeSegmentedDownloader.probe(
-                url: $0, referrer: record.referrer, cookies: record.cookies,
+        // NB: `audioURL.map { try await ... }` tidak ke-compile di Swift 6.2 —
+        // compiler memilih overload `map` sinkron dan menolak closure async.
+        // if-let eksplisit, tanpa tebak-tebakan overload.
+        let audioProbe: NativeSegmentedDownloader.Probe?
+        if let audioURL {
+            audioProbe = try await NativeSegmentedDownloader.probe(
+                url: audioURL, referrer: record.referrer, cookies: record.cookies,
                 post: nil, postType: nil)
+        } else {
+            audioProbe = nil
         }
         let videoTotal = videoProbe.total ?? 0
         let audioTotal = audioProbe?.total ?? 0

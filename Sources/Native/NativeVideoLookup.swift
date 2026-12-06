@@ -58,7 +58,9 @@ enum NativeVideoLookup {
     }
 
     private static let lock = NSLock()
-    private static var stored: [String: StoredLookup] = [:]
+    // Semua akses ke `stored` dijaga `lock` (NSLock) di atas; penanda ini
+    // hanya memberi tahu compiler bahwa keamanan ditanggung penguncian manual.
+    nonisolated(unsafe) private static var stored: [String: StoredLookup] = [:]
 
     // MARK: - Resolve
 

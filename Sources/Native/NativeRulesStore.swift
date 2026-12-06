@@ -7,7 +7,8 @@ import Foundation
 // (DEFAULT_TYPES, 291 ekstensi) supaya file yang ditangkap sama seperti
 // app upstream. Disimpan di native-rules.json; situs yang dikecualikan
 // (showSite/hideSite/excludeSite/includeSite) mengubah excludedSites.
-final class NativeRulesStore {
+final class NativeRulesStore: @unchecked Sendable {
+    // @unchecked Sendable: semua akses state (`rules`) dijaga `lock` (NSLock).
     static let shared = NativeRulesStore()
 
     struct Rules: Codable {

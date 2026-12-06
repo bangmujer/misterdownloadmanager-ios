@@ -8,7 +8,8 @@ import Foundation
 // Protokol permintaan: {"type": "ping" | "download" | "recent" |
 // "downloadAct" | "open" | "openOptions", ...}.
 enum NativeHostServer {
-    private static var started = false
+    // Ditulis sekali saat launch (dari init app, MainActor); dibaca hanya di start().
+    nonisolated(unsafe) private static var started = false
 
     static func start() {
         guard !started else { return }
