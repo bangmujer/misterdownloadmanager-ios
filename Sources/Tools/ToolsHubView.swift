@@ -72,11 +72,11 @@ struct ToolsHubView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Semua perkakas dalam satu tempat • \(allCards.count) Alat")
                     .font(.subheadline)
-                    .foregroundStyle(Color.mdmMuted)
+                    .foregroundStyle(Color.mjrMuted)
                 searchCapsule
                 categoryChips
                 if sections.isEmpty {
-                    MDMEmptyState(icon: "magnifyingglass", title: "Tidak ditemukan", message: "Tidak ada perkakas yang cocok dengan pencarian.")
+                    MJREmptyState(icon: "magnifyingglass", title: "Tidak ditemukan", message: "Tidak ada perkakas yang cocok dengan pencarian.")
                         .padding(.top, 24)
                 } else {
                     ForEach(sections, id: \.category) { section in
@@ -85,13 +85,13 @@ struct ToolsHubView: View {
                 }
                 Text("Torrent dan Debrid masih eksperimental. Monitor Jaringan, Pusat Aktivitas, dan Palet Perintah hadir di Fase 7.")
                     .font(.caption)
-                    .foregroundStyle(Color.mdmMuted)
+                    .foregroundStyle(Color.mjrMuted)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 36)
         }
-        .background(Color.mdmBackground)
+        .background(Color.mjrBackground)
         .navigationTitle("Perkakas")
         .navigationBarTitleDisplayMode(.large)
         .navigationDestination(for: HubDestination.self) { destination in
@@ -104,7 +104,7 @@ struct ToolsHubView: View {
                 if let session = store.browserSession {
                     DevToolsView(session: session)
                 } else {
-                    MDMEmptyState(icon: "chevron.left.forwardslash.chevron.right", title: "DevTools", message: "Open the Browser tab first, then come back here.")
+                    MJREmptyState(icon: "chevron.left.forwardslash.chevron.right", title: "DevTools", message: "Open the Browser tab first, then come back here.")
                 }
             case .passwords:
                 PasswordsView()
@@ -135,20 +135,20 @@ struct ToolsHubView: View {
     private var searchCapsule: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(Color.mdmMuted)
+                .foregroundStyle(Color.mjrMuted)
             TextField("Cari perkakas...", text: $query)
                 .font(.body)
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Color.mdmMuted)
+                        .foregroundStyle(Color.mjrMuted)
                 }
                 .buttonStyle(.plain)
             }
             Menu {
                 Button {
                     sortAlphabetically = false
-                    MDMHaptics.tap()
+                    MJRHaptics.tap()
                 } label: {
                     HStack {
                         Text("Urutan bawaan")
@@ -157,7 +157,7 @@ struct ToolsHubView: View {
                 }
                 Button {
                     sortAlphabetically = true
-                    MDMHaptics.tap()
+                    MJRHaptics.tap()
                 } label: {
                     HStack {
                         Text("Nama A–Z")
@@ -166,15 +166,15 @@ struct ToolsHubView: View {
                 }
             } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .foregroundStyle(Color.mdmAccent)
+                    .foregroundStyle(Color.mjrAccent)
                     .font(.system(size: 15, weight: .semibold))
                     .padding(4)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(Color.mdmSurface, in: Capsule())
-        .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: Capsule())
+        .overlay(Capsule().stroke(Color.mjrBorder, lineWidth: 1))
     }
 
     private var categoryChips: some View {
@@ -195,7 +195,7 @@ struct ToolsHubView: View {
 
     private func categoryChip(title: String, icon: String?, selected: Bool, action: @escaping () -> Void) -> some View {
         Button {
-            MDMHaptics.tap()
+            MJRHaptics.tap()
             action()
         } label: {
             HStack(spacing: 5) {
@@ -210,8 +210,8 @@ struct ToolsHubView: View {
             .foregroundStyle(selected ? .white : Color.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(selected ? Color.mdmAccent : Color.mdmSurface, in: Capsule())
-            .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: selected ? 0 : 1))
+            .background(selected ? Color.mjrAccent : Color.mjrSurface, in: Capsule())
+            .overlay(Capsule().stroke(Color.mjrBorder, lineWidth: selected ? 0 : 1))
         }
         .buttonStyle(.plain)
     }
@@ -244,33 +244,33 @@ struct ToolsHubView: View {
     }
 
     private var unduhanCards: [HubCard] {
-        let storedDebrid = DebridService.allCases.filter { MDMSecrets.hasDebridKey(for: $0) }.count
+        let storedDebrid = DebridService.allCases.filter { MJRSecrets.hasDebridKey(for: $0) }.count
         let remoteOn = store.settings.remoteControlEnabled
         return [
-            HubCard(icon: "music.note", iconText: nil, accent: .mdmAccent, title: "Musik", subtitle: "Putar lagu & video yang sudah diunduh", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .music, sheet: nil, disabled: false),
-            HubCard(icon: "play.rectangle", iconText: nil, accent: .mdmAccent, title: "Video Grabber", subtitle: "Temukan link media langsung di HTML", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .grabber, disabled: false),
-            HubCard(icon: "icloud.and.arrow.down", iconText: nil, accent: .mdmAccent2, title: "Terabox", subtitle: "Unduh video & gambar dari link Terabox", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .terabox, disabled: false),
-            HubCard(icon: "play.circle.fill", iconText: nil, accent: .red, title: "YouTube", subtitle: "Unduh video dari link YouTube", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .youtube, disabled: false),
-            HubCard(icon: "m.circle.fill", iconText: nil, accent: .mdmAccent2, title: "MEGA", subtitle: "Unduh file & folder dari link MEGA", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .mega, disabled: false),
-            HubCard(icon: "magnet.fill", iconText: nil, accent: .mdmWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", pillTint: .mdmWarning, fullWidth: false, destination: nil, sheet: .torrent, disabled: false),
-            HubCard(icon: "key.fill", iconText: nil, accent: .mdmSuccess, title: "Debrid", subtitle: "Akses premium & link debrid", pill: "\(storedDebrid)/5 Key", pillTint: .mdmSuccess, fullWidth: false, destination: .settings(.debrid), sheet: nil, disabled: false),
-            HubCard(icon: "wifi", iconText: nil, accent: .mdmAccent2, title: "Remote Control", subtitle: remoteOn ? "Aktif — \(store.remoteAddress ?? "")" : "Kontrol unduhan via jaringan lokal • Atur di Pengaturan", pill: remoteOn ? "Aktif" : "Mati", pillTint: remoteOn ? .mdmSuccess : .mdmMuted, fullWidth: true, destination: .settings(.remote), sheet: nil, disabled: false),
+            HubCard(icon: "music.note", iconText: nil, accent: .mjrAccent, title: "Musik", subtitle: "Putar lagu & video yang sudah diunduh", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: .music, sheet: nil, disabled: false),
+            HubCard(icon: "play.rectangle", iconText: nil, accent: .mjrAccent, title: "Video Grabber", subtitle: "Temukan link media langsung di HTML", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: nil, sheet: .grabber, disabled: false),
+            HubCard(icon: "icloud.and.arrow.down", iconText: nil, accent: .mjrAccent2, title: "Terabox", subtitle: "Unduh video & gambar dari link Terabox", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: nil, sheet: .terabox, disabled: false),
+            HubCard(icon: "play.circle.fill", iconText: nil, accent: .red, title: "YouTube", subtitle: "Unduh video dari link YouTube", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: nil, sheet: .youtube, disabled: false),
+            HubCard(icon: "m.circle.fill", iconText: nil, accent: .mjrAccent2, title: "MEGA", subtitle: "Unduh file & folder dari link MEGA", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: nil, sheet: .mega, disabled: false),
+            HubCard(icon: "magnet.fill", iconText: nil, accent: .mjrWarning, title: "Add Torrent", subtitle: "Metadata torrent & peer download", pill: "Beta", pillTint: .mjrWarning, fullWidth: false, destination: nil, sheet: .torrent, disabled: false),
+            HubCard(icon: "key.fill", iconText: nil, accent: .mjrSuccess, title: "Debrid", subtitle: "Akses premium & link debrid", pill: "\(storedDebrid)/5 Key", pillTint: .mjrSuccess, fullWidth: false, destination: .settings(.debrid), sheet: nil, disabled: false),
+            HubCard(icon: "wifi", iconText: nil, accent: .mjrAccent2, title: "Remote Control", subtitle: remoteOn ? "Aktif — \(store.remoteAddress ?? "")" : "Kontrol unduhan via jaringan lokal • Atur di Pengaturan", pill: remoteOn ? "Aktif" : "Mati", pillTint: remoteOn ? .mjrSuccess : .mjrMuted, fullWidth: true, destination: .settings(.remote), sheet: nil, disabled: false),
         ]
     }
 
     private var developerCards: [HubCard] {
         let hasSession = store.browserSession != nil
         return [
-            HubCard(icon: "bolt.horizontal.circle", iconText: "HTTP", accent: .mdmAccent, title: "API Tester", subtitle: "Kirim & uji permintaan HTTP", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .apiTester, sheet: nil, disabled: false),
-            HubCard(icon: "chevron.left.forwardslash.chevron.right", iconText: nil, accent: .mdmAccent2, title: "DevTools", subtitle: hasSession ? "Konsol, elemen, jaringan & penyimpanan" : "Buka tab Browser dulu", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .devTools, sheet: nil, disabled: !hasSession),
-            HubCard(icon: "list.bullet.rectangle", iconText: nil, accent: .mdmWarning, title: "Log Diagnostik", subtitle: "Baris log [TB]/[DL] dari diagnostik aplikasi", pill: nil, pillTint: .mdmAccent, fullWidth: true, destination: .diagnosticLog, sheet: nil, disabled: false),
+            HubCard(icon: "bolt.horizontal.circle", iconText: "HTTP", accent: .mjrAccent, title: "API Tester", subtitle: "Kirim & uji permintaan HTTP", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: .apiTester, sheet: nil, disabled: false),
+            HubCard(icon: "chevron.left.forwardslash.chevron.right", iconText: nil, accent: .mjrAccent2, title: "DevTools", subtitle: hasSession ? "Konsol, elemen, jaringan & penyimpanan" : "Buka tab Browser dulu", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: .devTools, sheet: nil, disabled: !hasSession),
+            HubCard(icon: "list.bullet.rectangle", iconText: nil, accent: .mjrWarning, title: "Log Diagnostik", subtitle: "Baris log [TB]/[DL] dari diagnostik aplikasi", pill: nil, pillTint: .mjrAccent, fullWidth: true, destination: .diagnosticLog, sheet: nil, disabled: false),
         ]
     }
 
     private var privacyCards: [HubCard] {
         [
-            HubCard(icon: "shield", iconText: nil, accent: .mdmSuccess, title: "AdBlock & Ekstensi", subtitle: "Blokir iklan & skrip pengguna", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .adBlock, disabled: false),
-            HubCard(icon: "key", iconText: nil, accent: .mdmAccent, title: "Kata Sandi", subtitle: "Simpan login • Face ID • Keychain", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .passwords, sheet: nil, disabled: false),
+            HubCard(icon: "shield", iconText: nil, accent: .mjrSuccess, title: "AdBlock & Ekstensi", subtitle: "Blokir iklan & skrip pengguna", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: nil, sheet: .adBlock, disabled: false),
+            HubCard(icon: "key", iconText: nil, accent: .mjrAccent, title: "Kata Sandi", subtitle: "Simpan login • Face ID • Keychain", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: .passwords, sheet: nil, disabled: false),
         ]
     }
 
@@ -279,8 +279,8 @@ struct ToolsHubView: View {
         return [
             // Tanpa pil: judul + pil tidak muat sebaris di kartu
             // setengah lebar; keadaan dibawa subjudul ("Belum aktif").
-            HubCard(icon: "qrcode", iconText: nil, accent: .mdmAccent, title: "Berbagi Berkas", subtitle: remoteOn ? "Kode QR + alamat untuk perangkat di WiFi yang sama" : "Belum aktif — kirim file via Wi-Fi lokal", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: nil, sheet: .fileSharing, disabled: false),
-            HubCard(icon: "network", iconText: nil, accent: .mdmAccent2, title: "Proxy & DNS", subtitle: "Pengaturan proxy & DNS jaringan", pill: nil, pillTint: .mdmAccent, fullWidth: false, destination: .settings(.network), sheet: nil, disabled: false),
+            HubCard(icon: "qrcode", iconText: nil, accent: .mjrAccent, title: "Berbagi Berkas", subtitle: remoteOn ? "Kode QR + alamat untuk perangkat di WiFi yang sama" : "Belum aktif — kirim file via Wi-Fi lokal", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: nil, sheet: .fileSharing, disabled: false),
+            HubCard(icon: "network", iconText: nil, accent: .mjrAccent2, title: "Proxy & DNS", subtitle: "Pengaturan proxy & DNS jaringan", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: .settings(.network), sheet: nil, disabled: false),
         ]
     }
 
@@ -335,7 +335,7 @@ struct ToolsHubView: View {
     }
 
     private func openSheet(_ sheet: HubSheet) {
-        MDMHaptics.tap()
+        MJRHaptics.tap()
         switch sheet {
         case .grabber: showingGrabber = true
         case .torrent: showingTorrent = true
@@ -349,7 +349,7 @@ struct ToolsHubView: View {
 }
 
 /// The card visuals shared by the hub's link and sheet cards. Kept
-/// separate from MDMToolCard (which is a Button) so the same label can
+/// separate from MJRToolCard (which is a Button) so the same label can
 /// sit inside a NavigationLink without a nested button.
 private struct HubCardLabel: View {
     var card: ToolsHubView.HubCard
@@ -397,7 +397,7 @@ private struct HubCardLabel: View {
                 }
                 Text(card.subtitle)
                     .font(.caption)
-                    .foregroundStyle(Color.mdmMuted)
+                    .foregroundStyle(Color.mjrMuted)
                     .lineLimit(2)
             }
             .padding(.top, 1)
@@ -406,8 +406,8 @@ private struct HubCardLabel: View {
         // tidak lagi zig-zag (tengah-bawah) seperti di .102.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(12)
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mjrBorder, lineWidth: 1))
         .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
     }
 }

@@ -82,16 +82,16 @@ struct AIChatView: View {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: "sidebar.left")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Color.mdmAccent)
+                                .foregroundStyle(Color.mjrAccent)
                                 .frame(width: 44, height: 44)
-                                .background(Color.mdmSurface, in: Circle())
-                                .overlay(Circle().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                                .background(Color.mjrSurface, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.mjrBorder, lineWidth: 1))
                             if chatStore.sessions.count > 0 {
                                 Text("\(chatStore.sessions.count)")
                                     .font(.caption2).fontWeight(.bold)
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 5).padding(.vertical, 2)
-                                    .background(Color.mdmAccent, in: Capsule())
+                                    .background(Color.mjrAccent, in: Capsule())
                                     .offset(x: 4, y: -4)
                             }
                         }
@@ -108,13 +108,13 @@ struct AIChatView: View {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: "gearshape")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Color.mdmAccent)
+                                .foregroundStyle(Color.mjrAccent)
                                 .frame(width: 44, height: 44)
-                                .background(Color.mdmSurface, in: Circle())
-                                .overlay(Circle().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                                .background(Color.mjrSurface, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.mjrBorder, lineWidth: 1))
                             if !keySaved {
-                                Circle().fill(Color.mdmAccent).frame(width: 10, height: 10)
-                                    .overlay(Circle().strokeBorder(Color.mdmSurface, lineWidth: 2))
+                                Circle().fill(Color.mjrAccent).frame(width: 10, height: 10)
+                                    .overlay(Circle().strokeBorder(Color.mjrSurface, lineWidth: 2))
                                     .offset(x: -2, y: 2)
                             }
                         }
@@ -132,24 +132,24 @@ struct AIChatView: View {
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .background(LinearGradient(colors: [Color.mdmAccent, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
+                            .background(LinearGradient(colors: [Color.mjrAccent, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
                                 Text(modelDisplayName).font(.headline).lineLimit(1)
                                 Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
-                                Circle().fill(keySaved ? Color.mdmSuccess : Color.mdmWarning).frame(width: 8, height: 8)
+                                Circle().fill(keySaved ? Color.mjrSuccess : Color.mjrWarning).frame(width: 8, height: 8)
                             }
                             Text(agentToolsActive ? "Mode Agen" : "Fast Mode")
                                 .font(.caption).fontWeight(.semibold)
-                                .foregroundStyle(Color.mdmSuccess)
+                                .foregroundStyle(Color.mjrSuccess)
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(Color.mdmSuccess.opacity(0.12), in: Capsule())
+                                .background(Color.mjrSuccess.opacity(0.12), in: Capsule())
                         }
                         Spacer()
                     }
                     .padding(12)
-                    .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mdmBorder, lineWidth: 1))
+                    .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mjrBorder, lineWidth: 1))
                     .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
                 }
                 .buttonStyle(.plain)
@@ -306,7 +306,7 @@ struct AIChatView: View {
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(.white)
                                     .frame(width: 34, height: 34)
-                                    .background(Color.mdmAccent, in: Circle())
+                                    .background(Color.mjrAccent, in: Circle())
                             }
                         } else {
                             Button { toggleDictation() } label: {
@@ -330,7 +330,7 @@ struct AIChatView: View {
             // needs a small gap — the old 72pt (from the discarded
             // bar-height measurement) floated it far above the bar.
             .padding(.bottom, 12)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingSettings) {
                 AIChatSettingsView(provider: $provider, model: $model, endpoint: $endpoint, apiKey: $apiKey, keySaved: $keySaved)
@@ -508,8 +508,8 @@ struct AIChatView: View {
                             Text(suggestion.text).font(.subheadline)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Color.mdmSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.mdmBorder, lineWidth: 1))
+                        .background(Color.mjrSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.mjrBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .disabled(isLoading)
@@ -524,9 +524,9 @@ struct AIChatView: View {
             // Identitas asisten: avatar robot + status online.
             ZStack(alignment: .bottomTrailing) {
                 MisterAIAvatar(size: 72)
-                Circle().fill(keySaved ? Color.mdmSuccess : Color.mdmWarning)
+                Circle().fill(keySaved ? Color.mjrSuccess : Color.mjrWarning)
                     .frame(width: 16, height: 16)
-                    .overlay(Circle().strokeBorder(Color.mdmBackground, lineWidth: 3))
+                    .overlay(Circle().strokeBorder(Color.mjrBackground, lineWidth: 3))
                     .offset(x: -2, y: -2)
             }
             VStack(spacing: 4) {
@@ -543,13 +543,13 @@ struct AIChatView: View {
                     let suggestion = suggestionPrompts[i]
                     Button { sendSuggestion(suggestion.text) } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: suggestion.icon).foregroundStyle(Color.mdmAccent)
+                            Image(systemName: suggestion.icon).foregroundStyle(Color.mjrAccent)
                             Text(suggestion.text).font(.subheadline).lineLimit(2)
                             Spacer()
                         }
                         .padding(.horizontal, 12).padding(.vertical, 12)
-                        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 16))
-                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.mdmBorder, lineWidth: 1))
+                        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.mjrBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .disabled(isLoading)
@@ -861,8 +861,8 @@ struct AIChatView: View {
                             .textSelection(.enabled)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mdmBorder, lineWidth: 1))
+                    .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mjrBorder, lineWidth: 1))
                     .shadow(color: .black.opacity(0.05), radius: 4, y: 1)
                     .foregroundStyle(.primary)
                 } else {
@@ -870,7 +870,7 @@ struct AIChatView: View {
                         .textSelection(.enabled)
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .background(
-                            LinearGradient(colors: [Color.mdmAccent, Color.indigo], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            LinearGradient(colors: [Color.mjrAccent, Color.indigo], startPoint: .topLeading, endPoint: .bottomTrailing),
                             in: RoundedRectangle(cornerRadius: 20)
                         )
                         .foregroundStyle(.white)
@@ -887,7 +887,7 @@ struct AIChatView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.mdmSurfaceMuted, in: Capsule())
+                        .background(Color.mjrSurfaceMuted, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -909,7 +909,7 @@ struct AIChatView: View {
                             Label(speaker.speakingID == message.id ? "Berhenti" : "Dengarkan", systemImage: speaker.speakingID == message.id ? "speaker.wave.2.fill" : "speaker.wave.2")
                         }
                         .disabled(isLoading && streamingID == message.id)
-                        .foregroundStyle(speaker.speakingID == message.id ? Color.mdmAccent : Color.secondary)
+                        .foregroundStyle(speaker.speakingID == message.id ? Color.mjrAccent : Color.secondary)
                     }
                     .labelStyle(.iconOnly)
                     .font(.subheadline)
@@ -1337,7 +1337,7 @@ private struct MisterAIAvatar: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(LinearGradient(colors: [Color.mdmAccent, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(LinearGradient(colors: [Color.mjrAccent, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing))
             VStack(spacing: 0) {
                 // Antena: titik, lalu tangkai.
                 Circle().fill(.white).frame(width: size * 0.09, height: size * 0.09)

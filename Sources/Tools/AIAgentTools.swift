@@ -442,7 +442,7 @@ enum AgentToolRunner {
         } else {
             encoded = "\"\""
         }
-        let wrapped = "(function(){ try { const __mdmR = eval(\(encoded)); if (__mdmR === undefined) return 'undefined'; if (typeof __mdmR === 'function') return '[function ' + (__mdmR.name || 'anonymous') + ']'; try { const __mdmJ = JSON.stringify(__mdmR); if (__mdmJ !== undefined) return __mdmJ; } catch (__mdmE) {} return String(__mdmR); } catch (__mdmE) { return 'Error: ' + (__mdmE && __mdmE.message ? __mdmE.message : String(__mdmE)); } })()"
+        let wrapped = "(function(){ try { const __mjrR = eval(\(encoded)); if (__mjrR === undefined) return 'undefined'; if (typeof __mjrR === 'function') return '[function ' + (__mjrR.name || 'anonymous') + ']'; try { const __mjrJ = JSON.stringify(__mjrR); if (__mjrJ !== undefined) return __mjrJ; } catch (__mjrE) {} return String(__mjrR); } catch (__mjrE) { return 'Error: ' + (__mjrE && __mjrE.message ? __mjrE.message : String(__mjrE)); } })()"
         let result = await evaluateOnActiveTab(script: wrapped, store: store)
         return String(result.prefix(8000))
     }
@@ -872,7 +872,7 @@ enum AgentToolRunner {
         let states = counts.map { "\($0.key): \($0.value)" }.sorted().joined(separator: ", ")
         let files = (try? FileManager.default.contentsOfDirectory(at: store.downloadsDir, includingPropertiesForKeys: nil))?.count ?? 0
         let tabs = store.browserSession?.tabs.count ?? 0
-        return "MDM iOS v\(version). Download: \(store.items.count) total (\(states.isEmpty ? "belum ada" : states)). File di folder Downloads: \(files). Tab browser terbuka: \(tabs)."
+        return "MJR Browser iOS v\(version). Download: \(store.items.count) total (\(states.isEmpty ? "belum ada" : states)). File di folder Downloads: \(files). Tab browser terbuka: \(tabs)."
     }
 
     @MainActor

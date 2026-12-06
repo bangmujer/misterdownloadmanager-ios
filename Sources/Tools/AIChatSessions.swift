@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - AI chat sessions and projects (ChatGPT-style sidebar)
 //
-// Chats persist in mdm-ai-chats.json in the documents directory, so the
+// Chats persist in mjr-ai-chats.json in the documents directory, so the
 // sidebar survives restarts. A session belongs to at most one project;
 // project-less sessions list under "Tanpa project". Attachments persist
 // with their message only up to 2 MB of data — larger ones keep
@@ -109,21 +109,11 @@ final class AIChatStore: ObservableObject {
 
     private let fileURL: URL = {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        return dir.appendingPathComponent("mdm-ai-chats.json")
+        return dir.appendingPathComponent("mjr-ai-chats.json")
     }()
 
     init() {
         load()
-        // A backup restore reloads the chats live (no restart).
-        backupObserver = NotificationCenter.default.addObserver(forName: BackupEngine.restoredNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.load()
-        }
-    }
-
-    private var backupObserver: NSObjectProtocol?
-
-    deinit {
-        if let token = backupObserver { NotificationCenter.default.removeObserver(token) }
     }
 
     var currentSession: AIChatSession? {
@@ -253,7 +243,7 @@ final class AIChatStore: ObservableObject {
         var lines = [
             "# \(session.title)",
             "",
-            "Diekspor dari MDM iOS pada \(session.updatedAt.formatted(date: .long, time: .shortened)).",
+            "Diekspor dari MJR Browser iOS pada \(session.updatedAt.formatted(date: .long, time: .shortened)).",
             "",
         ]
         for message in session.messages {

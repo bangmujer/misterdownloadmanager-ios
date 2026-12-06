@@ -46,7 +46,7 @@ enum ApiAuthKind: String, CaseIterable, Codable {
 
 /// Auth block metadata. The kind, the Basic username, and the API-key
 /// header name stay in the request JSON; the password, bearer token, and
-/// key value live in the Keychain (see `ApiAuthSecrets` / `MDMSecrets`).
+/// key value live in the Keychain (see `ApiAuthSecrets` / `MJRSecrets`).
 /// `password`, `token`, and `key` below are legacy decode-only holders:
 /// old files decode through them once for the Keychain migration, and
 /// they stay empty at rest afterwards. Never read them when sending.
@@ -130,18 +130,8 @@ final class ApiTesterStore: ObservableObject {
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        fileURL = docs.appendingPathComponent("mdm-api-requests.json")
+        fileURL = docs.appendingPathComponent("mjr-api-requests.json")
         load()
-        // A backup restore reloads the requests live (no restart).
-        backupObserver = NotificationCenter.default.addObserver(forName: BackupEngine.restoredNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.load()
-        }
-    }
-
-    private var backupObserver: NSObjectProtocol?
-
-    deinit {
-        if let token = backupObserver { NotificationCenter.default.removeObserver(token) }
     }
 
     private func load() {
@@ -152,7 +142,7 @@ final class ApiTesterStore: ObservableObject {
             // Keychain once (keyed by each request's stable id).
             var migrated = false
             for i in saved.indices {
-                if MDMSecrets.migrateApiRequest(&saved[i]) { migrated = true }
+                if MJRSecrets.migrateApiRequest(&saved[i]) { migrated = true }
             }
             if migrated { save() }
         }
@@ -196,7 +186,7 @@ extension ApiTesterView {
     /// from the Keychain by the request's id. The plaintext fields on
     /// `ApiAuth` are never read here — they are legacy decode holders.
     static func send(_ request: ApiRequest, secrets: ApiAuthSecrets? = nil) async -> ApiResponse {
-        let secrets = secrets ?? MDMSecrets.loadApiSecrets(for: request.id)
+        let secrets = secrets ?? MJRSecrets.loadApiSecrets(for: request.id)
         var urlString = request.url.trimmingCharacters(in: .whitespacesAndNewlines)
         if !urlString.contains("://") { urlString = "https://" + urlString }
         guard var components = URLComponents(string: urlString) else {
@@ -300,7 +290,7 @@ extension ApiTesterView {
         "\(code) \(HTTPURLResponse.localizedString(forStatusCode: code))"
     }
 
-    static func statusTone(_ code: Int?) -> MDMStatusTone {
+    static func statusTone(_ code: Int?) -> MJRStatusTone {
         guard let code else { return .muted }
         switch code {
         case 200..<300: return .success
@@ -329,7 +319,7 @@ struct ApiTesterView: View {
     /// Loads the Keychain secret for the draft being edited. Called
     /// whenever the draft is replaced (open, history tap, "Baru").
     private func refreshSecrets() {
-        secretDraft = MDMSecrets.loadApiSecrets(for: draft.id)
+        secretDraft = MJRSecrets.loadApiSecrets(for: draft.id)
     }
 
     var body: some View {
@@ -362,7 +352,7 @@ struct ApiTesterView: View {
             }
             .onAppear { store.apiTester = apiStore; refreshSecrets() }
             .scrollContentBackground(.hidden)
-            .background(Color.mdmBackground)
+            .background(Color.mjrBackground)
     }
 
     // MARK: Sections
@@ -442,7 +432,7 @@ struct ApiTesterView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Hapus rahasia tersimpan", role: .destructive) {
                         secretDraft = ApiAuthSecrets()
-                        MDMSecrets.deleteApiSecrets(for: draft.id)
+                        MJRSecrets.deleteApiSecrets(for: draft.id)
                     }
                     .font(.subheadline)
                 } else {
@@ -484,7 +474,7 @@ struct ApiTesterView: View {
                     }
                 }
             } else {
-                MDMPrimaryButton(title: "Kirim", systemImage: "play.fill") {
+                MJRPrimaryButton(title: "Kirim", systemImage: "play.fill") {
                     sendTapped()
                 }
                 .disabled(draft.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -499,7 +489,7 @@ struct ApiTesterView: View {
                     .foregroundStyle(.red)
             } else if let status = response.status {
                 HStack(spacing: 8) {
-                    MDMStatusBadge(text: Self.statusText(status), tone: Self.statusTone(status))
+                    MJRStatusBadge(text: Self.statusText(status), tone: Self.statusTone(status))
                     Spacer()
                     Text("\(response.durationMs) ms")
                         .font(.caption).foregroundStyle(.secondary)
@@ -559,7 +549,7 @@ struct ApiTesterView: View {
                         }
                         Spacer()
                         if let last = saved.lastResponse, let status = last.status {
-                            MDMStatusBadge(text: "\(status)", tone: Self.statusTone(status))
+                            MJRStatusBadge(text: "\(status)", tone: Self.statusTone(status))
                         }
                     }
                 }
@@ -601,7 +591,7 @@ struct ApiTesterView: View {
             let result = await Self.send(request, secrets: secrets)
             sending = false
             response = result
-            MDMSecrets.saveApiSecrets(secrets, for: request.id)
+            MJRSecrets.saveApiSecrets(secrets, for: request.id)
             var updated = request
             updated.lastResponse = ApiLastResponse(
                 status: result.status,

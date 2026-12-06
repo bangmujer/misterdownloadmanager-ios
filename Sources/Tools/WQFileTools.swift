@@ -104,7 +104,7 @@ func wqLargestFiles(in root: URL, limit: Int = 100) async -> [(url: URL, size: I
 // MARK: - Favorites (persisted paths inside the sandbox)
 
 enum WQFavorites {
-    private static let key = "mdm-wq-favorites-v1"
+    private static let key = "mjr-wq-favorites-v1"
     static func all() -> [URL] {
         (UserDefaults.standard.stringArray(forKey: key) ?? []).map { URL(fileURLWithPath: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
@@ -120,11 +120,11 @@ enum WQFavorites {
 // MARK: - Backups before delete / overwrite (WQFiles safety model)
 
 enum WQBackups {
-    private static let enabledKey = "mdm-wq-backups-enabled"
+    private static let enabledKey = "mjr-wq-backups-enabled"
 
     /// Automatic backups before delete/overwrite. OFF by default since
     /// 2026-11-30 (user choice): deleting removes directly and no
-    /// mdm-backups folder is created. The switch in the Backups view
+    /// mjr-backups folder is created. The switch in the Backups view
     /// turns it back on; absent key means off.
     static var isEnabled: Bool {
         get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? false }
@@ -132,11 +132,11 @@ enum WQBackups {
     }
     /// The backups store location. Reading it never creates the folder:
     /// with backups off, merely opening the Backups view must not bring
-    /// an empty mdm-backups folder back into existence. `backup()` creates
+    /// an empty mjr-backups folder back into existence. `backup()` creates
     /// its own folder (with intermediates) when it actually writes one.
     static var dir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("mdm-backups", isDirectory: true)
+        return base.appendingPathComponent("mjr-backups", isDirectory: true)
     }
 
     struct Entry: Identifiable, Hashable {
@@ -246,12 +246,12 @@ enum WQBackups {
 /// Recursive removal that deletes a directory's contents one item at a
 /// time before removing the directory itself. A plain `removeItem` on a
 /// directory fails as a whole when a single child cannot be removed —
-/// seen on device 2026-11-30: deleting `mdm-backups` failed with an
+/// seen on device 2026-11-30: deleting `mjr-backups` failed with an
 /// "invalid file name" error and nothing was removed at all. Deleting
 /// child-by-child removes everything removable and throws the first
 /// failure (with its path in the error's userInfo) instead.
 ///
-/// A path-too-long tree (the nested mdm-backups monster: the store
+/// A path-too-long tree (the nested mjr-backups monster: the store
 /// copied into itself ~20 levels deep, code 514) cannot even be
 /// addressed at its deepest levels. The retry pass renames every
 /// directory below the root to a short name, top-down, so every path
@@ -440,7 +440,7 @@ final class WQSQLiteDB {
 
     init?(originalURL: URL) {
         self.originalURL = originalURL
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("mdm-sqlite-\(UUID().uuidString)", isDirectory: true)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("mjr-sqlite-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
             for suffix in ["", "-wal", "-shm"] {
