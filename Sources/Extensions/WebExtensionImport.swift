@@ -8,7 +8,7 @@ import Compression
 /// is parsed, content scripts become BrowserExtension records (with a
 /// chrome/browser shim), declarativeNetRequest static rules become
 /// WKContentRuleList JSON, and extension files are served to pages
-/// through the mdmext:// scheme. What UltimateBrowser itself documents
+/// through the mjrext:// scheme. What UltimateBrowser itself documents
 /// as unsupported stays unsupported here too: no background/service
 /// worker, no popup UI, no chrome.tabs/windows, no dynamic webRequest.
 /// DRM tooling (drm_extractor.js) and the FFmpegKit stitcher were
@@ -62,7 +62,7 @@ enum WebExtensionImporter {
 
     static var installDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MDMExtensions", isDirectory: true)
+            .appendingPathComponent("MJRExtensions", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }
@@ -161,7 +161,7 @@ enum WebExtensionImporter {
                     // Local chrome/browser binding for this extension's
                     // install id; the shim factory itself is injected
                     // once per document by configureContent.
-                    parts.append("(function(){var chrome=window.__mdmExtAPI(\(jsStringLiteral(id)));var browser=chrome;\n\(jsText)\n})();")
+                    parts.append("(function(){var chrome=window.__mjrExtAPI(\(jsStringLiteral(id)));var browser=chrome;\n\(jsText)\n})();")
                 }
             }
             guard !parts.isEmpty else { continue }
@@ -361,15 +361,15 @@ enum WebExtZip {
 /// UltimateBrowser's webext_shim.js: storage.local/sync backed by
 /// per-extension localStorage keys, runtime.sendMessage/onMessage
 /// (in-page bus only), i18n.getMessage (echoes the key), and
-/// runtime.getURL through the mdmext:// scheme. Installed once per
+/// runtime.getURL through the mjrext:// scheme. Installed once per
 /// document, before any imported content script.
 enum WebExtensionShim {
     static let script = """
     (function() {
       'use strict';
-      if (window.__mdmExtAPI) return;
+      if (window.__mjrExtAPI) return;
       function area(extId, ns) {
-        var pfx = '__mdmext_' + extId + '_' + ns + '_';
+        var pfx = '__mjrext_' + extId + '_' + ns + '_';
         function K(k) { return pfx + k; }
         return {
           get: function(keys, cb) {
@@ -406,10 +406,10 @@ enum WebExtensionShim {
         };
       }
       var buses = {};
-      window.__mdmExtAPI = function(extId) {
+      window.__mjrExtAPI = function(extId) {
         if (!buses[extId]) buses[extId] = [];
         var listeners = buses[extId];
-        function getURL(p) { p = String(p || ''); if (p.charAt(0) === '/') p = p.slice(1); return 'mdmext://' + extId + '/' + p; }
+        function getURL(p) { p = String(p || ''); if (p.charAt(0) === '/') p = p.slice(1); return 'mjrext://' + extId + '/' + p; }
         var api = {
           runtime: {
             id: extId,
@@ -435,21 +435,21 @@ enum WebExtensionShim {
 }
 
 /// Serves an imported extension's files to pages through
-/// mdmext://<extId>/<path> (chrome.runtime.getURL). Paths are
+/// mjrext://<extId>/<path> (chrome.runtime.getURL). Paths are
 /// sanitised so ".." can never escape the extension's folder.
-final class MDMExtensionResourceHandler: NSObject, WKURLSchemeHandler {
-    static let shared = MDMExtensionResourceHandler()
+final class MJRExtensionResourceHandler: NSObject, WKURLSchemeHandler {
+    static let shared = MJRExtensionResourceHandler()
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url, let extId = url.host else {
-            urlSchemeTask.didFailWithError(NSError(domain: "mdmext", code: 400)); return
+            urlSchemeTask.didFailWithError(NSError(domain: "mjrext", code: 400)); return
         }
         let path = url.path
         let clean = path.replacingOccurrences(of: "..", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let fileURL = WebExtensionImporter.installDir.appendingPathComponent(extId).appendingPathComponent(clean)
         guard FileManager.default.fileExists(atPath: fileURL.path),
               let data = try? Data(contentsOf: fileURL) else {
-            urlSchemeTask.didFailWithError(NSError(domain: "mdmext", code: 404)); return
+            urlSchemeTask.didFailWithError(NSError(domain: "mjrext", code: 404)); return
         }
         let resp = URLResponse(url: url, mimeType: Self.mime(for: fileURL.pathExtension.lowercased()), expectedContentLength: data.count, textEncodingName: nil)
         urlSchemeTask.didReceive(resp)
