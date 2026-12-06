@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.1.18 — Browser Mac ala Safari"
+name: "MDM iOS IPA v1.1.19 — Redesain Mac (mock)"
 
 on:
   workflow_dispatch:
