@@ -80,6 +80,13 @@ enum MDMSecrets {
         return token
     }
 
+    /// Restores a previously exported pairing token (backup restore) so
+    /// already-paired remote clients keep working.
+    static func restoreRemoteToken(_ token: String) {
+        guard !token.isEmpty else { return }
+        save(token, account: remoteTokenAccount)
+    }
+
     // MARK: - Debrid keys (S4)
 
     static func debridAccount(for service: DebridService) -> String {

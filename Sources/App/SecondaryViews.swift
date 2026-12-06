@@ -143,7 +143,7 @@ private struct SpeedLimitRow: View {
 /// Settings open a focused slice — only that card's own section — instead
 /// of the whole form; nil means the full form (gear, Downloads toolbar).
 enum SettingsFocus: Hashable {
-    case debrid, remote, network, download, appearance, browser, about
+    case debrid, remote, network, download, appearance, browser, about, backup
 
     var title: String {
         switch self {
@@ -154,6 +154,7 @@ enum SettingsFocus: Hashable {
         case .appearance: return "Tampilan & Bahasa"
         case .browser: return "Browser"
         case .about: return "Tentang"
+        case .backup: return "Backup & Restore"
         }
     }
 }
@@ -377,6 +378,9 @@ struct SettingsView: View {
                     Link("License: GPL-3.0", destination: URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!)
                 }
             }
+            if focus == .backup {
+                BackupRestoreView()
+            }
             }
             .onChange(of: store.settings.language) { _ in store.save() }
             .toolbar {
@@ -439,6 +443,7 @@ struct SettingsView: View {
                 HubEntry(icon: "globe", tint: .mdmAccent2, title: "Browser", detail: "AdBlock, media, konten, kata sandi", focus: .browser),
             ]),
             ("INFORMASI & LAINNYA", [
+                HubEntry(icon: "externaldrive.fill", tint: .mdmAccent, title: "Backup & Restore", detail: "Simpan & pulihkan semua data", focus: .backup),
                 HubEntry(icon: "info.circle.fill", tint: .gray, title: "Tentang Aplikasi", detail: "Tentang app & batasan", focus: .about),
             ]),
         ]
