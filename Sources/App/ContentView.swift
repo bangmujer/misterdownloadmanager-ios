@@ -226,7 +226,7 @@ struct ContentView: View {
     }
 
     private var titleForCategory: String {
-        store.selectedCategory == .all ? "Mister Download Manager" : store.selectedCategory.rawValue
+        store.selectedCategory == .all ? "MJR Browser" : store.selectedCategory.rawValue
     }
 
     private var activeDownloadCount: Int { store.items.filter { $0.state == .downloading }.count }

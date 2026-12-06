@@ -49,8 +49,8 @@ struct MDMApp: App {
                     else { remote.stop() }
                 }
                 .onOpenURL { url in
-                    // mdm://add?url=… — from Shortcuts / other apps.
-                    if url.scheme == "mdm", url.host == "add",
+                    // mjr://add?url=… — from Shortcuts / other apps.
+                    if url.scheme == "mjr", url.host == "add",
                        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
                        let value = comps.queryItems?.first(where: { $0.name == "url" })?.value {
                         _ = store.addItem(urlString: value)

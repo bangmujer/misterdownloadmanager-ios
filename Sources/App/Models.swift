@@ -1,6 +1,6 @@
 import Foundation
 
-// Mister Download Manager — iOS port (SwiftUI reimplementation).
+// MJR Browser — iOS port (SwiftUI reimplementation).
 // Original desktop app: https://github.com/anefzaoui/misterdownloadmanager (GPL-3.0, Rust/egui).
 // This iOS version is a clean-room SwiftUI reimplementation of the features that
 // iOS sandboxing allows. Desktop-only features (browser native-messaging host,

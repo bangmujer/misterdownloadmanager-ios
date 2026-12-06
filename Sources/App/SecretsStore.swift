@@ -9,7 +9,7 @@ import Security
 /// Old plaintext values are migrated once on load (see the two
 /// `migrate…` functions) and then cleared from the JSON.
 enum MDMSecrets {
-    static let service = "com.bangmujer.misterdownloadmanager.secrets"
+    static let service = "com.bangmujer.mjrbrowser.secrets"
 
     static func load(account: String) -> String? {
         let query: [String: Any] = [

@@ -40,13 +40,13 @@ struct MDMSidebar: View {
                     .tag(AppTab.tools)
             }
             Section {
-                Text("Mister Download Manager \(appVersion)")
+                Text("MJR Browser \(appVersion)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .listStyle(.sidebar)
-        .navigationTitle("Mister Download Manager")
+        .navigationTitle("MJR Browser")
     }
 
     private var selection: Binding<AppTab?> {
