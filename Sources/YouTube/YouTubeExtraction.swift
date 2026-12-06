@@ -115,15 +115,15 @@ enum YouTubeExtraction {
                 model.visitorData = visitorData
             }
             guard let player = pre.player else {
-                MDMLog("[YT] fetch no-player videoID=\(videoID) visionOS=\(visionOS)")
+                MJRLog("[YT] fetch no-player videoID=\(videoID) visionOS=\(visionOS)")
                 return nil
             }
             var result = try await video.fetchStreamingInfosWithDownloadFormatsThrowing(youtubeModel: model, useCookies: nil)
             try result.deciphersURLs(player: player)
-            MDMLog("[YT] fetch ok videoID=\(videoID) visionOS=\(visionOS) formats=\(result.downloadFormats.count + result.defaultFormats.count)")
+            MJRLog("[YT] fetch ok videoID=\(videoID) visionOS=\(visionOS) formats=\(result.downloadFormats.count + result.defaultFormats.count)")
             return result
         } catch {
-            MDMLog("[YT] fetch error code=\((error as NSError).code) err=\(error) videoID=\(videoID) visionOS=\(visionOS)")
+            MJRLog("[YT] fetch error code=\((error as NSError).code) err=\(error) videoID=\(videoID) visionOS=\(visionOS)")
             return nil
         }
     }
