@@ -146,7 +146,10 @@ enum GzipIO {
         defer { try? outHandle.close() }
         try outHandle.write(Data(gzipHeader))
 
-        var stream = compression_stream(dst_ptr: nil, dst_size: 0, src_ptr: nil, src_size: 0, state: nil)
+        // Xcode 26.3: dst_ptr/src_ptr are non-optional — nil is rejected
+        // even with size 0; a dummy byte stands in (init overwrites them).
+        var dummyByte: UInt8 = 0
+        var stream = compression_stream(dst_ptr: &dummyByte, dst_size: 0, src_ptr: &dummyByte, src_size: 0, state: nil)
         guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
             throw BackupError.ioError("Gagal memulai kompresi")
         }
@@ -168,7 +171,7 @@ enum GzipIO {
             while true {
                 stream.dst_ptr = outBuffer
                 stream.dst_size = chunkSize
-                let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE : compression_stream_flags(rawValue: 0))
+                let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE.rawValue : 0)
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
                     stuck = 0
@@ -281,7 +284,10 @@ enum GzipIO {
         let storedCRC = trailer.withUnsafeBytes { $0.load(as: UInt32.self) }.littleEndian
         let storedSize = trailer.withUnsafeBytes { $0.load(fromByteOffset: 4, as: UInt32.self) }.littleEndian
 
-        var stream = compression_stream(dst_ptr: nil, dst_size: 0, src_ptr: nil, src_size: 0, state: nil)
+        // Xcode 26.3: dst_ptr/src_ptr are non-optional — nil is rejected
+        // even with size 0; a dummy byte stands in (init overwrites them).
+        var dummyByte: UInt8 = 0
+        var stream = compression_stream(dst_ptr: &dummyByte, dst_size: 0, src_ptr: &dummyByte, src_size: 0, state: nil)
         guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
             throw BackupError.ioError("Gagal memulai dekompresi")
         }
@@ -305,7 +311,7 @@ enum GzipIO {
                 while true {
                     stream.dst_ptr = outBuffer
                     stream.dst_size = chunkSize
-                    let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE : compression_stream_flags(rawValue: 0))
+                    let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE.rawValue : 0)
                     let produced = chunkSize - stream.dst_size
                     if produced > 0 {
                         stuck = 0
