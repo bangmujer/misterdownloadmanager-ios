@@ -1,7 +1,7 @@
-# Mister Download Manager
+# MJR Browser
 
 <p align="center">
-  <img src="Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png" width="128" alt="Mister Download Manager logo">
+  <img src="Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png" width="128" alt="MJR Browser logo">
 </p>
 
 <p align="center">
@@ -9,15 +9,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bangmujer/misterdownloadmanager-ios/releases"><img src="https://img.shields.io/github/v/release/bangmujer/misterdownloadmanager-ios" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/bangmujer/misterdownloadmanager-ios" alt="License: GPL-3.0"></a>
+  <a href="https://github.com/bangmujer/mjr-browser/releases"><img src="https://img.shields.io/github/v/release/bangmujer/mjr-browser" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/bangmujer/mjr-browser" alt="License: GPL-3.0"></a>
   <a href="#platform-compatibility"><img src="https://img.shields.io/badge/iOS-16.0%2B-black?logo=apple&logoColor=white" alt="iOS 16.0 or later"></a>
   <a href="#platform-compatibility"><img src="https://img.shields.io/badge/macOS-Catalyst-blue?logo=apple&logoColor=white" alt="macOS via Mac Catalyst"></a>
-  <a href="https://github.com/bangmujer/misterdownloadmanager-ios/actions/workflows/build-ipa.yml"><img src="https://github.com/bangmujer/misterdownloadmanager-ios/actions/workflows/build-ipa.yml/badge.svg" alt="iOS build status"></a>
-  <a href="https://github.com/bangmujer/misterdownloadmanager-ios/actions/workflows/build-mac.yml"><img src="https://github.com/bangmujer/misterdownloadmanager-ios/actions/workflows/build-mac.yml/badge.svg" alt="macOS build status"></a>
+  <a href="https://github.com/bangmujer/mjr-browser/actions/workflows/build-ipa.yml"><img src="https://github.com/bangmujer/mjr-browser/actions/workflows/build-ipa.yml/badge.svg" alt="iOS build status"></a>
+  <a href="https://github.com/bangmujer/mjr-browser/actions/workflows/build-mac.yml"><img src="https://github.com/bangmujer/mjr-browser/actions/workflows/build-mac.yml/badge.svg" alt="macOS build status"></a>
 </p>
 
-Mister Download Manager is a native SwiftUI app for iPhone, iPad, and Mac. It combines a segmented download manager, a full-featured web browser, an AI assistant, a file manager, and a set of developer and network tools in a single app — no account required, with downloads and browsing kept on the device.
+MJR Browser is a native SwiftUI app for iPhone, iPad, and Mac. It combines a segmented download manager, a full-featured web browser, an AI assistant, a file manager, and a set of developer and network tools in a single app — no account required, with downloads and browsing kept on the device.
 
 It is a separate Swift implementation of the ideas behind [anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownloadmanager) (a GPL-3.0 Rust/egui download manager for Windows, Mac, and Linux), scoped to what iOS sandboxing allows, plus an in-app browser and an AI tab. It is not affiliated with or endorsed by the original author.
 
@@ -82,35 +82,35 @@ See [FEATURES.md](FEATURES.md) for the detailed feature reference, including wha
 |---|---|---|---|
 | iOS / iPadOS (iPhone, iPad) | iOS 16.0 | Unsigned IPA | Available |
 | macOS (Apple Silicon + Intel) | Mac Catalyst | Universal DMG | Available |
-| macOS Native (Chromium / CEF) | TBD | Universal DMG | Pre-release |
-| Android / Windows / Linux | — | Flutter port | Separate repo: [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) |
+| macOS Native (Chromium / CEF) | macOS 14.0 | Universal DMG | Pre-release |
+| Android / Windows / Linux | — | Native apps | Separate repo: [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) — Windows C# WPF + CefSharp, Linux C# GtkSharp + CEF, Android Kotlin + system WebView (Flutter port retired in v0.4.0) |
 
 iPad has its own layout (sectioned sidebar, two-column Downloads); macOS opens on the Browser in Floating Chrome: a full-bleed page with a floating pill toolbar and a slide-in sidebar (Start Page, tab groups, tabs, Saved), AI/My Files/Tools as panel overlays. Other tabs live in a unified Mac shell (app sidebar with navigation + recent + favourites); Downloads is a compact table with filters/search/sort, My Files is Finder-style with a locations sidebar, and Tools is a category workspace. Builds run on GitHub Actions for every push to `main`.
 
 ## Installation
 
-Download the latest build from the [releases page](https://github.com/bangmujer/misterdownloadmanager-ios/releases):
+Download the latest build from the [releases page](https://github.com/bangmujer/mjr-browser/releases):
 
-- **iOS / iPadOS** — [misterdownloadmanager-unsigned.ipa](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa) (unsigned IPA; install with AltStore, Sideloadly, ESign, or TrollStore where supported)
-
-  ```sh
-  curl -L -o misterdownloadmanager-unsigned.ipa https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/misterdownloadmanager-unsigned.ipa
-  ```
-
-- **macOS** — [MisterDownloadManager.dmg](https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg) (Universal, Apple Silicon + Intel)
+- **iOS / iPadOS** — [misterdownloadmanager-unsigned.ipa](https://github.com/bangmujer/mjr-browser/releases/download/latest/misterdownloadmanager-unsigned.ipa) (unsigned IPA; install with AltStore, Sideloadly, ESign, or TrollStore where supported)
 
   ```sh
-  curl -L -o MisterDownloadManager.dmg https://github.com/bangmujer/misterdownloadmanager-ios/releases/download/latest/MisterDownloadManager.dmg
+  curl -L -o misterdownloadmanager-unsigned.ipa https://github.com/bangmujer/mjr-browser/releases/download/latest/misterdownloadmanager-unsigned.ipa
   ```
 
-- **macOS Native (Chromium)** — **Pre-release:** a separate native Mac app with the Chromium engine (CEF) is in development in this repo, alongside the Catalyst app above. No downloadable build yet — the first native DMG will appear on the [releases page](https://github.com/bangmujer/misterdownloadmanager-ios/releases).
+- **macOS** — [MisterDownloadManager.dmg](https://github.com/bangmujer/mjr-browser/releases/download/latest/MisterDownloadManager.dmg) (Universal, Apple Silicon + Intel)
+
+  ```sh
+  curl -L -o MisterDownloadManager.dmg https://github.com/bangmujer/mjr-browser/releases/download/latest/MisterDownloadManager.dmg
+  ```
+
+- **macOS Native (Chromium)** — **Pre-release:** a separate native Mac app with the Chromium engine (CEF) is in development in this repo, alongside the Catalyst app above. No downloadable build yet — the first native DMG will appear on the [releases page](https://github.com/bangmujer/mjr-browser/releases).
 
 ### Installing on macOS (including Hackintosh)
 
 **Automatic install:** download `install-mdm-mac.sh` and run it — it downloads the latest DMG, copies the app to Applications, clears the quarantine attribute, and opens the app:
 
   ```sh
-  curl -L -o install-mdm-mac.sh https://raw.githubusercontent.com/bangmujer/misterdownloadmanager-ios/main/install-mdm-mac.sh
+  curl -L -o install-mdm-mac.sh https://raw.githubusercontent.com/bangmujer/mjr-browser/main/install-mdm-mac.sh
   bash install-mdm-mac.sh
   ```
 
