@@ -36,6 +36,12 @@ targets:
           # README folder (v1.1.7) ikut jadi resource bundle dan
           # tabrakan ke satu path — kecualikan dari build (run #404).
           - "**/README.md"
+          # Native (v1.1.21): file app Mac native (CefSwiftUI/AppKit)
+          # BUKAN bagian target iOS/Catalyst — kalau ikut ter-compile di
+          # MDM/MDMMac, Swift gagal: "Unable to find module dependency:
+          # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MDMNative
+          # mengambilnya dari sources-nya sendiri (Sources/Native).
+          - "Native/**"
       # Atribut Live Activity dipakai bersama widget extension: file ini
       # juga menjadi source target MDMLiveActivity (lihat bawah).
       - path: LiveActivity/DownloadActivityAttributes.swift
@@ -149,6 +155,12 @@ targets:
           # README folder (v1.1.7) ikut jadi resource bundle dan
           # tabrakan ke satu path — kecualikan dari build (run #404).
           - "**/README.md"
+          # Native (v1.1.21): file app Mac native (CefSwiftUI/AppKit)
+          # BUKAN bagian target iOS/Catalyst — kalau ikut ter-compile di
+          # MDM/MDMMac, Swift gagal: "Unable to find module dependency:
+          # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MDMNative
+          # mengambilnya dari sources-nya sendiri (Sources/Native).
+          - "Native/**"
     resources:
       - path: Sources/Resources/Localizable.xcstrings
       - path: Sources/Resources/ghostery-rules-1.json
