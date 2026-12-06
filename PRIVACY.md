@@ -10,7 +10,7 @@ A backup file (Settings → Backup & Restore) contains your data — download hi
 
 ## Keychain
 
-Secrets are stored only in the iOS Keychain (service `com.bangmujer.misterdownloadmanager.secrets`), never in settings files:
+Secrets are stored only in the iOS Keychain (service `com.bangmujer.mjrbrowser.secrets`), never in settings files:
 
 - Debrid provider keys (Real-Debrid, AllDebrid, Premiumize, TorBox, Mega-Debrid).
 - AI provider API keys.
