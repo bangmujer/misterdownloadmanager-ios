@@ -8908,18 +8908,22 @@ struct StartPageView: View {
     }
 
     private var recentSection: some View {
-        if MacSupport.isMac {
-            historyCompactRows(title: "Terakhir Dikunjungi", cards: recentItems.map { (entry: $0, footnote: relativeDayString($0.date)) })
-        } else {
-            historyCardGrid(title: "Terakhir Dikunjungi", cards: recentItems.map { (entry: $0, footnote: relativeDayString($0.date)) })
+        Group {
+            if MacSupport.isMac {
+                historyCompactRows(title: "Terakhir Dikunjungi", cards: recentItems.map { (entry: $0, footnote: relativeDayString($0.date)) })
+            } else {
+                historyCardGrid(title: "Terakhir Dikunjungi", cards: recentItems.map { (entry: $0, footnote: relativeDayString($0.date)) })
+            }
         }
     }
 
     private var frequentSection: some View {
-        if MacSupport.isMac {
-            historyCompactRows(title: "Sering Dikunjungi", cards: frequentItems.map { (entry: $0.entry, footnote: "\($0.count) kunjungan") })
-        } else {
-            historyCardGrid(title: "Sering Dikunjungi", cards: frequentItems.map { (entry: $0.entry, footnote: "\($0.count) kunjungan") })
+        Group {
+            if MacSupport.isMac {
+                historyCompactRows(title: "Sering Dikunjungi", cards: frequentItems.map { (entry: $0.entry, footnote: "\($0.count) kunjungan") })
+            } else {
+                historyCardGrid(title: "Sering Dikunjungi", cards: frequentItems.map { (entry: $0.entry, footnote: "\($0.count) kunjungan") })
+            }
         }
     }
 
@@ -8937,10 +8941,12 @@ struct StartPageView: View {
     ]
 
     private var recommendedSection: some View {
-        if MacSupport.isMac {
-            recommendedCompactRows()
-        } else {
-            recommendedSectionGrid
+        Group {
+            if MacSupport.isMac {
+                recommendedCompactRows()
+            } else {
+                recommendedSectionGrid
+            }
         }
     }
 
