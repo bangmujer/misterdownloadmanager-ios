@@ -20,7 +20,6 @@ What iOS does not allow in this app, and what is broken or unverified right now 
 - **Terabox direct download still fails.** The download link needs a sign computed from `/api/home/info`, but that endpoint answers with the Terabox homepage HTML (HTTP 302 → `/`) even from a real phone. The shorturlinfo sign answers errno 2. Remaining option: download the proven HLS playlist's segments and mux them to `.mp4` (not built yet). Play (in-app) and inline web playback both work.
 - **Add Torrent is experimental.** Torrent metadata works; the sequential single-file peer download is beta.
 - **Password autofill is unverified end to end.** Saving logins and the Keychain storage work; the full autofill flow on real login pages has not been confirmed yet.
-- **A backup passphrase cannot be recovered.** The whole backup file is encrypted with the passphrase you choose; there is no reset and no backdoor — forgetting it makes the backup unreadable.
 - **Instagram / Threads media are unverified.** Only Facebook media detection has been confirmed on device so far.
 - **YouTube PO-token attestation does not complete on device.** The app's own Web PO-token module stalls at the runtime step (the BotGuard interpreter will not load in the hidden WebView); downloads do not need it while the visionOS client path works, and the failure is logged with its underlying error.
 - **Made-for-kids and some bot-gated YouTube videos can still fail** (the visionOS request is bot-gated for some videos; the app falls back to the iOS client and downloads can 403 past the first chunks).

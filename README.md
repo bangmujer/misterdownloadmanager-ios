@@ -32,10 +32,6 @@ It is a separate Swift implementation of the ideas behind [anefzaoui/misterdownl
 - Debrid support: Real-Debrid, AllDebrid, Premiumize, TorBox, and Mega-Debrid (keys stored in the Keychain)
 - Torrent metadata (`.torrent` parsing, file list, trackers, peers) and an experimental sequential single-file peer download
 
-### Backup & Restore
-
-- Export the whole app into one `.tgz` file (Settings → Backup & Restore): downloads, browser state, AI chats, and login metadata, plus the Downloads folder (optional). The whole file is encrypted with a passphrase you choose (chunked AES-GCM, PBKDF2) — without it the backup cannot be opened at all, and restore always asks for it. Passwords, debrid keys, and API secrets travel in a second passphrase-sealed vault inside the backup
-
 ### Advanced Browser
 
 - WKWebView browser with unlimited tabs, tab groups, incognito tabs, tab overview with snapshots, and session restore
@@ -108,7 +104,7 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
   curl -L -o MJRBrowser.dmg https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser.dmg
   ```
 
-- **macOS Native (Chromium / CEF)** — **Pre-release:** a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. v1.1.21 built the first DMGs, one per architecture (arm64 313 MB, Intel 364 MB) — get yours from the [native workflow runs](https://github.com/bangmujer/mjr-browser-ios-macos/actions/workflows/build-native-mac.yml) (artifact `mjrbrowser-macos-native-arm64-dmg` for Apple Silicon or `mjrbrowser-macos-native-intel-dmg` for Intel, unzip it first). Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"MJR Browser Native.app"` once (unsigned — Tahoe needs the quarantine cleared). v1.2.0 adds page translate, Chrome Web Store extensions, and Widevine (L3), plus a Chrome native messaging host so the upstream Mister Download Manager extension can hand downloads to the app — with auto-capture, a video button with lookup, and multi-connection segmented downloads — and a YouTube resolver that merges video+audio into one .mp4 — see [FEATURES.md](FEATURES.md). It is not on the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases) yet — release publishing comes with the native release step.
+- **macOS Native (Chromium / CEF)** — **Pre-release:** a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. v1.1.21 built the first DMGs, one per architecture (arm64 313 MB, Intel 364 MB) — get yours from the [native workflow runs](https://github.com/bangmujer/mjr-browser-ios-macos/actions/workflows/build-native-mac.yml) (artifact `mjrbrowser-macos-native-arm64-dmg` for Apple Silicon or `mjrbrowser-macos-native-intel-dmg` for Intel, unzip it first). Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"MJR Browser Native.app"` once (unsigned — Tahoe needs the quarantine cleared). v1.2.0 adds page translate, Chrome Web Store extensions, Widevine (L3), and Chrome DevTools, plus a Chrome native messaging host so the upstream Mister Download Manager extension can hand downloads to the app — with auto-capture, a video button with lookup, and multi-connection segmented downloads — and a YouTube resolver that merges video+audio into one .mp4 — see [FEATURES.md](FEATURES.md). It is not on the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases) yet — release publishing comes with the native release step.
 
 ### Installing on macOS (including Hackintosh)
 
