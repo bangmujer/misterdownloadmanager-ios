@@ -211,7 +211,7 @@ final class RemoteServer {
         let rows = RemoteSnapshot.shared.rows.map { row in
             "<li>\(row.name.mdmHTMLEscaped) — \(row.state.mdmHTMLEscaped) \(Int(row.progress * 100))% — <a href='/pause/\(row.id)?token=\(token.mdmHTMLEscaped)'>Pause</a> <a href='/resume/\(row.id)?token=\(token.mdmHTMLEscaped)'>Resume</a></li>"
         }.joined()
-        return ("200 OK", "<html><head><meta name='viewport' content='width=device-width'></head><body><h1>Mister Download Manager (iOS)</h1><p>Remote control — token pairing aktif.</p><p><a href='/files?token=\(token.mdmHTMLEscaped)'>Berkas unduhan — berbagi via WiFi</a></p><form action='/add'><input type='hidden' name='token' value='\(token.mdmHTMLEscaped)'><input name='url' placeholder='https://…' size='40'><button>Add</button></form><ul>\(rows)</ul></body></html>")
+        return ("200 OK", "<html><head><meta name='viewport' content='width=device-width'></head><body><h1>MJR Browser (iOS)</h1><p>Remote control — token pairing aktif.</p><p><a href='/files?token=\(token.mdmHTMLEscaped)'>Berkas unduhan — berbagi via WiFi</a></p><form action='/add'><input type='hidden' name='token' value='\(token.mdmHTMLEscaped)'><input name='url' placeholder='https://…' size='40'><button>Add</button></form><ul>\(rows)</ul></body></html>")
     }
 
     /// `GET /files` listing (and 404 for paths outside the shared folder or

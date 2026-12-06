@@ -342,7 +342,7 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
 /// aktif — perubahan pengaturan di tengah unduhan berlaku untuk
 /// unduhan berikutnya, bukan yang sedang jalan.
 enum BackgroundDownloadSession {
-    static let identifier = "com.bangmujer.misterdownloadmanager.downloads"
+    static let identifier = "com.bangmujer.mjrbrowser.downloads"
 
     private static let lock = NSLock()
     private static var session: URLSession?
