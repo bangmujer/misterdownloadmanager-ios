@@ -1,3 +1,11 @@
+## [1.2.0] - 2026-12-06
+
+### Changed
+
+- Full rename to MJR Browser (Ruslim 2026-12-06): the app is now MJR Browser everywhere — display name, bundle id `com.bangmujer.mjrbrowser` (`.native` for the native Mac app, `.liveactivity`, `.tests`), URL scheme `mjr://` (was `mdm://`), and release files (`mjrbrowser-unsigned.ipa`, `MJRBrowser.dmg`, `MJRBrowser-Native-arm64.dmg`, `MJRBrowser-Native-intel.dmg`). The install script is now `install-mjr-browser.sh`. The old app must be deleted after backing up — it is a new app, and iOS/macOS will not migrate its data on their own.
+- Migration path: make a backup in v1.1.22 first (Settings → Backup & Restore, passphrase-encrypted .tgz), install v1.2.0, then restore the backup. Passwords, debrid keys, and API secrets travel inside the backup in the passphrase-sealed vault; the Keychain itself cannot move between bundle ids.
+- The upstream project this app's ideas come from is still called Mister Download Manager (anefzaoui/misterdownloadmanager) — only this app's own name changed. Internal Swift type names (MDMSecrets, MDMApp, …) and the `mdm-*.json` data files are unchanged; they are not user-visible, and keeping the data filenames is what lets a v1.1.22 backup restore into v1.2.0.
+
 # Changelog
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
@@ -303,4 +311,4 @@ All notable changes to Mister Download Manager are documented here, grouped by v
 
 ## Earlier releases
 
-Releases before 1.0.75 are listed on the [releases page](https://github.com/bangmujer/misterdownloadmanager-ios/releases) with their versioned tags.
+Releases before 1.0.75 are listed on the [releases page](https://github.com/bangmujer/mjr-browser/releases) with their versioned tags.

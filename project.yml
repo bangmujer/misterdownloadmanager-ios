@@ -1,4 +1,4 @@
-name: MDM
+name: MJRBrowser
 options:
   bundleIdPrefix: com.bangmujer
   deploymentTarget:
@@ -26,7 +26,7 @@ packages:
     # unmaintained) must NOT be used.
     from: 0.3.0
 targets:
-  MDM:
+  MJRBrowser:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
@@ -38,12 +38,12 @@ targets:
           - "**/README.md"
           # Native (v1.1.21): file app Mac native (CefSwiftUI/AppKit)
           # BUKAN bagian target iOS/Catalyst — kalau ikut ter-compile di
-          # MDM/MDMMac, Swift gagal: "Unable to find module dependency:
-          # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MDMNative
+          # MJRBrowser/MJRBrowserMac, Swift gagal: "Unable to find module dependency:
+          # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MJRBrowserNative
           # mengambilnya dari sources-nya sendiri (Sources/Native).
           - "Native/**"
       # Atribut Live Activity dipakai bersama widget extension: file ini
-      # juga menjadi source target MDMLiveActivity (lihat bawah).
+      # juga menjadi source target MJRBrowserLiveActivity (lihat bawah).
       - path: LiveActivity/DownloadActivityAttributes.swift
     resources:
       - path: Sources/Resources/Localizable.xcstrings
@@ -61,7 +61,7 @@ targets:
         product: YouTubeKit
       # Widget extension Live Activity (Dynamic Island): XcodeGen membuat
       # fase "Embed App Extensions" dari dependensi target ini.
-      - target: MDMLiveActivity
+      - target: MJRBrowserLiveActivity
     # LESSON (2026-11-23): XcodeGen GENERATES AND OVERWRITES the file
     # at info.path on every `xcodegen generate` run — a hand-written
     # Info.plist committed to the repo NEVER survives to the device.
@@ -75,7 +75,7 @@ targets:
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         CFBundleIconName: AppIcon
-        CFBundleDisplayName: "Mister Download Manager"
+        CFBundleDisplayName: "MJR Browser"
         # Without this the plist version stays 1.0 and the in-app
         # build stamp reads "Build 1.0" on every build.
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
@@ -85,19 +85,19 @@ targets:
           NSAllowsArbitraryLoads: true
         # iOS blocks plain-HTTP LAN loads without this key (no prompt
         # appears at all) — it is what lets 10.128.4.218:5000 open.
-        NSLocalNetworkUsageDescription: "Mister Download Manager memerlukan akses jaringan lokal untuk membuka server lokal di WiFi Anda, misalnya 10.128.4.218:5000."
-        NSFaceIDUsageDescription: "Mister Download Manager memakai Face ID untuk menampilkan kata sandi tersimpan dan mengisi login di browser."
-        NSCameraUsageDescription: "Mister Download Manager memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser."
+        NSLocalNetworkUsageDescription: "MJR Browser memerlukan akses jaringan lokal untuk membuka server lokal di WiFi Anda, misalnya 10.128.4.218:5000."
+        NSFaceIDUsageDescription: "MJR Browser memakai Face ID untuk menampilkan kata sandi tersimpan dan mengisi login di browser."
+        NSCameraUsageDescription: "MJR Browser memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser."
         # Live Activity (2026-12-01): ActivityKit mewajibkan kunci ini
         # di Info.plist target APLIKASI — tanpanya, Activity.request
         # gagal dengan "Target does not include NSSupportsLiveActivities
         # plist key" (pelajaran dari LlamaChat, terbukti di perangkat).
         NSSupportsLiveActivities: true
-        NSPhotoLibraryUsageDescription: "Mister Download Manager memerlukan akses galeri foto untuk memilih gambar dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi."
-        NSPhotoLibraryAddUsageDescription: "Mister Download Manager menyimpan gambar dari chat AI ke Foto saat Anda menekan tombol simpan."
-        NSSpeechRecognitionUsageDescription: "Mister Download Manager mengubah ucapan Anda menjadi teks saat Anda menekan tombol mikrofon, di chat AI maupun pencarian suara di browser."
-        NSMicrophoneUsageDescription: "Mister Download Manager memerlukan akses mikrofon saat Anda menekan tombol mikrofon di chat AI atau pencarian suara di browser untuk mengubah ucapan menjadi teks, dan saat halaman web yang Anda buka memintanya, misalnya panggilan suara atau perekaman di halaman tersebut."
-        NSLocationWhenInUseUsageDescription: "Mister Download Manager memerlukan akses lokasi hanya saat halaman web yang Anda buka memintanya, misalnya peta atau layanan terdekat."
+        NSPhotoLibraryUsageDescription: "MJR Browser memerlukan akses galeri foto untuk memilih gambar dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi."
+        NSPhotoLibraryAddUsageDescription: "MJR Browser menyimpan gambar dari chat AI ke Foto saat Anda menekan tombol simpan."
+        NSSpeechRecognitionUsageDescription: "MJR Browser mengubah ucapan Anda menjadi teks saat Anda menekan tombol mikrofon, di chat AI maupun pencarian suara di browser."
+        NSMicrophoneUsageDescription: "MJR Browser memerlukan akses mikrofon saat Anda menekan tombol mikrofon di chat AI atau pencarian suara di browser untuk mengubah ucapan menjadi teks, dan saat halaman web yang Anda buka memintanya, misalnya panggilan suara atau perekaman di halaman tersebut."
+        NSLocationWhenInUseUsageDescription: "MJR Browser memerlukan akses lokasi hanya saat halaman web yang Anda buka memintanya, misalnya peta atau layanan terdekat."
         UIBackgroundModes:
           - audio
         UISupportedInterfaceOrientations:
@@ -117,21 +117,21 @@ targets:
               - public.javascript
               - public.plain-text
         CFBundleURLTypes:
-          - CFBundleURLName: com.bangmujer.misterdownloadmanager
+          - CFBundleURLName: com.bangmujer.mjrbrowser
             CFBundleURLSchemes:
-              - mdm
+              - mjr
     settings:
       base:
-        PRODUCT_NAME: "Mister Download Manager"
-        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager
-        MARKETING_VERSION: "1.1.22"
+        PRODUCT_NAME: "MJR Browser"
+        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
+        MARKETING_VERSION: "1.2.0"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-        INFOPLIST_KEY_CFBundleDisplayName: "Mister Download Manager"
+        INFOPLIST_KEY_CFBundleDisplayName: "MJR Browser"
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
@@ -139,11 +139,11 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   # Target Mac (Catalyst, v1.1.9): app yang sama, shell Mac (sidebar +
   # toolbar + menu bar, tanpa tab bar iOS). Bundle ID sama dengan iOS —
-  # itu pola standar Catalyst. TANPA dependensi MDMLiveActivity:
+  # itu pola standar Catalyst. TANPA dependensi MJRBrowserLiveActivity:
   # ActivityKit tidak ada di Catalyst, dan guard di
   # DownloadLiveActivity.swift / DownloadStore mematikan Live Activity
   # di Mac. File atribut Live Activity TIDAK ikut target ini.
-  MDMMac:
+  MJRBrowserMac:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
@@ -157,8 +157,8 @@ targets:
           - "**/README.md"
           # Native (v1.1.21): file app Mac native (CefSwiftUI/AppKit)
           # BUKAN bagian target iOS/Catalyst — kalau ikut ter-compile di
-          # MDM/MDMMac, Swift gagal: "Unable to find module dependency:
-          # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MDMNative
+          # MJRBrowser/MJRBrowserMac, Swift gagal: "Unable to find module dependency:
+          # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MJRBrowserNative
           # mengambilnya dari sources-nya sendiri (Sources/Native).
           - "Native/**"
     resources:
@@ -181,20 +181,20 @@ targets:
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         CFBundleIconName: AppIcon
-        CFBundleDisplayName: "Mister Download Manager"
+        CFBundleDisplayName: "MJR Browser"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: "Mister Download Manager memerlukan akses jaringan lokal untuk membuka server lokal di WiFi Anda, misalnya 10.128.4.218:5000."
-        NSFaceIDUsageDescription: "Mister Download Manager memakai Face ID untuk menampilkan kata sandi tersimpan dan mengisi login di browser."
-        NSCameraUsageDescription: "Mister Download Manager memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser."
-        NSPhotoLibraryUsageDescription: "Mister Download Manager memerlukan akses galeri foto untuk memilih gambar dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi."
-        NSPhotoLibraryAddUsageDescription: "Mister Download Manager menyimpan gambar dari chat AI ke Foto saat Anda menekan tombol simpan."
-        NSSpeechRecognitionUsageDescription: "Mister Download Manager mengubah ucapan Anda menjadi teks saat Anda menekan tombol mikrofon, di chat AI maupun pencarian suara di browser."
-        NSMicrophoneUsageDescription: "Mister Download Manager memerlukan akses mikrofon saat Anda menekan tombol mikrofon di chat AI atau pencarian suara di browser untuk mengubah ucapan menjadi teks, dan saat halaman web yang Anda buka memintanya, misalnya panggilan suara atau perekaman di halaman tersebut."
-        NSLocationWhenInUseUsageDescription: "Mister Download Manager memerlukan akses lokasi hanya saat halaman web yang Anda buka memintanya, misalnya peta atau layanan terdekat."
+        NSLocalNetworkUsageDescription: "MJR Browser memerlukan akses jaringan lokal untuk membuka server lokal di WiFi Anda, misalnya 10.128.4.218:5000."
+        NSFaceIDUsageDescription: "MJR Browser memakai Face ID untuk menampilkan kata sandi tersimpan dan mengisi login di browser."
+        NSCameraUsageDescription: "MJR Browser memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser."
+        NSPhotoLibraryUsageDescription: "MJR Browser memerlukan akses galeri foto untuk memilih gambar dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi."
+        NSPhotoLibraryAddUsageDescription: "MJR Browser menyimpan gambar dari chat AI ke Foto saat Anda menekan tombol simpan."
+        NSSpeechRecognitionUsageDescription: "MJR Browser mengubah ucapan Anda menjadi teks saat Anda menekan tombol mikrofon, di chat AI maupun pencarian suara di browser."
+        NSMicrophoneUsageDescription: "MJR Browser memerlukan akses mikrofon saat Anda menekan tombol mikrofon di chat AI atau pencarian suara di browser untuk mengubah ucapan menjadi teks, dan saat halaman web yang Anda buka memintanya, misalnya panggilan suara atau perekaman di halaman tersebut."
+        NSLocationWhenInUseUsageDescription: "MJR Browser memerlukan akses lokasi hanya saat halaman web yang Anda buka memintanya, misalnya peta atau layanan terdekat."
         UIBackgroundModes:
           - audio
         UISupportedInterfaceOrientations:
@@ -214,19 +214,19 @@ targets:
               - public.javascript
               - public.plain-text
         CFBundleURLTypes:
-          - CFBundleURLName: com.bangmujer.misterdownloadmanager
+          - CFBundleURLName: com.bangmujer.mjrbrowser
             CFBundleURLSchemes:
-              - mdm
+              - mjr
     settings:
       base:
-        PRODUCT_NAME: "Mister Download Manager"
-        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager
-        MARKETING_VERSION: "1.1.22"
+        PRODUCT_NAME: "MJR Browser"
+        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
+        MARKETING_VERSION: "1.2.0"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.10"
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-        INFOPLIST_KEY_CFBundleDisplayName: "Mister Download Manager"
+        INFOPLIST_KEY_CFBundleDisplayName: "MJR Browser"
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
@@ -237,9 +237,9 @@ targets:
   # baru di samping Catalyst — BUKAN pengganti. Platform macOS asli
   # (bukan Catalyst), UI SwiftUI macOS + CefSwift. Slice 1: kerangka +
   # browser CEF (address bar + halaman). Downloads/Files/AI/Tools menyusul
-  # di slice berikut (logika Foundation dipakai lagi). Catalyst (MDMMac)
-  # dan iOS (MDM) TIDAK disentuh target ini.
-  MDMNative:
+  # di slice berikut (logika Foundation dipakai lagi). Catalyst (MJRBrowserMac)
+  # dan iOS (MJRBrowser) TIDAK disentuh target ini.
+  MJRBrowserNative:
     type: application
     platform: macOS
     deploymentTarget: "14.0"
@@ -250,20 +250,20 @@ targets:
         product: CefSwiftUI
     # XcodeGen generates + overwrites info.path on every generate (pelajaran
     # 2026-11-23) — custom keys di info.properties. Path sendiri
-    # (Sources/Native/Info.plist), BUKAN Info.plist di root: MDM/MDMMac
+    # (Sources/Native/Info.plist), BUKAN Info.plist di root: MJRBrowser/MJRBrowserMac
     # sudah memakai path itu dan propertinya berbeda.
     info:
       path: Sources/Native/Info.plist
       properties:
-        CFBundleDisplayName: "Mister Download Manager Native"
+        CFBundleDisplayName: "MJR Browser Native"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     settings:
       base:
-        PRODUCT_NAME: "Mister Download Manager Native"
-        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager.native
-        MARKETING_VERSION: "1.1.22"
+        PRODUCT_NAME: "MJR Browser Native"
+        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser.native
+        MARKETING_VERSION: "1.2.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -292,7 +292,7 @@ targets:
   # target utama: IPA unsigned untuk TrollStore. Di LlamaChat pola
   # yang sama terbukti termuat dan tampil di Dynamic Island pada
   # install unsigned (2026-12-01).
-  MDMLiveActivity:
+  MJRBrowserLiveActivity:
     type: app-extension
     platform: iOS
     deploymentTarget: "16.1"
@@ -305,8 +305,8 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_NAME: "MDMLiveActivity"
-        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager.liveactivity
+        PRODUCT_NAME: "MJRBrowserLiveActivity"
+        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser.liveactivity
         MARKETING_VERSION: "1.0.17"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.10"
@@ -318,17 +318,17 @@ targets:
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
-  MDMTests:
+  MJRBrowserTests:
     type: bundle.unit-test
     platform: iOS
     deploymentTarget: "16.0"
     sources:
       - path: Tests
     dependencies:
-      - target: MDM
+      - target: MJRBrowser
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser.tests
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO

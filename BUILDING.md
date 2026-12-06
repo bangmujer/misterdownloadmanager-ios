@@ -4,7 +4,7 @@
 
 - A Mac with Xcode 16 or later (`project.yml` sets `xcodeVersion: "16.0"`).
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (installed via Homebrew).
-- The project is generated from `project.yml` — there is no checked-in `.xcodeproj`. Targets: `MDM` (iOS app, iOS 16.0+), `MDMMac` (Mac Catalyst), `MDMNative` (native macOS app, AppKit + CEF, macOS 14.0+), `MDMLiveActivity` (Live Activity extension, iOS 16.1), `MDMTests`.
+- The project is generated from `project.yml` — there is no checked-in `.xcodeproj`. Targets: `MJRBrowser` (iOS app, iOS 16.0+), `MJRBrowserMac` (Mac Catalyst), `MJRBrowserNative` (native macOS app, AppKit + CEF, macOS 14.0+), `MJRBrowserLiveActivity` (Live Activity extension, iOS 16.1), `MJRBrowserTests`.
 - SwiftPM dependencies (resolved by Xcode): ZIPFoundation and YouTubeKit (pinned revision — do not change the pin; the v2.8.0 tag breaks compilation).
 
 ## Local build
@@ -17,10 +17,10 @@ xcodegen generate
 ### iOS (unsigned IPA)
 
 ```sh
-xcodebuild -project MDM.xcodeproj -scheme MDM -configuration Release -sdk iphoneos -archivePath build/MDM.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+xcodebuild -project MJRBrowser.xcodeproj -scheme MJRBrowser -configuration Release -sdk iphoneos -archivePath build/MJRBrowser.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 mkdir -p build/ipa/Payload
-cp -R build/MDM.xcarchive/Products/Applications/*.app build/ipa/Payload/
-(cd build/ipa && zip -qr misterdownloadmanager-unsigned.ipa Payload)
+cp -R build/MJRBrowser.xcarchive/Products/Applications/*.app build/ipa/Payload/
+(cd build/ipa && zip -qr mjrbrowser-unsigned.ipa Payload)
 ```
 
 No signing identity is required or used. The `.app` inside the archive is packaged into the IPA the same way the CI workflow does it (`Payload/` + zip).
@@ -30,19 +30,19 @@ No signing identity is required or used. The `.app` inside the archive is packag
 Archive once per architecture with `ARCHS` pinned (without the pin, both archives come out universal and the merge step cannot split them):
 
 ```sh
-xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac-arm64.xcarchive archive ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MDM-Mac-intel.xcarchive archive ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+xcodebuild -project MJRBrowser.xcodeproj -scheme MJRBrowserMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MJRBrowser-Mac-arm64.xcarchive archive ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+xcodebuild -project MJRBrowser.xcodeproj -scheme MJRBrowserMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/MJRBrowser-Mac-intel.xcarchive archive ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 ```
 
 Then merge the two apps into one Universal app and package the DMG. The per-arch binaries are usually already single-arch (the `ARCHS` pin takes full effect), so `lipo -thin` fails on them — extract only when the input is a fat file, then `lipo -create`:
 
 ```sh
 # copy the arm64 .app, then replace its main executable with the merged one
-cp -R build/MDM-Mac-arm64.xcarchive/Products/Applications/*.app build/dmg/
+cp -R build/MJRBrowser-Mac-arm64.xcarchive/Products/Applications/*.app build/dmg/
 # for each arch: if the binary is fat, lipo -thin <arch>; if thin, use it as-is
-lipo -create /tmp/mdm-arm64 /tmp/mdm-x86_64 -output "build/dmg/Mister Download Manager.app/Contents/MacOS/Mister Download Manager"
-lipo -info "build/dmg/Mister Download Manager.app/Contents/MacOS/Mister Download Manager"
-hdiutil create -volname "Mister Download Manager" -srcfolder build/dmg -ov -format UDZO build/MisterDownloadManager.dmg
+lipo -create /tmp/mjr-arm64 /tmp/mjr-x86_64 -output "build/dmg/MJR Browser.app/Contents/MacOS/MJR Browser"
+lipo -info "build/dmg/MJR Browser.app/Contents/MacOS/MJR Browser"
+hdiutil create -volname "MJR Browser" -srcfolder build/dmg -ov -format UDZO build/MJRBrowser.dmg
 ```
 
 Only the main executable is universalised; the rest of the bundle is taken from the arm64 build.
@@ -51,9 +51,9 @@ Only the main executable is universalised; the rest of the bundle is taken from 
 
 Three workflows run on every push to `main` (and on manual dispatch), under a concurrency group with `cancel-in-progress: true` — a newer push cancels an older run still queued or in progress:
 
-- `.github/workflows/build-ipa.yml` — job `build-ipa` on `macos-15`: selects the latest Xcode, installs XcodeGen, generates the project, compile-checks the `MDMMac` target, archives the `MDM` scheme, packages the unsigned IPA, uploads the `misterdownloadmanager-ios-unsigned-ipa` artifact (30 days), and publishes the release.
-- `.github/workflows/build-mac.yml` — jobs `build-mac-arm64` (`macos-15`) and `build-mac-intel` (`macos-15-intel`) archive the `MDMMac` scheme with `ARCHS` pinned, then job `merge-dmg` downloads both archives, merges the Universal app, packages the DMG, uploads the `misterdownloadmanager-macos-dmg` artifact (30 days), and publishes the release.
-- `.github/workflows/build-native-mac.yml` — jobs `build-native-arm64` (`macos-15`) and `build-native-intel` (`macos-15-intel`) build the `MDMNative` scheme (AppKit + CEF), then job `package-dmgs` wraps each arch's app into its own DMG (lzma/ULMO, per-arch: arm64 ~313 MB, Intel ~364 MB) and uploads the two `misterdownloadmanager-macos-native-*-dmg` artifacts (30 days). Slice 1 is pre-release: the native DMGs are Actions artifacts only and are NOT published to the release yet.
+- `.github/workflows/build-ipa.yml` — job `build-ipa` on `macos-15`: selects the latest Xcode, installs XcodeGen, generates the project, compile-checks the `MJRBrowserMac` target, archives the `MJRBrowser` scheme, packages the unsigned IPA, uploads the `mjrbrowser-ios-unsigned-ipa` artifact (30 days), and publishes the release.
+- `.github/workflows/build-mac.yml` — jobs `build-mac-arm64` (`macos-15`) and `build-mac-intel` (`macos-15-intel`) archive the `MJRBrowserMac` scheme with `ARCHS` pinned, then job `merge-dmg` downloads both archives, merges the Universal app, packages the DMG, uploads the `mjrbrowser-macos-dmg` artifact (30 days), and publishes the release.
+- `.github/workflows/build-native-mac.yml` — jobs `build-native-arm64` (`macos-15`) and `build-native-intel` (`macos-15-intel`) build the `MJRBrowserNative` scheme (AppKit + CEF), then job `package-dmgs` wraps each arch's app into its own DMG (lzma/ULMO, per-arch: arm64 ~313 MB, Intel ~364 MB) and uploads the two `mjrbrowser-macos-native-*-dmg` artifacts (30 days). Slice 1 is pre-release: the native DMGs are Actions artifacts only and are NOT published to the release yet.
 
 A run queued for ~15 minutes without a macOS runner is cancelled by GitHub (job conclusion `cancelled`, run conclusion `failure`, no steps); re-trigger it from the Actions page.
 

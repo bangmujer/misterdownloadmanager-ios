@@ -86,7 +86,7 @@ See [FEATURES.md](FEATURES.md) for the detailed feature reference, including wha
 |---|---|---|---|
 | iOS / iPadOS (iPhone, iPad) | iOS 16.0 | Unsigned IPA | Available |
 | macOS (Apple Silicon + Intel) | Mac Catalyst | Universal DMG | Available |
-| macOS Native (Chromium / CEF) | macOS 14.0 | Per-arch DMG (~450 MB each) | Pre-release — v1.1.21 built, Actions artifacts only |
+| macOS Native (Chromium / CEF) | macOS 14.0 | Per-arch DMG (arm64 313 MB, Intel 364 MB) | Pre-release — v1.1.21 built, Actions artifacts only |
 | Android / Windows / Linux | — | Native apps | Separate repo: [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) — Windows C# WPF + CefSharp, Linux C# GtkSharp + CEF, Android Kotlin + system WebView (Flutter port retired in v0.4.0) |
 
 iPad has its own layout (sectioned sidebar, two-column Downloads); macOS opens on the Browser in Floating Chrome: a full-bleed page with a floating pill toolbar and a slide-in sidebar (Start Page, tab groups, tabs, Saved), AI/My Files/Tools as panel overlays. Other tabs live in a unified Mac shell (app sidebar with navigation + recent + favourites); Downloads is a compact table with filters/search/sort, My Files is Finder-style with a locations sidebar, and Tools is a category workspace. Builds run on GitHub Actions for every push to `main`.
@@ -95,32 +95,32 @@ iPad has its own layout (sectioned sidebar, two-column Downloads); macOS opens o
 
 Download the latest build from the [releases page](https://github.com/bangmujer/mjr-browser/releases):
 
-- **iOS / iPadOS** — [misterdownloadmanager-unsigned.ipa](https://github.com/bangmujer/mjr-browser/releases/download/latest/misterdownloadmanager-unsigned.ipa) (unsigned IPA; install with AltStore, Sideloadly, ESign, or TrollStore where supported)
+- **iOS / iPadOS** — [mjrbrowser-unsigned.ipa](https://github.com/bangmujer/mjr-browser/releases/download/latest/mjrbrowser-unsigned.ipa) (unsigned IPA; install with AltStore, Sideloadly, ESign, or TrollStore where supported)
 
   ```sh
-  curl -L -o misterdownloadmanager-unsigned.ipa https://github.com/bangmujer/mjr-browser/releases/download/latest/misterdownloadmanager-unsigned.ipa
+  curl -L -o mjrbrowser-unsigned.ipa https://github.com/bangmujer/mjr-browser/releases/download/latest/mjrbrowser-unsigned.ipa
   ```
 
-- **macOS** — [MisterDownloadManager.dmg](https://github.com/bangmujer/mjr-browser/releases/download/latest/MisterDownloadManager.dmg) (Universal, Apple Silicon + Intel)
+- **macOS** — [MJRBrowser.dmg](https://github.com/bangmujer/mjr-browser/releases/download/latest/MJRBrowser.dmg) (Universal, Apple Silicon + Intel)
 
   ```sh
-  curl -L -o MisterDownloadManager.dmg https://github.com/bangmujer/mjr-browser/releases/download/latest/MisterDownloadManager.dmg
+  curl -L -o MJRBrowser.dmg https://github.com/bangmujer/mjr-browser/releases/download/latest/MJRBrowser.dmg
   ```
 
-- **macOS Native (Chromium / CEF)** — **Pre-release:** a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. v1.1.21 built the first DMGs, one per architecture (arm64 313 MB, Intel 364 MB) — get yours from the [native workflow runs](https://github.com/bangmujer/mjr-browser/actions/workflows/build-native-mac.yml) (artifact `misterdownloadmanager-macos-native-arm64-dmg` for Apple Silicon or `misterdownloadmanager-macos-native-intel-dmg` for Intel, unzip it first). Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"Mister Download Manager Native.app"` once (unsigned — Tahoe needs the quarantine cleared). It is not on the [releases page](https://github.com/bangmujer/mjr-browser/releases) yet — release publishing comes with the native release step.
+- **macOS Native (Chromium / CEF)** — **Pre-release:** a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. v1.1.21 built the first DMGs, one per architecture (arm64 313 MB, Intel 364 MB) — get yours from the [native workflow runs](https://github.com/bangmujer/mjr-browser/actions/workflows/build-native-mac.yml) (artifact `mjrbrowser-macos-native-arm64-dmg` for Apple Silicon or `mjrbrowser-macos-native-intel-dmg` for Intel, unzip it first). Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"MJR Browser Native.app"` once (unsigned — Tahoe needs the quarantine cleared). It is not on the [releases page](https://github.com/bangmujer/mjr-browser/releases) yet — release publishing comes with the native release step.
 
 ### Installing on macOS (including Hackintosh)
 
-**Automatic install:** download `install-mdm-mac.sh` and run it — it downloads the latest DMG, copies the app to Applications, clears the quarantine attribute, and opens the app:
+**Automatic install:** download `install-mjr-browser.sh` and run it — it downloads the latest DMG, copies the app to Applications, clears the quarantine attribute, and opens the app:
 
   ```sh
-  curl -L -o install-mdm-mac.sh https://raw.githubusercontent.com/bangmujer/mjr-browser/main/install-mdm-mac.sh
-  bash install-mdm-mac.sh
+  curl -L -o install-mjr-browser.sh https://raw.githubusercontent.com/bangmujer/mjr-browser/main/install-mjr-browser.sh
+  bash install-mjr-browser.sh
   ```
 
 **Manual install:**
 
-1. Open the downloaded DMG and drag **Mister Download Manager** into **Applications**. (Don't run it from inside the DMG.)
+1. Open the downloaded DMG and drag **MJR Browser** into **Applications**. (Don't run it from inside the DMG.)
 2. First launch — the app is unsigned, so Gatekeeper steps in:
    - **macOS Tahoe (26):** in Terminal, run once:
      ```sh
@@ -149,7 +149,7 @@ Requires a Mac with Xcode 16 or later and [XcodeGen](https://github.com/yonaskol
 ```sh
 brew install xcodegen
 xcodegen generate
-xcodebuild -project MDM.xcodeproj -scheme MDM -configuration Release -sdk iphoneos -archivePath build/MDM.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+xcodebuild -project MJRBrowser.xcodeproj -scheme MJRBrowser -configuration Release -sdk iphoneos -archivePath build/MJRBrowser.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 ```
 
 The `.app` inside the archive is packaged into the IPA the same way the workflow does it (`Payload/` + zip). No signing identity is required or used.
