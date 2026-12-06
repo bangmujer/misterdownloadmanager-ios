@@ -84,7 +84,7 @@ See [FEATURES.md](FEATURES.md) for the detailed feature reference, including wha
 | macOS (Apple Silicon + Intel) | Mac Catalyst | Universal DMG | Available |
 | Android / Windows / Linux | — | Flutter port | Separate repo: [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) |
 
-iPad has its own layout (sectioned sidebar, two-column Downloads); macOS has its own shell (sidebar, toolbar, menu bar). Builds run on GitHub Actions for every push to `main`.
+iPad has its own layout (sectioned sidebar, two-column Downloads); macOS opens on the Browser with its own unified sidebar (Start Page, tab groups, tabs, Saved) + top toolbar, AI/My Files/Tools as panel overlays, and glass-card Downloads. Builds run on GitHub Actions for every push to `main`.
 
 ## Installation
 
