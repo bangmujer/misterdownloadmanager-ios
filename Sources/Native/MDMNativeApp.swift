@@ -21,6 +21,14 @@ struct MDMNativeApp: CefSwiftApp {
         return config
     }
 
+    init() {
+        // Daftarkan host native messaging + jalankan server soketnya,
+        // supaya ekstensi Chrome (upstream MDM) bisa menyerahkan unduhan
+        // ke app ini.
+        NativeHostRegistration.register()
+        NativeHostServer.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             NativeBrowserView()
