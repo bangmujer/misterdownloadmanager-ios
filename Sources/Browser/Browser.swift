@@ -4853,7 +4853,7 @@ final class BrowserSession: ObservableObject {
           btn = document.createElement('button');
           btn.id = 'mdm-tb-share';
           btn.type = 'button';
-          btn.textContent = 'Unduh di MDM';
+          btn.textContent = 'Unduh di MJR Browser';
           btn.style.cssText = 'position:fixed;top:76px;right:12px;z-index:2147483647;padding:10px 14px;border-radius:20px;border:1px solid rgba(255,255,255,0.6);background:rgba(255,255,255,0.85);color:#0b5cff;font-size:14px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,0.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);cursor:pointer;';
           btn.addEventListener('click', function() {
             try {
@@ -6656,7 +6656,7 @@ struct BrowserView: View {
     /// of switching the whole window away from the browser.
     private var macSidebarAppFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Mister Download Manager")
+            Text("MJR Browser")
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             HStack(spacing: 8) {
@@ -9320,7 +9320,7 @@ struct PrivacyReportDetailView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text("AdBlock MDM memblokir iklan dan pelacak berdasarkan daftar aturan Ghostery dan filter kustom Anda. Jumlah diblokir dihitung dari beban halaman yang gagal dan cocok dengan daftar host pelacak/iklan — terdeteksi dari halaman, karena WebKit tidak melaporkan pemblokirannya. Semua data disimpan di perangkat ini dan tidak dikirim ke mana pun.")
+                    Text("AdBlock memblokir iklan dan pelacak berdasarkan daftar aturan Ghostery dan filter kustom Anda. Jumlah diblokir dihitung dari beban halaman yang gagal dan cocok dengan daftar host pelacak/iklan — terdeteksi dari halaman, karena WebKit tidak melaporkan pemblokirannya. Semua data disimpan di perangkat ini dan tidak dikirim ke mana pun.")
                         .font(.subheadline)
                     Text("7 hari terakhir")
                         .font(.subheadline).foregroundStyle(.secondary)

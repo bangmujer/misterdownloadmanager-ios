@@ -282,7 +282,7 @@ final class WebSourceDownloader: ObservableObject {
         html = Self.rewriteSrcsets(in: html, rawMap: rawMap)
         html = Self.rewriteInlineStyleURLs(in: html, pageURL: pageURL, localByAbsolute: localByAbsolute)
         html = html.replacing(#/<base[^>]*>/#, with: "")
-        let header = "<!-- Saved by Mister Download Manager from \(pageURL.absoluteString) — offline copy, assets rewritten to local paths. -->\n"
+        let header = "<!-- Saved by MJR Browser from \(pageURL.absoluteString) — offline copy, assets rewritten to local paths. -->\n"
         html = header + html
 
         // 6. Write everything + ZIP.

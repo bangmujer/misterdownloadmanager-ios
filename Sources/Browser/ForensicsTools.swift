@@ -64,7 +64,7 @@ enum HARBuilder {
         var version = "1.2"
         var creator: Creator
         var entries: [Entry]
-        struct Creator: Encodable { var name = "Mister Download Manager"; var version = "1.0.96" }
+        struct Creator: Encodable { var name = "MJR Browser"; var version = "1.0.96" }
         struct Entry: Encodable {
             var startedDateTime: String
             var time: Int
@@ -613,7 +613,7 @@ enum PHPScriptBuilder {
     static func script(for event: ForensicEvent) -> String {
         var lines: [String] = []
         lines.append("<?php")
-        lines.append("// Dibuat oleh Mister Download Manager — replay request yang terekam.")
+        lines.append("// Dibuat oleh MJR Browser — replay request yang terekam.")
         lines.append("// AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.")
         lines += bodyLines(for: event)
         lines.append("echo $response;")
@@ -653,7 +653,7 @@ enum RequestScriptBuilder {
 
     static func pythonScript(for event: ForensicEvent) -> String {
         var lines = ["#!/usr/bin/env python3",
-            "# Replay request yang terekam — dibuat oleh Mister Download Manager.",
+            "# Replay request yang terekam — dibuat oleh MJR Browser.",
             "# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.",
             "import urllib.request"]
         lines += pythonLines(for: event)
@@ -663,7 +663,7 @@ enum RequestScriptBuilder {
     /// Semua request -> satu .sh berisi semua perintah curl.
     static func combinedSh(events: [ForensicEvent]) -> String {
         var lines = ["#!/bin/sh",
-            "# Semua request yang terekam — dibuat oleh Mister Download Manager.",
+            "# Semua request yang terekam — dibuat oleh MJR Browser.",
             "# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.",
             "# Jalankan: sh semua-request.sh"]
         for e in events {
@@ -677,7 +677,7 @@ enum RequestScriptBuilder {
     /// Semua request -> satu .php berisi semua replay berurutan.
     static func combinedPhp(events: [ForensicEvent]) -> String {
         var lines = ["<?php",
-            "// Semua request yang terekam — dibuat oleh Mister Download Manager.",
+            "// Semua request yang terekam — dibuat oleh MJR Browser.",
             "// AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik."]
         for e in events {
             lines.append("")
@@ -691,7 +691,7 @@ enum RequestScriptBuilder {
     /// Semua request -> satu .py, satu fungsi per request.
     static func combinedPy(events: [ForensicEvent]) -> String {
         var lines = ["#!/usr/bin/env python3",
-            "# Semua request yang terekam — dibuat oleh Mister Download Manager.",
+            "# Semua request yang terekam — dibuat oleh MJR Browser.",
             "# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.",
             "import urllib.request", ""]
         for (i, e) in events.enumerated() {
@@ -738,7 +738,7 @@ enum TokenScriptBuilder {
         let a = normAlgo(algo)
         var lines: [String] = []
         lines.append("<?php")
-        lines.append("// Generate token " + tokenName + " (HMAC-" + a.uppercased() + ") — dibuat oleh Mister Download Manager.")
+        lines.append("// Generate token " + tokenName + " (HMAC-" + a.uppercased() + ") — dibuat oleh MJR Browser.")
         lines.append("// Pesan di-template dari rekaman; <timestamp>/<uuid>/<acak-hex> diganti nilai baru tiap jalan.")
         if key.isEmpty { lines.append("// Kunci tidak tertangkap — isi $key dengan kunci dari event Kunci / bundle JS.") }
         lines.append("$key = " + PHPScriptBuilder.phpStr(keyOrPlaceholder(key)) + ";")
@@ -756,7 +756,7 @@ enum TokenScriptBuilder {
         let a = normAlgo(algo)
         var lines: [String] = []
         lines.append("#!/usr/bin/env python3")
-        lines.append("# Generate token " + tokenName + " (HMAC-" + a.uppercased() + ") — dibuat oleh Mister Download Manager.")
+        lines.append("# Generate token " + tokenName + " (HMAC-" + a.uppercased() + ") — dibuat oleh MJR Browser.")
         lines.append("# Pesan di-template dari rekaman; <timestamp>/<uuid>/<acak-hex> diganti nilai baru tiap jalan.")
         if key.isEmpty { lines.append("# Kunci tidak tertangkap — isi KEY dengan kunci dari event Kunci / bundle JS.") }
         lines.append("import hashlib, hmac, secrets, time, uuid")
@@ -776,7 +776,7 @@ enum TokenScriptBuilder {
         let h = jwtHash(alg)
         var lines: [String] = []
         lines.append("<?php")
-        lines.append("// Generate JWT " + tokenName + " (" + alg + ") — dibuat oleh Mister Download Manager.")
+        lines.append("// Generate JWT " + tokenName + " (" + alg + ") — dibuat oleh MJR Browser.")
         lines.append("// Payload contoh: iat sekarang + exp 1 jam. Sesuaikan isinya dengan kebutuhan lu.")
         if !alg.uppercased().hasPrefix("HS") { lines.append("// Catatan: alg ini bukan HMAC — ganti penandatanganan dengan kunci privat (openssl).") }
         if key.isEmpty { lines.append("// Kunci tidak tertangkap — isi $key dengan kunci penanda tangan.") }
@@ -795,7 +795,7 @@ enum TokenScriptBuilder {
         let h = jwtHash(alg)
         var lines: [String] = []
         lines.append("#!/usr/bin/env python3")
-        lines.append("# Generate JWT " + tokenName + " (" + alg + ") — dibuat oleh Mister Download Manager.")
+        lines.append("# Generate JWT " + tokenName + " (" + alg + ") — dibuat oleh MJR Browser.")
         lines.append("# Payload contoh: iat sekarang + exp 1 jam. Sesuaikan isinya dengan kebutuhan lu.")
         if !alg.uppercased().hasPrefix("HS") { lines.append("# Catatan: alg ini bukan HMAC — ganti penandatanganan dengan kunci privat.") }
         if key.isEmpty { lines.append("# Kunci tidak tertangkap — isi KEY dengan kunci penanda tangan.") }
@@ -827,7 +827,7 @@ enum TokenScriptBuilder {
         let method = event.method.isEmpty ? "GET" : event.method.uppercased()
         var lines: [String] = []
         lines.append("#!/usr/bin/env python3")
-        lines.append("# Replay request penerbit token " + tokenName + " — dibuat oleh Mister Download Manager.")
+        lines.append("# Replay request penerbit token " + tokenName + " — dibuat oleh MJR Browser.")
         lines.append("# AWAS: script ini bisa berisi kredensial/sesi lu sendiri. Simpan baik-baik.")
         lines.append("import json, urllib.request")
         lines.append("url = " + pyStr(event.url))
@@ -1024,8 +1024,8 @@ enum OpenAPIBuilder {
 enum DownloadScriptBuilder {
     static func scripts(for mediaURL: String, headers: [String: String]) -> (sh: String, php: String) {
         let lower = mediaURL.lowercased()
-        var shLines: [String] = ["#!/bin/sh", "# Download script — dibuat oleh Mister Download Manager.", "# Jalankan: sh download.sh"]
-        var phpLines: [String] = ["<?php", "// Download script — dibuat oleh Mister Download Manager."]
+        var shLines: [String] = ["#!/bin/sh", "# Download script — dibuat oleh MJR Browser.", "# Jalankan: sh download.sh"]
+        var phpLines: [String] = ["<?php", "// Download script — dibuat oleh MJR Browser."]
         if lower.contains("youtube.com/watch") || lower.contains("youtu.be/") {
             shLines.append("yt-dlp " + "'" + mediaURL.replacingOccurrences(of: "'", with: "'\\''") + "'")
             shLines.append("# Butuh yt-dlp terinstal: pip install yt-dlp")
@@ -1074,10 +1074,10 @@ enum UserscriptGenerator {
     static func script(host: String, events: [ForensicEvent]) -> String {
         var lines: [String] = []
         lines.append("// ==UserScript==")
-        lines.append("// @name         MDM Replay — " + host)
-        lines.append("// @namespace    misterdownloadmanager")
+        lines.append("// @name         MJR Replay — " + host)
+        lines.append("// @namespace    mjrbrowser")
         lines.append("// @version      1.0")
-        lines.append("// @description  Replay rekaman " + host + " — dibuat oleh Mister Download Manager")
+        lines.append("// @description  Replay rekaman " + host + " — dibuat oleh MJR Browser")
         lines.append("// @match        *://" + host + "/*")
         lines.append("// @grant        none")
         lines.append("// ==/UserScript==")
@@ -1492,7 +1492,7 @@ enum PlayerConfigBuilder {
     }
 
     static func dashjsConfig(hostEvents: [ForensicEvent]) -> String {
-        var lines = ["// Config dash.js — dibuat oleh Mister Download Manager dari rekaman forensik.",
+        var lines = ["// Config dash.js — dibuat oleh MJR Browser dari rekaman forensik.",
             "player.setProtectionData({"]
         var entries: [String] = []
         for e in hostEvents where e.kind == .request && e.drmLicense {
@@ -1558,7 +1558,7 @@ enum DrmReportBuilder {
             }
             ctx.beginPage()
             draw("Laporan DRM — " + host, font: titleFont)
-            draw("Diekspor " + stamp + " · Mister Download Manager", font: smallFont)
+            draw("Diekspor " + stamp + " · MJR Browser", font: smallFont)
             y += 8
             draw("Diagnosis", font: headFont)
             for d in diag { draw(d.level.uppercased() + ": " + d.text, font: bodyFont) }

@@ -280,7 +280,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
 // MARK: - Keychain storage for API keys (never in the settings JSON file)
 
 enum KeychainHelper {
-    static let service = "com.bangmujer.misterdownloadmanager.ai-keys"
+    static let service = "com.bangmujer.mjrbrowser.ai-keys"
 
     static func load(account: String) -> String? {
         let query: [String: Any] = [

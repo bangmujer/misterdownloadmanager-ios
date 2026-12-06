@@ -1,6 +1,6 @@
 // TimerBypassMenu.swift
 //
-// Menu baru "Lewati Timer" untuk Mister Download Manager — iOS.
+// Menu baru "Lewati Timer" untuk MJR Browser — iOS.
 // File BARU: taruh di Sources/ (project.yml sudah meng-glob seluruh
 // folder Sources, jadi tidak perlu ubah project.yml untuk file ini).
 //

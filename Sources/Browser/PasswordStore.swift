@@ -60,7 +60,7 @@ struct AutofillOffer: Equatable {
 }
 
 final class PasswordStore: ObservableObject {
-    static let keychainService = "com.bangmujer.misterdownloadmanager.passwords"
+    static let keychainService = "com.bangmujer.mjrbrowser.passwords"
 
     @Published private(set) var logins: [SavedLogin] = []
 

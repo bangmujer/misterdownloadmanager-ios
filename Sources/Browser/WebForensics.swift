@@ -95,7 +95,7 @@ struct TokenRecipe {
     var markdown: String {
         var md = "# " + title + "\n\n"
         for (i, s) in steps.enumerated() { md += "\(i + 1). " + s + "\n" }
-        md += "\n_Dibuat dari rekaman Mister Download Manager — resep ini hanya berlaku untuk sesi sendiri._\n"
+        md += "\n_Dibuat dari rekaman MJR Browser — resep ini hanya berlaku untuk sesi sendiri._\n"
         return md
     }
 }
@@ -2732,7 +2732,7 @@ extension BrowserSession {
         }
         var html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Laporan Forensik — " + esc(host) + "</title>"
         html += "<style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:24px;max-width:960px;color:#1f2937;line-height:1.5}h1{font-size:22px;margin-bottom:4px}h2{font-size:17px;margin:28px 0 8px;border-bottom:2px solid #e5e7eb;padding-bottom:4px}.sub{color:#6b7280;font-size:13px}.cards{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}.card{border:1px solid #e5e7eb;border-radius:10px;padding:10px 14px;min-width:110px}.card b{font-size:20px;display:block}.card span{font-size:12px;color:#6b7280}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f9fafb}code{font-size:12px;word-break:break-all;background:#f3f4f6;border-radius:4px;padding:1px 4px}details{margin-top:6px}summary{cursor:pointer;color:#2563eb;font-size:12px}.finding{border-left:3px solid #d97706;background:#fffbeb;border-radius:0 8px 8px 0;padding:8px 12px;margin:8px 0;font-size:13px}.finding.tok{border-color:#dc2626;background:#fef2f2}.finding.ok{border-color:#16a34a;background:#f0fdf4}ul{font-size:13px}</style></head><body>"
-        html += "<h1>Laporan Forensik — " + esc(host) + "</h1><p class=\"sub\">Direkam " + stamp + " · Mister Download Manager · buka file ini di browser apa pun, tanpa internet.</p>"
+        html += "<h1>Laporan Forensik — " + esc(host) + "</h1><p class=\"sub\">Direkam " + stamp + " · MJR Browser · buka file ini di browser apa pun, tanpa internet.</p>"
         let tokenFindings = events.flatMap { $0.tokens }
         let hmacEvents = events.filter { $0.kind == .hmac }
         let keyEvents = events.filter { $0.kind == .key }
@@ -2870,7 +2870,7 @@ extension BrowserSession {
             let detailCell = oneLine + (more.isEmpty ? "" : "<details><summary>Lihat detail</summary>" + more + "</details>")
             html += "<tr><td>" + tf.string(from: e.time) + "</td><td>" + badge(e.kind, kindName) + "</td><td>" + detailCell + "</td><td>" + (e.status > 0 ? String(e.status) : "—") + "</td></tr>"
         }
-        html += "</table><p class=\"sub\">Dibuat oleh Mister Download Manager · Rekam Forensik v1.0.97</p></body></html>"
+        html += "</table><p class=\"sub\">Dibuat oleh MJR Browser · Rekam Forensik v1.0.97</p></body></html>"
         let name = "Forensik-" + host.replacingOccurrences(of: ".", with: "-") + "-" + stamp + ".html"
         let url = DownloadStore.downloadsDirectory().appendingPathComponent(name)
         do {
@@ -3051,7 +3051,7 @@ struct ForensicsView: View {
                 }
                 DisclosureGroup("Cara kerja & alur ekspor") {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("1. Halaman web jalan di browser MDM. Skrip perekam yang dipasang di awal dokumen menangkap fetch/XHR, WebSocket, EventSource, crypto (HMAC/kunci), DOM, dan API pelacak.").font(.caption2)
+                        Text("1. Halaman web jalan di browser ini. Skrip perekam yang dipasang di awal dokumen menangkap fetch/XHR, WebSocket, EventSource, crypto (HMAC/kunci), DOM, dan API pelacak.").font(.caption2)
                         Text("2. Setiap tangkapan dikirim lewat bridge webkit ke kode native, dianalisis (token/JWT/HMAC/m3u8), lalu disimpan per website — rekaman tiap situs terpisah di sini.").font(.caption2)
                         Text("3. Ketuk Berhenti: app membandingkan storage (cookie/local/session) sebelum dan sesudah rekaman.").font(.caption2)
                         Text("4. Ketuk Ekspor (JSON/HTML/storage): app menulis file ke folder Downloads di dalam app.").font(.caption2)
