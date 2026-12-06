@@ -150,12 +150,12 @@ jobs:
             printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
             if [ -n "$PREV" ]; then
               printf '\n## Full Changelog\n\n'
-              printf 'https://github.com/bangmujer/mjr-browser/compare/%s...v%s\n' "$PREV" "$VERSION"
+              printf 'https://github.com/bangmujer/mjr-browser-ios-macos/compare/%s...v%s\n' "$PREV" "$VERSION"
             fi
           } > /tmp/mjr-body-versioned.md
           gh release edit "v$VERSION" --notes-file /tmp/mjr-body-versioned.md
           {
-            printf 'Rolling build from main. See [v%s](https://github.com/bangmujer/mjr-browser/releases/tag/v%s) for the latest versioned release.\n\n' "$VERSION" "$VERSION"
+            printf 'Rolling build from main. See [v%s](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/v%s) for the latest versioned release.\n\n' "$VERSION" "$VERSION"
             printf '## Downloads\n\n'
             printf '%s\n' "- **iOS (iPhone / iPad)** — \`mjrbrowser-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
             printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MJRBrowser.dmg\`: Universal DMG. Open it and drag the app to Applications."
@@ -167,7 +167,7 @@ jobs:
             printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
             if [ -n "$PREV" ]; then
               printf '\n## Full Changelog\n\n'
-              printf 'https://github.com/bangmujer/mjr-browser/compare/%s...v%s\n' "$PREV" "$VERSION"
+              printf 'https://github.com/bangmujer/mjr-browser-ios-macos/compare/%s...v%s\n' "$PREV" "$VERSION"
             fi
           } > /tmp/mjr-body-latest.md
           gh release edit latest --notes-file /tmp/mjr-body-latest.md
