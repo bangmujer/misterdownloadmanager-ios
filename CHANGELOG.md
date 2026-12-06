@@ -8,6 +8,11 @@ All notable changes to Mister Download Manager are documented here, grouped by v
 
 - macOS Native app (slice 1): new `MDMNative` target in this repo — a real macOS app (AppKit + Chromium via CEF/CefSwift 0.3.0, Chromium 158), built alongside the Catalyst app, which is untouched. Slice 1 is the shell: a native window with an address bar (back/forward/reload + URL entry) and a Chromium page view. No downloads yet — those come in slice 2, reusing the Foundation-only download engine. Built by a new `build-native-mac.yml` workflow (Universal DMG artifact `MisterDownloadManager-Native.dmg`, macOS 14+). Pre-release: no downloadable release build yet.
 
+### Fixed
+
+- Fixed the v1.1.21 build break (IPA run #529 + Mac run #123): the iOS/Catalyst targets compile the whole `Sources/` directory, so they also picked up the new native files under `Sources/Native/` — which import `CefSwiftUI`, a macOS-only module the iOS/Catalyst targets do not link ("Unable to find module dependency: 'CefSwiftUI'"). `Sources/Native/` is now excluded from the MDM and MDMMac targets; only the MDMNative target compiles it.
+- Fixed the native build break (Native run #3): the CefSwift embed phase could not find `xcode-embed.sh` — the xcconfig path `$(BUILD_DIR)/../../SourcePackages/checkouts/CefSwift` is only correct for plain `xcodebuild build`; under `archive`, BUILD_DIR points into ArchiveIntermediates, so the path landed in the wrong place. The native workflow now uses `xcodebuild build` (with `-derivedDataPath`) instead of `archive`.
+
 ## [1.1.20] - 2026-12-06
 
 ### Added
