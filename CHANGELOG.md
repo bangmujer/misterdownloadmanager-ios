@@ -14,6 +14,7 @@ All notable changes to Mister Download Manager are documented here, grouped by v
 ### Fixed
 
 - HTTP errors on Mac (e.g. 429 Too many requests) are now a clean system-standard alert sheet (Reload / Dismiss) instead of the custom card pinned to the page. iPhone keeps the card.
+- Compile errors in the Start Page sections (Mac/iPhone if/else branches returning different view types) — wrapped in Group.
 
 ## [1.1.18] - 2026-12-05
 
