@@ -2,6 +2,18 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.20] - 2026-12-06
+
+### Added
+
+- Mac browser is now Floating Chrome (K): the web page is full-bleed and the chrome floats over it — a pill toolbar at the top center (sidebar toggle, back/forward, address pill, media, DevTools, share, tabs, new tab, settings, more menu) and the sidebar as a slide-in overlay summoned by the pill toggle or Cmd+Shift+B. Nothing persistent eats website space. The old Safari-style layout (persistent sidebar + top toolbar) is gone on Mac.
+- New Mac design tokens (`Sources/Mac/MacDesign.swift`): sidebar width, floating pill width, restrained corner radii (10/12), compact spacing — iOS DesignSystem untouched.
+- Menu bar additions on Mac: File → Buka Downloads (Cmd+J), app menu → Settings (Cmd+,), Lihat → Tampilkan/Sembunyikan Sidebar (Cmd+Shift+B). Trackpad edge-swipe back/forward was already there (browser setting) and stays.
+
+### Fixed
+
+- On Mac the sidebar no longer takes 264pt of website width by default; it only appears when summoned.
+
 ## [1.1.19] - 2026-12-06
 
 ### Added
