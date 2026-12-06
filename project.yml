@@ -245,9 +245,12 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: Sources/Native
+      - path: Sources/NativeHost/NativeSocketIO.swift
     dependencies:
       - package: CefSwift
         product: CefSwiftUI
+      - target: MJRNativeHost
+        embed: false
     # XcodeGen generates + overwrites info.path on every generate (pelajaran
     # 2026-11-23) — custom keys di info.properties. Path sendiri
     # (Sources/Native/Info.plist), BUKAN Info.plist di root: MJRBrowser/MJRBrowserMac
@@ -284,6 +287,31 @@ targets:
       - name: Embed Chromium (CefSwift)
         script: "\"$CEFSWIFT_PACKAGE_DIR/Scripts/xcode-embed.sh\""
         basedOnDependencyAnalysis: false
+      - name: Copy native messaging host
+        script: |
+          mkdir -p "$TARGET_BUILD_DIR/$PRODUCT_NAME.app/Contents/Helpers"
+          cp -f "$BUILT_PRODUCTS_DIR/mjr-native-host" "$TARGET_BUILD_DIR/$PRODUCT_NAME.app/Contents/Helpers/mjr-native-host"
+          chmod +x "$TARGET_BUILD_DIR/$PRODUCT_NAME.app/Contents/Helpers/mjr-native-host"
+        basedOnDependencyAnalysis: false
+
+  # Host native messaging Chrome (mjr-native-host): proses terpisah yang
+  # dijalankan Chromium saat ekstensi upstream MDM memanggil
+  # runtime.connectNative("com.misterdownloadmanager.host"). Berbicara
+  # dengan app lewat soket Unix; app menyerahkan unduhan ke intake native.
+  MJRNativeHost:
+    type: tool
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources/NativeHost
+    settings:
+      base:
+        PRODUCT_NAME: mjr-native-host
+        SWIFT_VERSION: "6.0"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
 
   # Widget extension Live Activity unduhan (Dynamic Island + Lock
   # Screen). UI-nya tinggal di sini; app utama yang meminta /
