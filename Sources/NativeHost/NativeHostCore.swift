@@ -1,5 +1,8 @@
 import Darwin
 import Foundation
+#if canImport(AppKit)
+import AppKit
+#endif
 
 // mjr-native-host: Chrome native messaging host untuk MJR Browser Native.
 // Chromium (CEF di app native, Chrome/Brave di luar) menjalankan host ini
@@ -236,10 +239,17 @@ struct NativeHost {
     }
 
     private func launchApp() {
-        guard let app = appURL() else { return }
+                guard let app = appURL() else { return }
+        #if targetEnvironment(macCatalyst)
+        // Process.executableURL/run tidak tersedia di Catalyst — buka app lewat NSWorkspace.
+        _ = NSWorkspace.shared.open(app)
+        #elseif os(macOS)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         process.arguments = [app.path]
         try? process.run()
+        #else
+        // iOS: tidak ada cara meluncurkan app lain dari sini — no-op.
+        #endif
     }
 }
