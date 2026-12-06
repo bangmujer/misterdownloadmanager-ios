@@ -1,0 +1,29 @@
+// Build settings the MDMNative target needs for CefSwift.
+// Adapted from CefSwift's Examples/Xcode/CefSwift.xcconfig (MIT).
+// docs/bundling.md#xcode describes each setting.
+//
+// The ARCHS line from upstream is INTENTIONALLY omitted: slice 1 builds a
+// Universal app (arm64 + x86_64 in one archive), so the embed phase fetches
+// both CEF distributions and merges them (upstream comment).
+
+// The CefSwift build phase (Scripts/xcode-embed.sh) runs SwiftPM and writes
+// the helper apps into the app, which a sandboxed script phase cannot do.
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+
+// Chromium cannot run in the App Sandbox, which Xcode's app template turns
+// on: remove App Sandbox in Signing & Capabilities (a setting there wins
+// over this file). Chromium's own sandbox still confines its helpers.
+ENABLE_APP_SANDBOX = NO
+
+// Library validation, part of the hardened runtime, loads only libraries
+// signed by the app's team. "Sign to Run Locally" (ad hoc, no team) has none,
+// so a Release build, which keeps the hardened runtime, could not load CEF's
+// framework. Remove this line once the target signs with your team.
+RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES
+
+// Where Xcode checks out the CefSwift package. For a local package, set it
+// to that checkout instead.
+CEFSWIFT_PACKAGE_DIR = $(BUILD_DIR)/../../SourcePackages/checkouts/CefSwift
+
+// Where the CEF distribution is downloaded and kept (about 135 MB per arch,
+// once). Default is $(PROJECT_DIR)/.cef — .cef/ is in .gitignore.
