@@ -1,6 +1,6 @@
 import os
 import XCTest
-import MDM
+@testable import MJRBrowser
 
 /// Tests for the PO-token service. The live attestor (network +
 /// `WKWebView`) is not exercised here; the stub attestor stands in
