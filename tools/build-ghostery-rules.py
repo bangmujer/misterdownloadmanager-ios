@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Convert EasyList + EasyPrivacy (the filter lists Ghostery's adblocker engine
-is built on) into WKContentRuleList JSON for the MDM iOS browser.
+is built on) into WKContentRuleList JSON for the MJR Browser iOS app.
 
 Why a conversion, not the engine itself: ghostery/adblocker is a JavaScript
 library for Node.js / WebExtensions (webRequest / declarativeNetRequest).
