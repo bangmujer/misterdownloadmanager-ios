@@ -144,3 +144,68 @@ jobs:
           name: mjrbrowser-macos-native-intel-dmg
           path: build/MJRBrowser-Native-intel.dmg
           retention-days: 30
+
+      - name: Publish versioned + rolling release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "Version: $VERSION"
+          if ! gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release create "v$VERSION" --title "v$VERSION" --generate-notes
+          fi
+          gh release upload "v$VERSION" build/MJRBrowser-Native-arm64.dmg build/MJRBrowser-Native-intel.dmg --clobber
+          if ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest --title "Latest build" --notes "Rolling build from main." --prerelease
+          fi
+          gh release upload latest build/MJRBrowser-Native-arm64.dmg build/MJRBrowser-Native-intel.dmg --clobber
+          # Standard release body (see BUILDING.md): changelog section +
+          # Downloads + Compatibility + Installation Notes + Full Changelog.
+          PREV=$(gh release list --limit 10 --json tagName -q '.[].tagName' | grep -E '^v[0-9]' | grep -v "^v$VERSION$" | head -n 1)
+          NOTES=$(awk -v ver="$VERSION" 'BEGIN{p=0} $0 ~ "^## \\[" ver "\\]" {p=1; next} /^## / {p=0} p' CHANGELOG.md)
+          if [ -z "$(printf '%s' "$NOTES" | tr -d '[:space:]')" ]; then
+            NOTES="See Full Changelog below for the changes in this release."
+          fi
+          {
+            printf '%s\n\n' "$NOTES"
+            printf '## Downloads\n\n'
+            printf '%s\n' "- **iOS (iPhone / iPad)** — \`mjrbrowser-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
+            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MJRBrowser.dmg\`: Universal DMG. Open it and drag the app to Applications."
+            printf '%s\n' "- **macOS Native (Apple Silicon)** — \`MJRBrowser-Native-arm64.dmg\`: native Mac app with Chromium (CEF). Open it and drag the app to Applications."
+            printf '%s\n' "- **macOS Native (Intel)** — \`MJRBrowser-Native-intel.dmg\`: native Mac app with Chromium (CEF). Open it and drag the app to Applications."
+            printf '\n## Compatibility\n\n'
+            printf '%s\n' "- iOS / iPadOS 16.0 or later."
+            printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
+            printf '%s\n' "- macOS 14 or later for the native app (Apple Silicon and Intel)."
+            printf '\n## Installation Notes\n\n'
+            printf '%s\n' "- The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required."
+            printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
+            printf '%s\n' "- The native DMGs are unsigned; on macOS Tahoe (26), first launch needs \`xattr -cr /Applications/MJR Browser Native.app\` once in Terminal (right-click then Open no longer bypasses Gatekeeper)."
+            if [ -n "$PREV" ]; then
+              printf '\n## Full Changelog\n\n'
+              printf 'https://github.com/bangmujer/mjr-browser-ios-macos/compare/%s...v%s\n' "$PREV" "$VERSION"
+            fi
+          } > /tmp/mjr-body-versioned.md
+          gh release edit "v$VERSION" --notes-file /tmp/mjr-body-versioned.md
+          {
+            printf 'Rolling build from main. See [v%s](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/v%s) for the latest versioned release.\n\n' "$VERSION" "$VERSION"
+            printf '## Downloads\n\n'
+            printf '%s\n' "- **iOS (iPhone / iPad)** — \`mjrbrowser-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
+            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MJRBrowser.dmg\`: Universal DMG. Open it and drag the app to Applications."
+            printf '%s\n' "- **macOS Native (Apple Silicon)** — \`MJRBrowser-Native-arm64.dmg\`: native Mac app with Chromium (CEF). Open it and drag the app to Applications."
+            printf '%s\n' "- **macOS Native (Intel)** — \`MJRBrowser-Native-intel.dmg\`: native Mac app with Chromium (CEF). Open it and drag the app to Applications."
+            printf '\n## Compatibility\n\n'
+            printf '%s\n' "- iOS / iPadOS 16.0 or later."
+            printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
+            printf '%s\n' "- macOS 14 or later for the native app (Apple Silicon and Intel)."
+            printf '\n## Installation Notes\n\n'
+            printf '%s\n' "- The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required."
+            printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
+            printf '%s\n' "- The native DMGs are unsigned; on macOS Tahoe (26), first launch needs \`xattr -cr /Applications/MJR Browser Native.app\` once in Terminal (right-click then Open no longer bypasses Gatekeeper)."
+            if [ -n "$PREV" ]; then
+              printf '\n## Full Changelog\n\n'
+              printf 'https://github.com/bangmujer/mjr-browser-ios-macos/compare/%s...v%s\n' "$PREV" "$VERSION"
+            fi
+          } > /tmp/mjr-body-latest.md
+          gh release edit latest --notes-file /tmp/mjr-body-latest.md
