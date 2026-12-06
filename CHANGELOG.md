@@ -2,6 +2,12 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.21] - 2026-12-06
+
+### Added
+
+- macOS Native app (slice 1): new `MDMNative` target in this repo — a real macOS app (AppKit + Chromium via CEF/CefSwift 0.3.0, Chromium 158), built alongside the Catalyst app, which is untouched. Slice 1 is the shell: a native window with an address bar (back/forward/reload + URL entry) and a Chromium page view. No downloads yet — those come in slice 2, reusing the Foundation-only download engine. Built by a new `build-native-mac.yml` workflow (Universal DMG artifact `MisterDownloadManager-Native.dmg`, macOS 14+). Pre-release: no downloadable release build yet.
+
 ## [1.1.20] - 2026-12-06
 
 ### Added

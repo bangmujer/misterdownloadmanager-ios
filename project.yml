@@ -18,6 +18,13 @@ packages:
     # against the tag for exactly those three errors. The
     # deciphering API landed on main after the tag.
     revision: 6532af39da4c1612b0a1af603792419d8fb0e67f
+  CefSwift:
+    url: https://github.com/Rajaniraiyn/CefSwift
+    # Native Mac browser engine (slice 1, v1.1.21). Pinned to minor 0.3.0:
+    # CefSwift is pre-1.0, CEF 158 / Chromium 158.0.8127.89, Swift 6,
+    # macOS 14+. The old CEF.swift binding (Swift 4.2, Chrome 90-95,
+    # unmaintained) must NOT be used.
+    from: 0.3.0
 targets:
   MDM:
     type: application
@@ -111,7 +118,7 @@ targets:
       base:
         PRODUCT_NAME: "Mister Download Manager"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager
-        MARKETING_VERSION: "1.1.20"
+        MARKETING_VERSION: "1.1.21"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
@@ -202,7 +209,7 @@ targets:
       base:
         PRODUCT_NAME: "Mister Download Manager"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager
-        MARKETING_VERSION: "1.1.20"
+        MARKETING_VERSION: "1.1.21"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.10"
@@ -213,6 +220,55 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  # Target Mac NATIVE (AppKit + CEF/Chromium, v1.1.21 slice 1): app Mac
+  # baru di samping Catalyst — BUKAN pengganti. Platform macOS asli
+  # (bukan Catalyst), UI SwiftUI macOS + CefSwift. Slice 1: kerangka +
+  # browser CEF (address bar + halaman). Downloads/Files/AI/Tools menyusul
+  # di slice berikut (logika Foundation dipakai lagi). Catalyst (MDMMac)
+  # dan iOS (MDM) TIDAK disentuh target ini.
+  MDMNative:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources/Native
+    dependencies:
+      - package: CefSwift
+        product: CefSwiftUI
+    # XcodeGen generates + overwrites info.path on every generate (pelajaran
+    # 2026-11-23) — custom keys di info.properties. Path sendiri
+    # (Sources/Native/Info.plist), BUKAN Info.plist di root: MDM/MDMMac
+    # sudah memakai path itu dan propertinya berbeda.
+    info:
+      path: Sources/Native/Info.plist
+      properties:
+        CFBundleDisplayName: "Mister Download Manager Native"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_NAME: "Mister Download Manager Native"
+        PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.misterdownloadmanager.native
+        MARKETING_VERSION: "1.1.21"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+    # Base config dari CefSwift (diadaptasi: TANPA baris ARCHS upstream —
+    # slice 1 build Universal arm64+x86_64 dalam satu archive, jadi fase
+    # embed mengambil kedua distribusi CEF dan menggabungkannya).
+    configFiles:
+      Debug: Sources/Native/CefSwift.xcconfig
+      Release: Sources/Native/CefSwift.xcconfig
+    postBuildScripts:
+      - name: Embed Chromium (CefSwift)
+        script: "\"$CEFSWIFT_PACKAGE_DIR/Scripts/xcode-embed.sh\""
+        basedOnDependencyAnalysis: false
 
   # Widget extension Live Activity unduhan (Dynamic Island + Lock
   # Screen). UI-nya tinggal di sini; app utama yang meminta /
