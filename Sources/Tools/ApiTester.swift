@@ -131,6 +131,20 @@ final class ApiTesterStore: ObservableObject {
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
         fileURL = docs.appendingPathComponent("mdm-api-requests.json")
+        load()
+        // A backup restore reloads the requests live (no restart).
+        backupObserver = NotificationCenter.default.addObserver(forName: BackupEngine.restoredNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.load()
+        }
+    }
+
+    private var backupObserver: NSObjectProtocol?
+
+    deinit {
+        if let token = backupObserver { NotificationCenter.default.removeObserver(token) }
+    }
+
+    private func load() {
         if let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode([ApiRequest].self, from: data) {
             saved = decoded

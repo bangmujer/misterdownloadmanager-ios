@@ -112,7 +112,19 @@ final class AIChatStore: ObservableObject {
         return dir.appendingPathComponent("mdm-ai-chats.json")
     }()
 
-    init() { load() }
+    init() {
+        load()
+        // A backup restore reloads the chats live (no restart).
+        backupObserver = NotificationCenter.default.addObserver(forName: BackupEngine.restoredNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.load()
+        }
+    }
+
+    private var backupObserver: NSObjectProtocol?
+
+    deinit {
+        if let token = backupObserver { NotificationCenter.default.removeObserver(token) }
+    }
 
     var currentSession: AIChatSession? {
         sessions.first(where: { $0.id == currentSessionID })
