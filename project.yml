@@ -42,6 +42,14 @@ targets:
           # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MJRBrowserNative
           # mengambilnya dari sources-nya sendiri (Sources/Native).
           - "Native/**"
+          # NativeHost (v1.2.0): helper native messaging (tool macOS) —
+          # BUKAN bagian target iOS/Catalyst. Kalau ikut ter-compile di
+          # MJRBrowser/MJRBrowserMac, Swift gagal: main.swift (top-level
+          # code) bentrok dengan @main MDMApp, dan NativeHostCore pakai
+          # Process (executableURL/run) yang tidak ada di iOS/Catalyst
+          # (run IPA #577 + Mac #171). Target MJRNativeHost mengambilnya
+          # dari sources-nya sendiri (Sources/NativeHost).
+          - "NativeHost/**"
       # Atribut Live Activity dipakai bersama widget extension: file ini
       # juga menjadi source target MJRBrowserLiveActivity (lihat bawah).
       - path: LiveActivity/DownloadActivityAttributes.swift
@@ -161,6 +169,9 @@ targets:
           # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MJRBrowserNative
           # mengambilnya dari sources-nya sendiri (Sources/Native).
           - "Native/**"
+          # NativeHost (v1.2.0): lihat komentar yang sama di target MJRBrowser
+          # di atas — helper native messaging BUKAN bagian target Catalyst.
+          - "NativeHost/**"
     resources:
       - path: Sources/Resources/Localizable.xcstrings
       - path: Sources/Resources/ghostery-rules-1.json

@@ -124,7 +124,7 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
 2. First launch — the app is unsigned, so Gatekeeper steps in:
    - **macOS Tahoe (26):** in Terminal, run once:
      ```sh
-     xattr -cr /Applications/Mister\ Download\ Manager.app
+     xattr -cr /Applications/MJR\ Browser.app
      ```
      Then double-click the app in Applications. (Right-click → Open no longer bypasses Gatekeeper for unsigned apps on Tahoe.)
    - **Older macOS:** right-click the app and choose **Open**, then click **Open** in the dialog.
@@ -141,6 +141,28 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
 - **Hackintosh:** the same steps apply. The DMG is a Universal binary (Intel x86_64 included), so Intel Hackintoshes work — tested on a MacBookPro15,2 (Core i5-8365U) running macOS Tahoe 26.4.
 
 The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required. Versioned releases (`v1.x.x`) and the rolling `latest` release are published for every green push to `main`. The installed version is shown in Settings → About.
+
+### Release history
+
+Every version has its own release page with the changelog for that
+version: [v1.1.21](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.21),
+[v1.1.20](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.20),
+[v1.1.19](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.19),
+[v1.1.18](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.18),
+[v1.1.17](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.17),
+[v1.1.16](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.16),
+[v1.1.15](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.15),
+[v1.1.14](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.14),
+[v1.1.13](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.13),
+[v1.1.12](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.12),
+[v1.1.11](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.11),
+[v1.1.10](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.10),
+[v1.1.9](https://github.com/bangmujer/mjr-browser/releases/tag/v1.1.9).
+The rolling build is on the
+[latest](https://github.com/bangmujer/mjr-browser/releases/tag/latest)
+release page. Versions before v1.1.9 have no GitHub release page (see
+[CHANGELOG.md](CHANGELOG.md) for their notes). v1.2.0 publishes when its
+CI goes green.
 
 ## Build from Source
 
