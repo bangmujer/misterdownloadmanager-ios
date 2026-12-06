@@ -142,12 +142,16 @@ jobs:
             printf '## Downloads\n\n'
             printf '%s\n' "- **iOS (iPhone / iPad)** — \`mjrbrowser-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
             printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MJRBrowser.dmg\`: Universal DMG. Open it and drag the app to Applications."
+            printf '%s\n' "- **macOS Native (Apple Silicon)** — \`MJRBrowser-Native-arm64.dmg\`: native Mac app with Chromium (CEF). Open it and drag the app to Applications."
+            printf '%s\n' "- **macOS Native (Intel)** — \`MJRBrowser-Native-intel.dmg\`: native Mac app with Chromium (CEF). Open it and drag the app to Applications."
             printf '\n## Compatibility\n\n'
             printf '%s\n' "- iOS / iPadOS 16.0 or later."
             printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
+            printf '%s\n' "- macOS 14 or later for the native app (Apple Silicon and Intel)."
             printf '\n## Installation Notes\n\n'
             printf '%s\n' "- The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required."
             printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
+            printf '%s\n' "- The native DMGs are unsigned; on macOS Tahoe (26), first launch needs \`xattr -cr /Applications/MJR Browser Native.app\` once in Terminal (right-click then Open no longer bypasses Gatekeeper)."
             if [ -n "$PREV" ]; then
               printf '\n## Full Changelog\n\n'
               printf 'https://github.com/bangmujer/mjr-browser-ios-macos/compare/%s...v%s\n' "$PREV" "$VERSION"
@@ -159,12 +163,16 @@ jobs:
             printf '## Downloads\n\n'
             printf '%s\n' "- **iOS (iPhone / iPad)** — \`mjrbrowser-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
             printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MJRBrowser.dmg\`: Universal DMG. Open it and drag the app to Applications."
+            printf '%s\n' "- **macOS Native (Apple Silicon)** — \`MJRBrowser-Native-arm64.dmg\`: native Mac app with Chromium (CEF). Open it and drag the app to Applications."
+            printf '%s\n' "- **macOS Native (Intel)** — \`MJRBrowser-Native-intel.dmg\`: native Mac app with Chromium (CEF). Open it and drag the app to Applications."
             printf '\n## Compatibility\n\n'
             printf '%s\n' "- iOS / iPadOS 16.0 or later."
             printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
+            printf '%s\n' "- macOS 14 or later for the native app (Apple Silicon and Intel)."
             printf '\n## Installation Notes\n\n'
             printf '%s\n' "- The IPA is unsigned and is not distributed through the App Store; a sideloading tool is required."
             printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
+            printf '%s\n' "- The native DMGs are unsigned; on macOS Tahoe (26), first launch needs \`xattr -cr /Applications/MJR Browser Native.app\` once in Terminal (right-click then Open no longer bypasses Gatekeeper)."
             if [ -n "$PREV" ]; then
               printf '\n## Full Changelog\n\n'
               printf 'https://github.com/bangmujer/mjr-browser-ios-macos/compare/%s...v%s\n' "$PREV" "$VERSION"
