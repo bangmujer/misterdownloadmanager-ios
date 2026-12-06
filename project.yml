@@ -42,6 +42,11 @@ targets:
           # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MJRBrowserNative
           # mengambilnya dari sources-nya sendiri (Sources/Native).
           - "Native/**"
+          # main.swift (entry point MJRNativeHost, top-level code) BUKAN
+          # bagian target app — kalau ikut ter-compile, @main di MDMApp
+          # gagal: "main attribute cannot be used in a module that
+          # contains top-level code" (IPA #577 / Mac #171).
+          - "NativeHost/main.swift"
           # NativeHost (v1.2.0): helper native messaging (tool macOS) —
           # BUKAN bagian target iOS/Catalyst. Kalau ikut ter-compile di
           # MJRBrowser/MJRBrowserMac, Swift gagal: main.swift (top-level
@@ -169,6 +174,11 @@ targets:
           # 'CefSwiftUI'" (run IPA #529 + Mac #123). Target MJRBrowserNative
           # mengambilnya dari sources-nya sendiri (Sources/Native).
           - "Native/**"
+          # main.swift (entry point MJRNativeHost, top-level code) BUKAN
+          # bagian target app — kalau ikut ter-compile, @main di MDMApp
+          # gagal: "main attribute cannot be used in a module that
+          # contains top-level code" (IPA #577 / Mac #171).
+          - "NativeHost/main.swift"
           # NativeHost (v1.2.0): lihat komentar yang sama di target MJRBrowser
           # di atas — helper native messaging BUKAN bagian target Catalyst.
           - "NativeHost/**"
