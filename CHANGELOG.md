@@ -326,4 +326,4 @@ All notable changes to MJR Browser are documented here, grouped by version. The 
 
 ## Earlier releases
 
-Releases before 1.0.75 are listed on the [releases page](https://github.com/bangmujer/mjr-browser/releases) with their versioned tags.
+Releases before 1.0.75 are listed on the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases) with their versioned tags.

@@ -64,7 +64,7 @@ Every green push to `main` publishes two releases (never just `latest`):
 - `v<version>` (version read from `MARKETING_VERSION` in `project.yml`) — stable, with all artifacts from both workflows and the changelog for that version.
 - `latest` — prerelease, rolling build from `main`, same artifacts, body pointing at the versioned release.
 
-All published releases are on the [releases page](https://github.com/bangmujer/mjr-browser/releases).
+All published releases are on the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases).
 Each versioned release from v1.1.9 to v1.1.21 has its own page with the
 changelog for that version; v1.1.22 was never published (superseded by
 v1.2.0) and versions before v1.1.9 have no GitHub release page.

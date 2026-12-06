@@ -8,7 +8,7 @@
 #   5. Unmount DMG, hapus file unduhan, buka app
 # Cara pakai di Mac: bash install-mjr-browser.sh
 set -e
-DMG_URL="https://github.com/bangmujer/mjr-browser/releases/download/latest/MJRBrowser.dmg"
+DMG_URL="https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser.dmg"
 TMP_DMG="/tmp/MJRBrowser.dmg"
 MOUNT="/tmp/mjr-mount"
 APP="MJR Browser.app"
