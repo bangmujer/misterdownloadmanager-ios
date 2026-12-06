@@ -1,9 +1,12 @@
 import Foundation
 
-// Intake unduhan untuk app Mac native (v2).
+// Intake unduhan untuk app Mac native (v3).
 // Satu unduhan = satu Task async: probe -> segmen paralel (8 koneksi,
 // Range resume, merge) atau satu aliran kalau server tidak mendukung Range.
 // HLS (.m3u8 tanpa enkripsi) diunduh per segmen lalu digabung jadi .ts.
+// YouTube (kind "youtube"): video + audio diunduh paralel sebagai dua
+// bagian, lalu di-merge jadi satu .mp4 (NativeMediaMuxer); kalau mux
+// gagal, kedua file disimpan terpisah ala app iOS.
 // API ke host tetap sama seperti v1 (addDownload / act / recent), jadi
 // host native messaging tidak perlu berubah.
 final class NativeDownloadIntake: NSObject {
@@ -24,9 +27,11 @@ final class NativeDownloadIntake: NSObject {
         var cookies: String?
         var post: String?
         var postType: String?
-        var kind: String // "file" | "hls"
+        var kind: String // "file" | "hls" | "youtube"
         var total: Int64
         var segments: [NativeSegmentedDownloader.Segment]
+        /// URL audio pasangan (YouTube adaptive) — nil untuk file tunggal.
+        var audioURL: String?
     }
 
     private struct ProgressState {
@@ -59,7 +64,7 @@ final class NativeDownloadIntake: NSObject {
     // MARK: - Intake
 
     @discardableResult
-    func addDownload(url: String, filename: String?, referrer: String?, cookies: String?, post: String?, postType: String?, title: String?, kind: String = "file") -> Int {
+    func addDownload(url: String, filename: String?, referrer: String?, cookies: String?, post: String?, postType: String?, title: String?, kind: String = "file", audioURL: String? = nil) -> Int {
         lock.lock()
         let id = nextId
         nextId += 1
@@ -70,7 +75,7 @@ final class NativeDownloadIntake: NSObject {
             status: "Downloading", size: 0, received: 0, speed: 0, error: nil,
             createdAt: Date().timeIntervalSince1970,
             referrer: referrer, cookies: cookies, post: post, postType: postType,
-            kind: kind, total: 0, segments: [])
+            kind: kind, total: 0, segments: [], audioURL: audioURL)
         records.append(record)
         saveLocked()
         lock.unlock()
@@ -92,6 +97,8 @@ final class NativeDownloadIntake: NSObject {
         do {
             if record.kind == "hls" {
                 try await runHLS(record: record)
+            } else if record.kind == "youtube" {
+                try await runYouTube(record: record)
             } else {
                 try await runFile(record: record)
             }
@@ -199,6 +206,80 @@ final class NativeDownloadIntake: NSObject {
         update(id: record.id) { $0.received = written; $0.size = written }
     }
 
+    // MARK: - YouTube (video+audio -> merge jadi satu .mp4)
+
+    // Video dan audio diunduh paralel sebagai dua bagian (masing-masing
+    // lewat engine segmen), lalu di-merge NativeMediaMuxer (passthrough
+    // cepat; fallback re-encode H.264 untuk VP9/AV1). Kalau mux gagal
+    // total (mis. audio Opus tidak bisa masuk MP4), kedua file disimpan
+    // terpisah — sama seperti fallback app iOS. Resume job YouTube
+    // mengunduh ulang kedua bagian dari awal (bagian tidak dipersist
+    // di record).
+    private func runYouTube(record: Record) async throws {
+        guard let videoURL = URL(string: record.url),
+              videoURL.scheme == "http" || videoURL.scheme == "https" else {
+            throw NSError(domain: "MJRIntake", code: -1, userInfo: [NSLocalizedDescriptionKey: "URL video tidak valid"])
+        }
+        let audioURLString = record.audioURL
+        let audioURL = audioURLString.flatMap(URL.init(string:))
+        let downloader = NativeSegmentedDownloader()
+        let sink = NativeProgressSink(intake: self, id: record.id)
+        let onBytes: @Sendable (Int64) -> Void = { [sink] bytes in sink.report(bytes: bytes) }
+        let videoProbe = try await NativeSegmentedDownloader.probe(
+            url: videoURL, referrer: record.referrer, cookies: record.cookies,
+            post: nil, postType: nil)
+        let audioProbe = try await audioURL.map {
+            try await NativeSegmentedDownloader.probe(
+                url: $0, referrer: record.referrer, cookies: record.cookies,
+                post: nil, postType: nil)
+        }
+        let videoTotal = videoProbe.total ?? 0
+        let audioTotal = audioProbe?.total ?? 0
+        update(id: record.id) { $0.total = videoTotal + audioTotal; $0.size = videoTotal + audioTotal }
+        // Ekstensi bagian audio dari mime hasil probe (Opus = webm).
+        let audioExt = (audioProbe?.mimeType == "audio/webm" || audioProbe?.mimeType == "video/webm") ? "webm" : "m4a"
+        let videoPart = NativeSegmentedDownloader.segmentsDir.appendingPathComponent("yt-\(record.id)-video.mp4")
+        let audioPart = NativeSegmentedDownloader.segmentsDir.appendingPathComponent("yt-\(record.id)-audio.\(audioExt)")
+        let referrer = record.referrer
+        let cookies = record.cookies
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try await downloader.downloadFile(
+                    url: videoURL, probe: videoProbe, destination: videoPart,
+                    prefix: "yt-\(record.id)-v", referrer: referrer, cookies: cookies, onBytes: onBytes)
+            }
+            if let audioURL, let audioProbe {
+                group.addTask {
+                    try await downloader.downloadFile(
+                        url: audioURL, probe: audioProbe, destination: audioPart,
+                        prefix: "yt-\(record.id)-a", referrer: referrer, cookies: cookies, onBytes: onBytes)
+                }
+            }
+            try await group.waitForAll()
+        }
+        let destination = URL(fileURLWithPath: record.destination)
+        try? FileManager.default.removeItem(at: destination)
+        if let _ = audioURL, FileManager.default.fileExists(atPath: audioPart.path) {
+            do {
+                try await NativeMediaMuxer.muxOrTranscode(
+                    videoFile: videoPart, audioFile: audioPart, outputFile: destination)
+                try? FileManager.default.removeItem(at: videoPart)
+                try? FileManager.default.removeItem(at: audioPart)
+            } catch {
+                // Mux gagal: simpan dua file terpisah (fallback ala iOS).
+                try? FileManager.default.moveItem(at: videoPart, to: destination)
+                let base = (record.file as NSString).deletingPathExtension
+                let audioDestination = downloadsDir.appendingPathComponent("\(base) (audio).\(audioExt)")
+                try? FileManager.default.moveItem(at: audioPart, to: audioDestination)
+            }
+        } else {
+            try? FileManager.default.moveItem(at: videoPart, to: destination)
+        }
+        update(id: record.id) {
+            $0.received = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int64) ?? $0.received
+        }
+    }
+
     // MARK: - Progres (dipanggil dari sink, thread apa pun — dikunci)
 
     func noteBytes(id: Int, bytes: Int64) {
@@ -294,6 +375,10 @@ final class NativeDownloadIntake: NSObject {
         for segment in record.segments {
             try? FileManager.default.removeItem(at: NativeSegmentedDownloader.segmentsDir.appendingPathComponent(segment.file))
         }
+        // Bagian YouTube (video+audio) tidak ada di record.segments.
+        try? FileManager.default.removeItem(at: NativeSegmentedDownloader.segmentsDir.appendingPathComponent("yt-\(record.id)-video.mp4"))
+        try? FileManager.default.removeItem(at: NativeSegmentedDownloader.segmentsDir.appendingPathComponent("yt-\(record.id)-audio.m4a"))
+        try? FileManager.default.removeItem(at: NativeSegmentedDownloader.segmentsDir.appendingPathComponent("yt-\(record.id)-audio.webm"))
         return true
     }
 

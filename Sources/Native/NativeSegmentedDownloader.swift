@@ -4,7 +4,8 @@ import Foundation
 // DownloadEngine iOS (probe 1 byte -> pecah segmen -> unduh paralel per
 // Range -> gabung), TANPA bagian iOS-only (background session,
 // AppSettings, LiveActivity, DownloadStore). Dipakai intake native untuk
-// unduhan file dan untuk segmen HLS (daftar URL bagian).
+// unduhan file, untuk segmen HLS (daftar URL bagian), dan untuk bagian
+// video/audio YouTube (downloadFile — probe sudah dilakukan pemanggil).
 struct NativeSegmentedDownloader {
     struct Probe {
         var total: Int64?
@@ -97,6 +98,25 @@ struct NativeSegmentedDownloader {
         return segments
     }
 
+    // Satu file dari probe yang sudah dilakukan pemanggil: segmen paralel
+    // kalau server mendukung Range, satu aliran kalau tidak. Dipakai
+    // bagian video/audio YouTube (dua file paralel, masing-masing lewat
+    // helper ini). `onSegmentDone` sengaja tidak diteruskan ke intake —
+    // bagian tidak dipersist di record (resume mengunduh ulang bagian).
+    func downloadFile(url: URL, probe: Probe, destination: URL, prefix: String, referrer: String?, cookies: String?, onBytes: @escaping @Sendable (Int64) -> Void) async throws -> Int64 {
+        let total = probe.total ?? 0
+        if probe.acceptRanges, total > 0 {
+            var segments = Self.buildSegments(total: total, connections: Self.connections, prefix: prefix)
+            return try await downloadSegments(
+                url: url, destination: destination, segments: &segments,
+                referrer: referrer, cookies: cookies, post: nil, postType: nil,
+                onBytes: onBytes, onSegmentDone: { _, _ in })
+        }
+        return try await downloadWhole(
+            url: url, destination: destination,
+            referrer: referrer, cookies: cookies, post: nil, postType: nil, onBytes: onBytes)
+    }
+
     // Unduh semua segmen yang belum selesai secara paralel (maks `connections`
     // jalan bersama), lalu gabung ke `destination`. Segmen yang gagal diulang
     // sekali; kalau masih gagal, seluruh unduhan gagal (intake menandai Error).
@@ -126,7 +146,10 @@ struct NativeSegmentedDownloader {
                 onSegmentDone(index, received)
             }
         }
-        // Gabung (urutan segmen) + hapus file segmen.
+        // Gabung (urutan segmen) + hapus file segmen. Hapus dulu file tujuan
+        // lama: createFile TIDAK memotong file yang sudah ada, jadi sisa
+        // bytes usang bisa tertinggal di ujung hasil gabungan yang baru.
+        try? FileManager.default.removeItem(at: destination)
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         guard let out = try? FileHandle(forWritingTo: destination) else {
             throw NSError(domain: "MJRSegment", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tidak bisa membuat file tujuan"])
@@ -177,6 +200,8 @@ struct NativeSegmentedDownloader {
             for try await item in group { collected.append(item) }
             partFiles = collected.sorted { $0.0 < $1.0 }.map(\.1)
         }
+        // Hapus dulu file tujuan lama (alasan sama seperti downloadSegments).
+        try? FileManager.default.removeItem(at: destination)
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         guard let out = try? FileHandle(forWritingTo: destination) else {
             throw NSError(domain: "MJRSegment", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tidak bisa membuat file tujuan"])
@@ -209,6 +234,12 @@ struct NativeSegmentedDownloader {
                 guard let handle = try? FileHandle(forWritingTo: file) else {
                     continuation.resume(throwing: NSError(domain: "MJRSegment", code: -5, userInfo: [NSLocalizedDescriptionKey: "Tidak bisa membuka file segmen"]))
                     return
+                }
+                if resumeFrom == 0 {
+                    // Unduhan segmen dari nol di file yang sudah ada (bekas
+                    // percobaan lama): potong dulu supaya tidak ada sisa
+                    // bytes usang di ujung.
+                    try? handle.truncate(atOffset: 0)
                 }
                 try? handle.seek(toOffset: UInt64(max(0, resumeFrom)))
                 var request = URLRequest(url: url)

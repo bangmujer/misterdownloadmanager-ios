@@ -9,9 +9,17 @@ import Foundation
 //
 // Cakupan v2 (jujur): file media langsung (mp4/webm/dll) + HLS .m3u8
 // TANPA enkripsi (EXT-X-KEY) dan TANPA fMP4 (EXT-X-MAP) — segmen TS
-// digabung jadi satu file .ts. YouTube/blob/DASH dan playlist terenkripsi
-// menjawab {state: "failed", reason: "no-choices"} — ekstraksi halaman
-// penuh (yang butuh data jaringan halaman) belum ada di app native.
+// digabung jadi satu file .ts. DASH dan playlist terenkripsi menjawab
+// {state: "failed", reason: "no-choices"} — ekstraksi halaman penuh
+// (yang butuh data jaringan halaman) belum ada di app native.
+//
+// v3: YouTube — resolve lewat YouTubeExtraction (VISIONOS, client yang
+// sama seperti app iOS; URL tanpa token, bisa diunduh utuh). Hanya baris
+// H.264 yang ditawarkan (VP9/AV1 tidak bisa dibuka AVFoundation di iPhone
+// — di Mac pun remux-nya tidak dijamin); tiap baris video dipasangkan
+// dengan audio terbaik lalu di-merge jadi satu .mp4 oleh intake
+// (NativeMediaMuxer). Baris progressive (satu file) dan audio saja juga
+// ditawarkan.
 enum NativeVideoLookup {
     struct Choice {
         var label: String
@@ -23,6 +31,9 @@ enum NativeVideoLookup {
         var url: String // internal: URL yang diunduh saat dipilih
         var hls: Bool
         var fileName: String
+        /// URL audio pasangan (YouTube adaptive): diunduh lalu di-merge
+        /// dengan video jadi satu file. Nil untuk file tunggal.
+        var audioURL: String?
     }
 
     struct Lookup {
@@ -54,6 +65,12 @@ enum NativeVideoLookup {
     static func resolve(page: String, src: String?, title: String?, referrer: String?, cookies: String?) async -> Lookup {
         let baseName = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let name = baseName.isEmpty ? "video" : baseName
+        // YouTube dulu: player-nya memakai blob (src tidak bisa dipakai),
+        // jadi resolve dari URL halaman (watch/shorts/embed/live/youtu.be).
+        if let pageURL = URL(string: page),
+           let videoID = YouTubeExtraction.videoID(from: pageURL) {
+            return await resolveYouTube(videoID: videoID, pageTitle: title, referrer: referrer, cookies: cookies)
+        }
         guard let src, !src.isEmpty, !src.hasPrefix("blob:"),
               let srcURL = URL(string: src),
               srcURL.scheme == "http" || srcURL.scheme == "https" else {
@@ -71,12 +88,56 @@ enum NativeVideoLookup {
                 let choice = Choice(
                     label: ext.uppercased(), ext: ext, size: probe.total ?? 0, height: 0, kbps: 0,
                     audio: ext == "mp3" || ext == "m4a", url: src, hls: false,
-                    fileName: fileName(base: name, ext: ext))
+                    fileName: fileName(base: name, ext: ext), audioURL: nil)
                 return store(choices: [choice], title: name, referrer: referrer, cookies: cookies)
             }
             return Lookup(state: "failed", choices: [], token: "", reason: "no-choices", title: name)
         }
         return Lookup(state: "failed", choices: [], token: "", reason: "no-choices", title: name)
+    }
+
+    // YouTube: baris YouTubeExtraction (H.264 + audio pasangan, lalu
+    // progressive satu file, lalu audio saja). Tinggi diambil dari label
+    // ("YouTube 1080p · H.264 · gabung") karena GrabbedMedia tidak
+    // membawa tinggi.
+    private static func resolveYouTube(videoID: String, pageTitle: String?, referrer: String?, cookies: String?) async -> Lookup {
+        let rows = await YouTubeExtraction.formats(for: videoID)
+        guard !rows.isEmpty else {
+            let name = (pageTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return Lookup(state: "failed", choices: [], token: "", reason: "no-choices", title: name.isEmpty ? "video" : name)
+        }
+        let rawTitle = rows.first?.videoTitle ?? pageTitle ?? "video"
+        let name = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = name.isEmpty ? "video" : name
+        var choices: [Choice] = []
+        for row in rows {
+            if row.kind == .audio {
+                choices.append(Choice(
+                    label: row.label, ext: "m4a", size: 0, height: 0, kbps: 0,
+                    audio: true, url: row.url, hls: false,
+                    fileName: fileName(base: title, ext: "m4a"), audioURL: nil))
+            } else if let audioURL = row.audioURL {
+                // Gabungan video+audio — intake mengunduh keduanya lalu merge.
+                choices.append(Choice(
+                    label: row.label, ext: "mp4", size: 0, height: heightFromLabel(row.label), kbps: 0,
+                    audio: false, url: row.url, hls: false,
+                    fileName: fileName(base: title, ext: "mp4"), audioURL: audioURL))
+            } else {
+                // Progressive: video+audio sudah dalam satu file.
+                choices.append(Choice(
+                    label: row.label, ext: "mp4", size: 0, height: heightFromLabel(row.label), kbps: 0,
+                    audio: false, url: row.url, hls: false,
+                    fileName: fileName(base: title, ext: "mp4"), audioURL: nil))
+            }
+        }
+        return store(choices: choices, title: title, referrer: referrer, cookies: cookies)
+    }
+
+    private static func heightFromLabel(_ label: String) -> Int {
+        for part in label.split(separator: " ") {
+            if part.hasSuffix("p"), let height = Int(part.dropLast()) { return height }
+        }
+        return 0
     }
 
     private static func resolveHLS(srcURL: URL, baseName: String, referrer: String?, cookies: String?) async -> Lookup {
@@ -89,7 +150,7 @@ enum NativeVideoLookup {
                     label: variant.height > 0 ? "\(variant.height)p" : "HLS", ext: "ts",
                     size: 0, height: variant.height, kbps: variant.bandwidth / 1000,
                     audio: false, url: variant.url, hls: true,
-                    fileName: fileName(base: baseName, ext: "ts"))
+                    fileName: fileName(base: baseName, ext: "ts"), audioURL: nil)
             }
             return store(choices: choices, title: baseName, referrer: referrer, cookies: cookies)
         }
@@ -97,7 +158,7 @@ enum NativeVideoLookup {
             let choice = Choice(
                 label: "HLS", ext: "ts", size: 0, height: 0, kbps: 0,
                 audio: false, url: srcURL.absoluteString, hls: true,
-                fileName: fileName(base: baseName, ext: "ts"))
+                fileName: fileName(base: baseName, ext: "ts"), audioURL: nil)
             return store(choices: [choice], title: baseName, referrer: referrer, cookies: cookies)
         }
         return Lookup(state: "failed", choices: [], token: "", reason: "no-choices", title: baseName)
@@ -125,11 +186,19 @@ enum NativeVideoLookup {
         let referrer = stored.referrer
         let cookies = stored.cookies
         lock.unlock()
+        let kind: String
+        if chosen.audioURL != nil {
+            kind = "youtube" // video+audio: intake unduh keduanya lalu merge
+        } else if chosen.hls {
+            kind = "hls"
+        } else {
+            kind = "file"
+        }
         _ = NativeDownloadIntake.shared.addDownload(
             url: chosen.url, filename: chosen.fileName,
             referrer: referrer, cookies: cookies,
             post: nil, postType: nil, title: stored.title,
-            kind: chosen.hls ? "hls" : "file")
+            kind: kind, audioURL: chosen.audioURL)
         return Lookup(state: "ready", choices: stored.choices, token: token, reason: nil, title: stored.title)
     }
 
