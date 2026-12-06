@@ -246,9 +246,15 @@ targets:
     sources:
       - path: Sources/Native
       - path: Sources/NativeHost/NativeSocketIO.swift
+      # YouTubeExtraction (file asli app iOS — VISIONOS, tanpa token):
+      # butuh tipe GrabbedMedia + MediaDetector.YouTubeFormat + MDMLog
+      # yang didefinisikan di Sources/Native/NativeYouTubeTypes.swift.
+      - path: Sources/YouTube/YouTubeExtraction.swift
     dependencies:
       - package: CefSwift
         product: CefSwiftUI
+      - package: YouTubeKit
+        product: YouTubeKit
       - target: MJRNativeHost
         embed: false
     # XcodeGen generates + overwrites info.path on every generate (pelajaran
