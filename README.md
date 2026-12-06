@@ -83,7 +83,7 @@ See [FEATURES.md](FEATURES.md) for the detailed feature reference, including wha
 |---|---|---|---|
 | iOS / iPadOS (iPhone, iPad) | iOS 16.0 | Unsigned IPA | Available |
 | macOS (Apple Silicon + Intel) | Mac Catalyst | Universal DMG | Available |
-| macOS Native (Chromium / CEF) | macOS 14.0 | Per-arch DMG (arm64 313 MB, Intel 364 MB) | Pre-release — v1.1.21 built, Actions artifacts only |
+| macOS Native (Chromium / CEF) | macOS 14.0 | Per-arch DMG (arm64 313 MB, Intel 364 MB) | Available |
 | Android / Windows / Linux | — | Native apps | Separate repo: [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) — Windows C# WPF + CefSharp, Linux C# GtkSharp + CEF, Android Kotlin + system WebView (Flutter port retired in v0.4.0) |
 
 iPad has its own layout (sectioned sidebar, two-column Downloads); macOS opens on the Browser in Floating Chrome: a full-bleed page with a floating pill toolbar and a slide-in sidebar (Start Page, tab groups, tabs, Saved), AI/My Files/Tools as panel overlays. Other tabs live in a unified Mac shell (app sidebar with navigation + recent + favourites); Downloads is a compact table with filters/search/sort, My Files is Finder-style with a locations sidebar, and Tools is a category workspace. Builds run on GitHub Actions for every push to `main`.
@@ -104,7 +104,13 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
   curl -L -o MJRBrowser.dmg https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser.dmg
   ```
 
-- **macOS Native (Chromium / CEF)** — **Pre-release:** a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. v1.1.21 built the first DMGs, one per architecture (arm64 313 MB, Intel 364 MB) — get yours from the [native workflow runs](https://github.com/bangmujer/mjr-browser-ios-macos/actions/workflows/build-native-mac.yml) (artifact `mjrbrowser-macos-native-arm64-dmg` for Apple Silicon or `mjrbrowser-macos-native-intel-dmg` for Intel, unzip it first). Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"MJR Browser Native.app"` once (unsigned — Tahoe needs the quarantine cleared). v1.2.0 adds page translate, Chrome Web Store extensions, Widevine (L3), and Chrome DevTools, plus a Chrome native messaging host so the upstream Mister Download Manager extension can hand downloads to the app — with auto-capture, a video button with lookup, and multi-connection segmented downloads — and a YouTube resolver that merges video+audio into one .mp4 — see [FEATURES.md](FEATURES.md). It is not on the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases) yet — release publishing comes with the native release step.
+- **macOS Native (Chromium / CEF)** — a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. Download the DMG for your architecture from the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases): [MJRBrowser-Native-arm64.dmg](https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser-Native-arm64.dmg) (Apple Silicon, 313 MB) or [MJRBrowser-Native-intel.dmg](https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser-Native-intel.dmg) (Intel, 364 MB).
+
+  ```sh
+  curl -L -o MJRBrowser-Native-arm64.dmg https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser-Native-arm64.dmg
+  ```
+
+  Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"MJR Browser Native.app"` once (unsigned — Tahoe needs the quarantine cleared). It has page translate, Chrome Web Store extensions, Widevine (L3), and Chrome DevTools, plus a Chrome native messaging host so the upstream Mister Download Manager extension can hand downloads to the app — with auto-capture, a video button with lookup, and multi-connection segmented downloads — and a YouTube resolver that merges video+audio into one .mp4 — see [FEATURES.md](FEATURES.md).
 
 ### Installing on macOS (including Hackintosh)
 
