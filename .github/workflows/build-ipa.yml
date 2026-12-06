@@ -1,4 +1,4 @@
-name: "MDM iOS IPA v1.1.22 — Backup & restore"
+name: "MJR Browser iOS IPA v1.2.0 — Full rename"
 
 on:
   workflow_dispatch:
@@ -27,20 +27,20 @@ jobs:
         run: xcodegen generate
       - name: Build Mac Catalyst target (compile check)
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDMMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          xcodebuild -project MJRBrowser.xcodeproj -scheme MJRBrowserMac -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
       - name: Build unsigned archive
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDM -configuration Release -sdk iphoneos -archivePath build/MDM.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          xcodebuild -project MJRBrowser.xcodeproj -scheme MJRBrowser -configuration Release -sdk iphoneos -archivePath build/MJRBrowser.xcarchive archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
       - name: Package unsigned IPA from xcarchive
         run: |
           mkdir -p build/ipa/Payload
-          cp -R build/MDM.xcarchive/Products/Applications/*.app build/ipa/Payload/
-          (cd build/ipa && zip -qr misterdownloadmanager-unsigned.ipa Payload)
+          cp -R build/MJRBrowser.xcarchive/Products/Applications/*.app build/ipa/Payload/
+          (cd build/ipa && zip -qr mjrbrowser-unsigned.ipa Payload)
           ls -lh build/ipa/
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: misterdownloadmanager-ios-unsigned-ipa
+          name: mjr-browser-unsigned-ipa
           path: build/ipa/*.ipa
           retention-days: 30
       - name: Publish versioned + rolling release
@@ -53,11 +53,11 @@ jobs:
           if ! gh release view "v$VERSION" >/dev/null 2>&1; then
             gh release create "v$VERSION" --title "v$VERSION" --generate-notes
           fi
-          gh release upload "v$VERSION" build/ipa/misterdownloadmanager-unsigned.ipa --clobber
+          gh release upload "v$VERSION" build/ipa/mjrbrowser-unsigned.ipa --clobber
           if ! gh release view latest >/dev/null 2>&1; then
             gh release create latest --title "Latest build" --notes "Rolling build from main." --prerelease
           fi
-          gh release upload latest build/ipa/misterdownloadmanager-unsigned.ipa --clobber
+          gh release upload latest build/ipa/mjrbrowser-unsigned.ipa --clobber
           # Standard release body (see BUILDING.md): changelog section +
           # Downloads + Compatibility + Installation Notes + Full Changelog.
           PREV=$(gh release list --limit 10 --json tagName -q '.[].tagName' | grep -E '^v[0-9]' | grep -v "^v$VERSION$" | head -n 1)
@@ -68,8 +68,8 @@ jobs:
           {
             printf '%s\n\n' "$NOTES"
             printf '## Downloads\n\n'
-            printf '%s\n' "- **iOS (iPhone / iPad)** — \`misterdownloadmanager-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
-            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MisterDownloadManager.dmg\`: Universal DMG. Open it and drag the app to Applications."
+            printf '%s\n' "- **iOS (iPhone / iPad)** — \`mjrbrowser-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
+            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MJRBrowser.dmg\`: Universal DMG. Open it and drag the app to Applications."
             printf '\n## Compatibility\n\n'
             printf '%s\n' "- iOS / iPadOS 16.0 or later."
             printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
@@ -78,15 +78,15 @@ jobs:
             printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
             if [ -n "$PREV" ]; then
               printf '\n## Full Changelog\n\n'
-              printf 'https://github.com/bangmujer/misterdownloadmanager-ios/compare/%s...v%s\n' "$PREV" "$VERSION"
+              printf 'https://github.com/bangmujer/mjr-browser/compare/%s...v%s\n' "$PREV" "$VERSION"
             fi
-          } > /tmp/mdm-body-versioned.md
-          gh release edit "v$VERSION" --notes-file /tmp/mdm-body-versioned.md
+          } > /tmp/mjr-body-versioned.md
+          gh release edit "v$VERSION" --notes-file /tmp/mjr-body-versioned.md
           {
-            printf 'Rolling build from main. See [v%s](https://github.com/bangmujer/misterdownloadmanager-ios/releases/tag/v%s) for the latest versioned release.\n\n' "$VERSION" "$VERSION"
+            printf 'Rolling build from main. See [v%s](https://github.com/bangmujer/mjr-browser/releases/tag/v%s) for the latest versioned release.\n\n' "$VERSION" "$VERSION"
             printf '## Downloads\n\n'
-            printf '%s\n' "- **iOS (iPhone / iPad)** — \`misterdownloadmanager-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
-            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MisterDownloadManager.dmg\`: Universal DMG. Open it and drag the app to Applications."
+            printf '%s\n' "- **iOS (iPhone / iPad)** — \`mjrbrowser-unsigned.ipa\`: unsigned IPA. Install with AltStore, Sideloadly, ESign, or TrollStore where supported."
+            printf '%s\n' "- **macOS (Apple Silicon + Intel)** — \`MJRBrowser.dmg\`: Universal DMG. Open it and drag the app to Applications."
             printf '\n## Compatibility\n\n'
             printf '%s\n' "- iOS / iPadOS 16.0 or later."
             printf '%s\n' "- macOS with Mac Catalyst support (Apple Silicon and Intel)."
@@ -95,7 +95,7 @@ jobs:
             printf '%s\n' "- The DMG is unsigned; on first launch macOS may ask for confirmation (right-click the app and choose Open)."
             if [ -n "$PREV" ]; then
               printf '\n## Full Changelog\n\n'
-              printf 'https://github.com/bangmujer/misterdownloadmanager-ios/compare/%s...v%s\n' "$PREV" "$VERSION"
+              printf 'https://github.com/bangmujer/mjr-browser/compare/%s...v%s\n' "$PREV" "$VERSION"
             fi
-          } > /tmp/mdm-body-latest.md
-          gh release edit latest --notes-file /tmp/mdm-body-latest.md
+          } > /tmp/mjr-body-latest.md
+          gh release edit latest --notes-file /tmp/mjr-body-latest.md

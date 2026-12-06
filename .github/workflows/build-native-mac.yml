@@ -1,4 +1,4 @@
-name: "MDM macOS Native DMG v1.1.22 — Backup & restore"
+name: "MJR Browser macOS Native DMG v1.2.0 — Full rename"
 
 on:
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
       # its CI never covers a universal helper build. One arch per job keeps
       # the helper build on the upstream-tested path; the package job below
       # makes one DMG per architecture (no lipo merge — per-arch DMGs, chosen
-      # by Ruslim 2026-12-06: ~450 MB each instead of one 872 MB Universal).
+      # by Ruslim 2026-12-06: arm64 ~313 MB, Intel ~364 MB instead of one 872 MB Universal).
       # Also do NOT use `xcodebuild archive` here (Native run #3): the
       # CefSwift embed phase resolves its script via
       # $(BUILD_DIR)/../../SourcePackages/checkouts/CefSwift — correct for a
@@ -47,11 +47,11 @@ jobs:
       # correct and still produces a complete .app (embed phase runs).
       - name: Build native app (arm64)
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDMNative -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          xcodebuild -project MJRBrowser.xcodeproj -scheme MJRBrowserNative -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
       - name: Upload arm64 app
         uses: actions/upload-artifact@v4
         with:
-          name: misterdownloadmanager-native-arm64
+          name: mjrbrowser-native-arm64
           path: build/DerivedData/Build/Products/Release/*.app
           retention-days: 30
 
@@ -73,11 +73,11 @@ jobs:
         run: xcodegen generate
       - name: Build native app (Intel)
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDMNative -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData build ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          xcodebuild -project MJRBrowser.xcodeproj -scheme MJRBrowserNative -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData build ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
       - name: Upload Intel app
         uses: actions/upload-artifact@v4
         with:
-          name: misterdownloadmanager-native-intel
+          name: mjrbrowser-native-intel
           path: build/DerivedData/Build/Products/Release/*.app
           retention-days: 30
 
@@ -90,14 +90,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: misterdownloadmanager-native-arm64
+          name: mjrbrowser-native-arm64
           path: mac-arm64
       - uses: actions/download-artifact@v4
         with:
-          name: misterdownloadmanager-native-intel
+          name: mjrbrowser-native-intel
           path: mac-intel
       # NOTE (v1.1.21, Ruslim 2026-12-06): NO lipo merge any more — one DMG
-      # per architecture (~450 MB each) instead of one 872 MB Universal DMG.
+      # per architecture (arm64 ~313 MB, Intel ~364 MB) instead of one 872 MB Universal DMG.
       # Compression is lzma (ULMO) instead of zlib (UDZO) for a smaller
       # download; ULMO needs macOS 10.15+ to mount, the target is macOS 14+.
       # Each per-arch .app is already complete (the embed phase ran in its
@@ -114,10 +114,10 @@ jobs:
           echo "arm64 app: $ARM_APP"
           echo "intel app: $INTEL_APP"
           echo "--- proof: each main binary is single-arch for its own arch ---"
-          lipo -info "$ARM_APP/Contents/MacOS/Mister Download Manager Native"
-          lipo -info "$ARM_APP/Contents/MacOS/Mister Download Manager Native" | grep -q "arm64" || { echo "error: arm64 binary is not arm64" >&2; exit 1; }
-          lipo -info "$INTEL_APP/Contents/MacOS/Mister Download Manager Native"
-          lipo -info "$INTEL_APP/Contents/MacOS/Mister Download Manager Native" | grep -q "x86_64" || { echo "error: intel binary is not x86_64" >&2; exit 1; }
+          lipo -info "$ARM_APP/Contents/MacOS/MJR Browser Native"
+          lipo -info "$ARM_APP/Contents/MacOS/MJR Browser Native" | grep -q "arm64" || { echo "error: arm64 binary is not arm64" >&2; exit 1; }
+          lipo -info "$INTEL_APP/Contents/MacOS/MJR Browser Native"
+          lipo -info "$INTEL_APP/Contents/MacOS/MJR Browser Native" | grep -q "x86_64" || { echo "error: intel binary is not x86_64" >&2; exit 1; }
           mkdir -p build/dmg-arm64 build/dmg-intel
           cp -R "$ARM_APP" build/dmg-arm64/
           cp -R "$INTEL_APP" build/dmg-intel/
@@ -128,19 +128,19 @@ jobs:
             broken=$(find "$APP" -type l ! -exec test -e {} \; -print)
             [ -z "$broken" ] || { echo "error: broken symlinks in $APP:"; echo "$broken" >&2; exit 1; }
           done
-          hdiutil create -volname "Mister Download Manager Native arm64" -srcfolder build/dmg-arm64 -ov -format ULMO build/MisterDownloadManager-Native-arm64.dmg
-          hdiutil create -volname "Mister Download Manager Native Intel" -srcfolder build/dmg-intel -ov -format ULMO build/MisterDownloadManager-Native-intel.dmg
+          hdiutil create -volname "MJR Browser Native arm64" -srcfolder build/dmg-arm64 -ov -format ULMO build/MJRBrowser-Native-arm64.dmg
+          hdiutil create -volname "MJR Browser Native Intel" -srcfolder build/dmg-intel -ov -format ULMO build/MJRBrowser-Native-intel.dmg
           echo "--- DMGs ---"
           ls -lh build/*.dmg
       - name: Upload arm64 DMG
         uses: actions/upload-artifact@v4
         with:
-          name: misterdownloadmanager-macos-native-arm64-dmg
-          path: build/MisterDownloadManager-Native-arm64.dmg
+          name: mjrbrowser-macos-native-arm64-dmg
+          path: build/MJRBrowser-Native-arm64.dmg
           retention-days: 30
       - name: Upload Intel DMG
         uses: actions/upload-artifact@v4
         with:
-          name: misterdownloadmanager-macos-native-intel-dmg
-          path: build/MisterDownloadManager-Native-intel.dmg
+          name: mjrbrowser-macos-native-intel-dmg
+          path: build/MJRBrowser-Native-intel.dmg
           retention-days: 30
