@@ -16,6 +16,10 @@
 - Migration path: make a backup in v1.1.22 first (Settings → Backup & Restore, passphrase-encrypted .tgz), install v1.2.0, then restore the backup. Passwords, debrid keys, and API secrets travel inside the backup in the passphrase-sealed vault; the Keychain itself cannot move between bundle ids.
 - The upstream project this app's ideas come from is still called Mister Download Manager (anefzaoui/misterdownloadmanager) — only this app's own name changed. Internal Swift type names (MDMSecrets, MDMApp, …) and the `mdm-*.json` data files are unchanged; they are not user-visible, and keeping the data filenames is what lets a v1.1.22 backup restore into v1.2.0.
 
+### Fixed
+
+- Fixed the v1.2.0 CI failures (IPA run #564, Mac run #158, Native run #38): `BackupRestore.swift` still failed on Xcode 26.3 — `compression_stream` no longer accepts `nil` pointers (a dummy byte is passed instead, sizes stay 0) and `compression_stream_process` wants `Int32` flags; and `NativeExtensions.swift` referenced `CefExtension` / `CefProfile.extensions`, which live in the `CefChromium` module — the native target now depends on that product and imports it, and the Load Unpacked file panel runs on the MainActor.
+
 # Changelog
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
