@@ -1,4 +1,4 @@
-# Browser — browser web MDM
+# Browser — browser web MJR Browser
 
 Semua yang berhubungan dengan menjelajah: `Browser` (sesi, WebView,
 chrome bawah, lift script, bypass script), `BrowserAI`, DevTools
