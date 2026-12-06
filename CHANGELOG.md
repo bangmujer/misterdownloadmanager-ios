@@ -9,6 +9,11 @@ All notable changes to Mister Download Manager are documented here, grouped by v
 - Mac browser is now Floating Chrome (K): the web page is full-bleed and the chrome floats over it — a pill toolbar at the top center (sidebar toggle, back/forward, address pill, media, DevTools, share, tabs, new tab, settings, more menu) and the sidebar as a slide-in overlay summoned by the pill toggle or Cmd+Shift+B. Nothing persistent eats website space. The old Safari-style layout (persistent sidebar + top toolbar) is gone on Mac.
 - New Mac design tokens (`Sources/Mac/MacDesign.swift`): sidebar width, floating pill width, restrained corner radii (10/12), compact spacing — iOS DesignSystem untouched.
 - Menu bar additions on Mac: File → Buka Downloads (Cmd+J), app menu → Settings (Cmd+,), Lihat → Tampilkan/Sembunyikan Sidebar (Cmd+Shift+B). Trackpad edge-swipe back/forward was already there (browser setting) and stays.
+- Unified Mac app shell: the Browser tab is the full-window Floating Chrome browser; other tabs use a resizable, collapsible app sidebar with navigation + Terbaru (last 5 history) + Favorit (last 5 reading list) — tapping an entry opens it in the browser.
+- Downloads is now a professional table on Mac: compact rows (icon, name, host/size, progress %, speed/ETA, progress bar), status filter (Semua/Aktif/Antre/Jeda/Selesai/Gagal), search, sorting, selection + detail pane, context menu (pause/resume/retry/open file/show in Finder/delete), pause-all/resume-all.
+- My Files is Finder-style on Mac: locations sidebar (Downloads/Documents/Library/Caches/tmp) over the same file browser (text/plist/hex/SQLite editors, ZIP, backups, search, Quick Look).
+- Tools is a category workspace on Mac (Semua/Unduhan/Developer/Privasi/Jaringan) with the same real tools — API Tester, DevTools, passwords, diagnostic log, grabber, torrent, Terabox, YouTube, MEGA, AdBlock, file sharing, proxy/DNS, debrid, remote control. No placeholders.
+- Shortcuts: Cmd+Shift+T reopens the last closed tab (last 10 kept, incognito and start-page tabs excluded), Cmd+Option+I opens DevTools. Cmd+W close tab was already there. Browser sidebar tabs have a context menu (Duplicate/Close).
 
 ### Fixed
 
