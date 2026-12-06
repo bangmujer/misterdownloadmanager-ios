@@ -270,8 +270,7 @@ targets:
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
-      
-        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+              ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
     # Base config dari CefSwift (diadaptasi: TANPA baris ARCHS upstream —
     # workflow mem-pin ARCHS per job (arm64 / x86_64) lalu merge Universal
     # dengan lipo: satu build Universal membuat link helper CefSwift gagal
