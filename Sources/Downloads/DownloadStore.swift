@@ -480,6 +480,18 @@ final class DownloadStore: ObservableObject {
         for i in items.indices where items[i].state == .downloading { items[i].state = .paused }
     }
 
+    /// Re-reads every persisted file (state, browser settings, history,
+    /// reading list, login metadata) — called after a backup restore so
+    /// the live store matches the restored files without a restart.
+    /// Items that were downloading come back paused, same as a relaunch.
+    func reloadFromDisk() {
+        load()
+        loadBrowserSettings()
+        loadBrowserHistory()
+        loadReadingList()
+        passwords.reloadFromDisk()
+    }
+
     func updateItem(_ id: UUID, _ mutate: (inout DownloadItem) -> Void) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         mutate(&items[idx])
