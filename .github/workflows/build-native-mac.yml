@@ -26,12 +26,20 @@ jobs:
         run: brew install xcodegen
       - name: Generate Xcode project
         run: xcodegen generate
-      - name: Build native Universal archive
+      # NOTE (v1.1.21 fix, Native run #3): do NOT use `xcodebuild archive`
+      # here. The CefSwift embed phase resolves its script via
+      # $(BUILD_DIR)/../../SourcePackages/checkouts/CefSwift — correct for a
+      # plain `build` (BUILD_DIR = DerivedData/.../Build/Products), but under
+      # `archive` BUILD_DIR points into ArchiveIntermediates, so the script
+      # path lands in the wrong place ("xcode-embed.sh: No such file or
+      # directory"). A plain `build` with -derivedDataPath keeps the path
+      # correct and still produces a complete .app (embed phase runs).
+      - name: Build native Universal app
         run: |
-          xcodebuild -project MDM.xcodeproj -scheme MDMNative -configuration Release -destination 'generic/platform=macOS' -archivePath build/MDM-Native.xcarchive archive ARCHS="arm64 x86_64" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          xcodebuild -project MDM.xcodeproj -scheme MDMNative -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData build ARCHS="arm64 x86_64" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
       - name: Package native DMG
         run: |
-          APP=$(find build/MDM-Native.xcarchive -name "*.app" -maxdepth 4 | head -n 1)
+          APP=$(find build/DerivedData -name "*.app" -maxdepth 5 | head -n 1)
           echo "App: $APP"
           mkdir -p build/dmg-native
           cp -R "$APP" build/dmg-native/
