@@ -150,6 +150,9 @@ enum GzipIO {
         // even with size 0; a dummy byte stands in (init overwrites them).
         var dummyByte: UInt8 = 0
         var stream = compression_stream(dst_ptr: &dummyByte, dst_size: 0, src_ptr: &dummyByte, src_size: 0, state: nil)
+        // Pointer non-nil untuk src_ptr saat tidak ada data (src_size 0,
+        // tidak pernah di-dereference) — `nil` ditolak Swift 6 di Xcode 26.3.
+        let dummyPtr = UnsafePointer(&dummyByte)
         guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
             throw BackupError.ioError("Gagal memulai kompresi")
         }
@@ -171,7 +174,7 @@ enum GzipIO {
             while true {
                 stream.dst_ptr = outBuffer
                 stream.dst_size = chunkSize
-                let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE.rawValue : 0)
+                let status = compression_stream_process(&stream, final ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0)
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
                     stuck = 0
@@ -214,12 +217,12 @@ enum GzipIO {
                 crc = crcCopy
             }
             try data.withUnsafeBytes { raw in
-                stream.src_ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                stream.src_ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) ?? dummyPtr
                 stream.src_size = raw.count
                 try drain(final: false)
             }
         }
-        stream.src_ptr = nil
+        stream.src_ptr = dummyPtr
         stream.src_size = 0
         try drain(final: true)
         // holdback now holds exactly the Adler-32 — discard it.
@@ -288,6 +291,9 @@ enum GzipIO {
         // even with size 0; a dummy byte stands in (init overwrites them).
         var dummyByte: UInt8 = 0
         var stream = compression_stream(dst_ptr: &dummyByte, dst_size: 0, src_ptr: &dummyByte, src_size: 0, state: nil)
+        // Pointer non-nil untuk src_ptr saat tidak ada data (src_size 0,
+        // tidak pernah di-dereference) — `nil` ditolak Swift 6 di Xcode 26.3.
+        let dummyPtr = UnsafePointer(&dummyByte)
         guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
             throw BackupError.ioError("Gagal memulai dekompresi")
         }
@@ -306,12 +312,12 @@ enum GzipIO {
         func feed(_ data: Data, final: Bool) throws {
             var stuck = 0
             try data.withUnsafeBytes { raw in
-                stream.src_ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                stream.src_ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) ?? dummyPtr
                 stream.src_size = raw.count
                 while true {
                     stream.dst_ptr = outBuffer
                     stream.dst_size = chunkSize
-                    let status = compression_stream_process(&stream, final ? COMPRESSION_STREAM_FINALIZE.rawValue : 0)
+                    let status = compression_stream_process(&stream, final ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0)
                     let produced = chunkSize - stream.dst_size
                     if produced > 0 {
                         stuck = 0
@@ -357,7 +363,7 @@ enum GzipIO {
         var adlerBytes = Data(count: 4)
         let adler = (adlerB << 16) | adlerA
         adlerBytes.withUnsafeMutableBytes { $0.storeBytes(of: adler.bigEndian, as: UInt32.self) }
-        stream.src_ptr = nil
+        stream.src_ptr = dummyPtr
         stream.src_size = 0
         try feed(adlerBytes, final: true)
 
