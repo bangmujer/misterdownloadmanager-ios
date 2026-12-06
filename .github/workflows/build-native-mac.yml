@@ -1,4 +1,4 @@
-name: "MDM macOS Native DMG v1.1.21 — Slice 1 (CEF shell)"
+name: "MDM macOS Native DMG v1.1.22 — Backup & restore"
 
 on:
   workflow_dispatch:
