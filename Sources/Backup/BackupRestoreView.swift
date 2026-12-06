@@ -19,7 +19,6 @@ struct BackupRestoreView: View {
     @State private var includeFiles = true
     @State private var downloadsCount = 0
     @State private var downloadsBytes: Int64 = 0
-    @State private var hasSecrets = false
     @State private var passphrase = ""
     @State private var confirmPassphrase = ""
     @State private var busy = false
@@ -34,7 +33,7 @@ struct BackupRestoreView: View {
     @State private var picker = BackupFilePickerPresenter()
 
     private var passphraseValid: Bool {
-        !hasSecrets || (passphrase.count >= 4 && passphrase == confirmPassphrase)
+        passphrase.count >= 4 && passphrase == confirmPassphrase
     }
 
     var body: some View {
@@ -43,18 +42,13 @@ struct BackupRestoreView: View {
                 Toggle("Sertakan file unduhan", isOn: $includeFiles)
                 Text("\(downloadsCount) berkas unduhan, \(formatBytes(downloadsBytes)). Matikan kalau backup hanya untuk pindah data — file bisa diunduh ulang nanti.")
                     .font(.caption).foregroundStyle(.secondary)
-                if hasSecrets {
-                    SecureField("Passphrase backup (min. 4 karakter)", text: $passphrase)
-                    SecureField("Ulangi passphrase", text: $confirmPassphrase)
-                    if !passphrase.isEmpty && passphrase != confirmPassphrase {
-                        Text("Passphrase belum sama.").font(.caption).foregroundStyle(.red)
-                    }
-                    Text("Kata sandi, kunci debrid, token remote, dan secret API Tester dienkripsi dengan passphrase ini. Jangan sampai lupa — tidak ada cara memulihkannya.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("Tidak ada kata sandi atau kunci tersimpan, jadi backup ini tidak terenkripsi.")
-                        .font(.caption).foregroundStyle(.secondary)
+                SecureField("Passphrase backup (min. 4 karakter)", text: $passphrase)
+                SecureField("Ulangi passphrase", text: $confirmPassphrase)
+                if !passphrase.isEmpty && passphrase != confirmPassphrase {
+                    Text("Passphrase belum sama.").font(.caption).foregroundStyle(.red)
                 }
+                Text("Seluruh file backup dienkripsi dengan passphrase ini — tanpa passphrase yang benar, file tidak bisa dibuka sama sekali. Jangan sampai lupa — tidak ada cara memulihkannya.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Button(busy ? "Membuat backup…" : "Buat Backup (.tgz)") { Task { await makeBackup() } }
                     .disabled(busy || !passphraseValid)
                 if let shareURL {
@@ -84,7 +78,7 @@ struct BackupRestoreView: View {
             }
 
             Section("Yang ikut di-backup") {
-                Text("Riwayat & pengaturan unduhan, pengaturan browser, history, reading list, tab browser, chat AI, dan daftar request API Tester — plus file di folder Downloads kalau dicentang. Kata sandi & kunci hanya ikut dalam bentuk terenkripsi (vault).")
+                Text("Riwayat & pengaturan unduhan, pengaturan browser, history, reading list, tab browser, chat AI, dan daftar request API Tester — plus file di folder Downloads kalau dicentang. Kata sandi & kunci hanya ikut dalam bentuk terenkripsi (vault), dan seluruh file backup sendiri juga terenkripsi dengan passphrase yang sama.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("Simpan file .tgz di tempat aman. Untuk pindah ke app baru (MJR Browser): buat backup di app ini, pasang app baru, lalu pulihkan dari file yang sama.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -96,7 +90,7 @@ struct BackupRestoreView: View {
                 Form {
                     Section {
                         SecureField("Passphrase backup", text: $restorePassphrase)
-                        Text("Backup ini berisi kata sandi/kunci terenkripsi. Masukkan passphrase yang dipakai saat membuat backup.")
+                        Text("Backup ini terenkripsi. Masukkan passphrase yang dipakai saat membuat backup.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Section {
@@ -117,7 +111,6 @@ struct BackupRestoreView: View {
         let inventory = BackupEngine.downloadsInventory()
         downloadsCount = inventory.count
         downloadsBytes = inventory.bytes
-        hasSecrets = BackupEngine.hasSecrets(passwords: store.passwords)
     }
 
     private func formatBytes(_ bytes: Int64) -> String {
@@ -137,7 +130,7 @@ struct BackupRestoreView: View {
         store.saveBrowserHistory()
         store.saveReadingList()
         let include = includeFiles
-        let pass: String? = hasSecrets ? passphrase : nil
+        let pass = passphrase
         let passwords = store.passwords
         do {
             let (url, summary) = try await Task.detached {
@@ -158,7 +151,13 @@ struct BackupRestoreView: View {
                 guard let url = urls.first else { return }
                 pickedURL = url
                 restorePassphrase = ""
-                Task { await runRestore(passphrase: nil) }
+                // Encrypted backups ask for the passphrase first; a
+                // legacy plain .tgz restores straight away.
+                if BackupEnvelope.isEncrypted(url: url) {
+                    showingRestorePassphrase = true
+                } else {
+                    Task { await runRestore(passphrase: nil) }
+                }
             case .failure:
                 break
             }

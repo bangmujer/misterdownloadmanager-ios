@@ -25,7 +25,9 @@ import CryptoKit
 // streams in 64 KiB chunks, so a multi-gigabyte Downloads folder does
 // not need multi-gigabyte memory. Restore extracts to a staging dir
 // first and only applies after the manifest + vault check out, so a
-// corrupt archive never half-applies.
+// corrupt archive never half-applies. The finished .tgz is then sealed
+// whole (BackupEnvelope, chunked AES-GCM, same passphrase) — without
+// it the file is opaque, not just the vault.
 
 enum BackupError: Error, LocalizedError {
     case noDataToBackUp
@@ -45,7 +47,7 @@ enum BackupError: Error, LocalizedError {
         case .unsupportedVersion(let v):
             return "Format backup versi \(v) tidak didukung app ini."
         case .passphraseRequired:
-            return "Backup ini berisi kata sandi/kunci — masukkan passphrase untuk membukanya."
+            return "Backup ini terenkripsi — masukkan passphrase untuk membukanya."
         case .wrongPassphrase:
             return "Passphrase salah — vault tidak bisa dibuka."
         case .fileTooLarge(let name):
@@ -658,6 +660,99 @@ enum BackupCrypto {
     }
 }
 
+// MARK: - Outer envelope: the whole backup file is encrypted
+//
+// The vault protects the Keychain secrets, but the tar itself holds
+// everything else in the clear (history, chats, download list) —
+// anyone holding the .tgz could read all of it. So the finished .tgz
+// is sealed as well, in 1 MiB chunks (AES-GCM per chunk, same
+// passphrase as the vault, PBKDF2 key) so a multi-gigabyte backup
+// never needs multi-gigabyte memory. File layout:
+//   "MDM1" + salt(16) + [u32be sealedLen + sealedBox(combined)]*
+// A file without the magic is a legacy plain .tgz and still restores.
+
+enum BackupEnvelope {
+    static let magic: [UInt8] = [0x4D, 0x44, 0x4D, 0x31] // "MDM1"
+    static let chunkPlainSize = 1024 * 1024
+
+    static func isEncrypted(url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url),
+              let head = try? handle.read(upToCount: 4) else { return false }
+        try? handle.close()
+        return head.count == 4 && [UInt8](head) == magic
+    }
+
+    static func seal(input: URL, output: URL, passphrase: String) throws {
+        let salt = Data((0..<BackupCrypto.saltLength).map { _ in UInt8.random(in: .min ... .max) })
+        let key = SymmetricKey(data: BackupCrypto.pbkdf2(password: Data(passphrase.utf8), salt: salt, iterations: BackupCrypto.iterations, keyLength: BackupCrypto.keyLength))
+        let inHandle = try FileHandle(forReadingFrom: input)
+        defer { try? inHandle.close() }
+        try? FileManager.default.removeItem(at: output)
+        FileManager.default.createFile(atPath: output.path, contents: nil)
+        guard let outHandle = try? FileHandle(forWritingTo: output) else {
+            throw BackupError.ioError("Tidak bisa menulis \(output.lastPathComponent)")
+        }
+        defer { try? outHandle.close() }
+        try outHandle.write(Data(magic))
+        try outHandle.write(salt)
+        while true {
+            guard let chunk = try inHandle.read(upToCount: chunkPlainSize), !chunk.isEmpty else { break }
+            let sealed = try AES.GCM.seal(chunk, using: key)
+            guard let combined = sealed.combined else {
+                throw BackupError.ioError("Gagal mengenkripsi backup")
+            }
+            var len = UInt32(combined.count).bigEndian
+            try outHandle.write(Data(bytes: &len, count: 4))
+            try outHandle.write(combined)
+        }
+    }
+
+    static func open(input: URL, output: URL, passphrase: String) throws {
+        let inHandle = try FileHandle(forReadingFrom: input)
+        defer { try? inHandle.close() }
+        guard let head = try inHandle.read(upToCount: 4), [UInt8](head) == magic else {
+            throw BackupError.corruptArchive("bukan backup terenkripsi")
+        }
+        guard let salt = try inHandle.read(upToCount: BackupCrypto.saltLength), salt.count == BackupCrypto.saltLength else {
+            throw BackupError.corruptArchive("salt backup hilang")
+        }
+        let key = SymmetricKey(data: BackupCrypto.pbkdf2(password: Data(passphrase.utf8), salt: salt, iterations: BackupCrypto.iterations, keyLength: BackupCrypto.keyLength))
+        try? FileManager.default.removeItem(at: output)
+        FileManager.default.createFile(atPath: output.path, contents: nil)
+        guard let outHandle = try? FileHandle(forWritingTo: output) else {
+            throw BackupError.ioError("Tidak bisa menulis \(output.lastPathComponent)")
+        }
+        defer { try? outHandle.close() }
+        var chunkIndex = 0
+        while true {
+            guard let lenData = try inHandle.read(upToCount: 4), !lenData.isEmpty else { break }
+            guard lenData.count == 4 else {
+                throw BackupError.corruptArchive("backup terpotong")
+            }
+            let sealedLen = Int(UInt32(bigEndian: lenData.withUnsafeBytes { $0.load(as: UInt32.self) }))
+            guard sealedLen > 0, sealedLen <= chunkPlainSize + 64 else {
+                throw BackupError.corruptArchive("blok backup rusak")
+            }
+            guard let sealedData = try inHandle.read(upToCount: sealedLen), sealedData.count == sealedLen else {
+                throw BackupError.corruptArchive("backup terpotong")
+            }
+            let plain: Data
+            do {
+                let box = try AES.GCM.SealedBox(combined: sealedData)
+                plain = try AES.GCM.open(box, using: key)
+            } catch {
+                // A failure on the first chunk means the passphrase is
+                // wrong; a later chunk already proved it right, so a
+                // failure there is corruption, not a wrong passphrase.
+                if chunkIndex == 0 { throw BackupError.wrongPassphrase }
+                throw BackupError.corruptArchive("blok backup rusak")
+            }
+            try outHandle.write(plain)
+            chunkIndex += 1
+        }
+    }
+}
+
 // MARK: - Summaries
 
 struct BackupSummary {
@@ -727,18 +822,6 @@ enum BackupEngine {
         return (count, bytes)
     }
 
-    /// True when the vault would be non-empty (drives whether the
-    /// export sheet asks for a passphrase at all).
-    static func hasSecrets(passwords: PasswordStore) -> Bool {
-        if passwords.logins.contains(where: { !(passwords.password(for: $0) ?? "").isEmpty }) { return true }
-        if DebridService.allCases.contains(where: { !MDMSecrets.debridKey(for: $0).isEmpty }) { return true }
-        if let token = MDMSecrets.currentRemoteToken(), !token.isEmpty { return true }
-        if let data = try? Data(contentsOf: documentsURL.appendingPathComponent("mdm-api-requests.json")),
-           let requests = try? JSONDecoder().decode([ApiRequest].self, from: data),
-           requests.contains(where: { !MDMSecrets.loadApiSecrets(for: $0.id).isEmpty }) { return true }
-        return false
-    }
-
     private static func collectVault(passwords: PasswordStore) -> VaultPayload {
         var payload = VaultPayload(passwords: [], debrid: [:], remoteToken: nil, apiSecrets: [])
         for login in passwords.logins {
@@ -769,17 +852,18 @@ enum BackupEngine {
         payload.passwords.isEmpty && payload.debrid.isEmpty && payload.remoteToken == nil && payload.apiSecrets.isEmpty
     }
 
-    static func makeBackup(passwords: PasswordStore, includeFiles: Bool, passphrase: String?) throws -> (url: URL, summary: BackupSummary) {
+    static func makeBackup(passwords: PasswordStore, includeFiles: Bool, passphrase: String) throws -> (url: URL, summary: BackupSummary) {
         let fm = FileManager.default
         let workDir = fm.temporaryDirectory.appendingPathComponent("mdm-backup-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: workDir) }
 
+        // The whole backup is encrypted (see BackupEnvelope) — a
+        // passphrase is mandatory for every backup, not just when
+        // secrets exist.
+        guard !passphrase.isEmpty else { throw BackupError.passphraseRequired }
         let payload = collectVault(passwords: passwords)
         let hasVault = !vaultIsEmpty(payload)
-        if hasVault {
-            guard let passphrase, !passphrase.isEmpty else { throw BackupError.passphraseRequired }
-        }
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmm"
@@ -794,7 +878,7 @@ enum BackupEngine {
             entries.append(.file(name: name, url: url))
         }
         if hasVault {
-            let vault = try BackupCrypto.seal(payload, passphrase: passphrase ?? "")
+            let vault = try BackupCrypto.seal(payload, passphrase: passphrase)
             let vaultData = try JSONEncoder().encode(vault)
             entries.append(.data(name: vaultName, data: vaultData))
         }
@@ -822,8 +906,12 @@ enum BackupEngine {
 
         let tarURL = workDir.appendingPathComponent("backup.tar")
         try TarIO.write(to: tarURL, entries: entries)
+        let gzURL = workDir.appendingPathComponent("backup.tgz")
+        try GzipIO.compress(input: tarURL, output: gzURL)
+        // The finished file keeps the .tgz name, but its bytes are the
+        // encrypted envelope — without the passphrase it is opaque.
         let tgzURL = workDir.appendingPathComponent(fileName)
-        try GzipIO.compress(input: tarURL, output: tgzURL)
+        try BackupEnvelope.seal(input: gzURL, output: tgzURL, passphrase: passphrase)
         // Keep the .tgz outside the work dir so the defer cleanup does
         // not delete it before the share sheet reads it.
         let finalURL = fm.temporaryDirectory.appendingPathComponent(fileName)
@@ -846,8 +934,20 @@ enum BackupEngine {
 
         let inputURL = workDir.appendingPathComponent("input.tgz")
         try fm.copyItem(at: tgzURL, to: inputURL)
+        // Encrypted backups (magic "MDM1") open with the passphrase
+        // first; a file without the magic is a legacy plain .tgz and
+        // still restores as before.
+        let plainTGZ: URL
+        if BackupEnvelope.isEncrypted(url: inputURL) {
+            guard let passphrase, !passphrase.isEmpty else { throw BackupError.passphraseRequired }
+            let decryptedURL = workDir.appendingPathComponent("decrypted.tgz")
+            try BackupEnvelope.open(input: inputURL, output: decryptedURL, passphrase: passphrase)
+            plainTGZ = decryptedURL
+        } else {
+            plainTGZ = inputURL
+        }
         let tarURL = workDir.appendingPathComponent("backup.tar")
-        try GzipIO.decompress(input: inputURL, output: tarURL)
+        try GzipIO.decompress(input: plainTGZ, output: tarURL)
         let extractedDir = workDir.appendingPathComponent("extracted", isDirectory: true)
         let extracted = try TarIO.extract(from: tarURL, to: extractedDir)
 
