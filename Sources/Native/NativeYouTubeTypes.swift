@@ -53,6 +53,6 @@ enum MediaDetector {
 
 // Log diagnostik app native (versi iOS menulis ke DiagnosticLog;
 // di sini cukup ke Console).
-func MDMLog(_ message: String) {
-    print("[MDM] \(message)")
+func MJRLog(_ message: String) {
+    print("[MJR] \(message)")
 }

@@ -9,7 +9,23 @@ import SwiftUI
 // (butuh delegate/page.url — slice 3). Tombol back/forward selalu aktif;
 // CEF mengabaikan panggilan saat tidak ada riwayat ke arah itu.
 struct NativeBrowserView: View {
-    @State private var page = CefPage(url: URL(string: "https://example.com"))
+    @State private var page = CefPage(url: URL(string: "https://example.com"), configuration: {
+        // Menu klik-kanan lewat CefContextMenuHandler (CefKit): menu yang
+        // dibangun Chromium diteruskan ke customize, item bawaan tetap ada.
+        var configuration = CefPage.Configuration()
+        configuration.contextMenu.customize { menu, target in
+            // Item Inspect bawaan Chromium dihapus (judulnya ikut locale
+            // sistem) lalu diganti satu item "Periksa elemen" — supaya
+            // tidak ada dua item Inspect di menu yang sama.
+            menu.remove(.inspectElement)
+            menu.appendSection([
+                CefContextMenu.Item("Periksa elemen") { page, target in
+                    page.showDevTools(inspecting: target.location)
+                },
+            ])
+        }
+        return configuration
+    }())
     @State private var addressText = "https://example.com"
     @State private var targetLanguage = NativeTranslator.targetLanguage
     @State private var isTranslated = false
@@ -70,6 +86,12 @@ struct NativeBrowserView: View {
                     Image(systemName: "lock.shield")
                 }
                 .help("Widevine (DRM)")
+
+                Button(action: { page.showDevTools() }) {
+                    Image(systemName: "wrench.and.screwdriver")
+                }
+                .help("DevTools")
+                .keyboardShortcut("i", modifiers: [.command, .option])
             }
             .padding(8)
 
