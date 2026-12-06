@@ -307,7 +307,7 @@ struct MiniPlayerView: View {
                             TrackArtworkView(track: track, size: 44)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(track.title).lineLimit(1).font(.subheadline.weight(.semibold))
-                                Text(track.artist ?? "MDM").lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                                Text(track.artist ?? "MJR Browser").lineLimit(1).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -372,7 +372,7 @@ struct FullPlayerView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(player.current?.title ?? "Tidak ada lagu")
                         .font(.title2.weight(.bold)).lineLimit(1)
-                    Text(player.current?.artist ?? "MDM")
+                    Text(player.current?.artist ?? "MJR Browser")
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
