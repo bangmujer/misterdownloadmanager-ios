@@ -253,6 +253,8 @@ targets:
     dependencies:
       - package: CefSwift
         product: CefSwiftUI
+      - package: CefSwift
+        product: CefChromium
       - package: YouTubeKit
         product: YouTubeKit
       - target: MJRNativeHost
