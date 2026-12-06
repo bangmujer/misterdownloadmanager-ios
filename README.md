@@ -31,6 +31,10 @@ It is a separate Swift implementation of the ideas behind [anefzaoui/misterdownl
 - Debrid support: Real-Debrid, AllDebrid, Premiumize, TorBox, and Mega-Debrid (keys stored in the Keychain)
 - Torrent metadata (`.torrent` parsing, file list, trackers, peers) and an experimental sequential single-file peer download
 
+### Backup & Restore
+
+- Export the whole app into one `.tgz` file (Settings → Backup & Restore): downloads, browser state, AI chats, and login metadata, plus the Downloads folder (optional). Passwords, debrid keys, and API secrets travel encrypted with a passphrase you choose (PBKDF2 + AES-GCM) — restore on a fresh install asks for it and reloads everything live
+
 ### Advanced Browser
 
 - WKWebView browser with unlimited tabs, tab groups, incognito tabs, tab overview with snapshots, and session restore

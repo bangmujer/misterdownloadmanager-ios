@@ -2,6 +2,12 @@
 
 All notable changes to Mister Download Manager are documented here, grouped by version. The release notes published on GitHub are generated from the section for each version, plus the Downloads, Compatibility, and Installation sections added by the release workflow (see [BUILDING.md](BUILDING.md)).
 
+## [1.1.22] - 2026-12-06
+
+### Added
+
+- Backup & Restore (Settings → Backup & Restore): one .tgz file carries the whole app — download history + settings, browser settings, history, reading list, tabs, AI chats, API Tester requests, login metadata, and the Downloads folder (optional, size shown). Passwords, debrid keys, the LAN pairing token, and API Tester secrets travel inside the backup encrypted with a passphrase the user chooses (PBKDF2-HMAC-SHA256, 100k rounds, AES-GCM); the Keychain itself cannot move between bundle ids, so the vault is the bridge, and the passphrase is never stored. Restore reads the file back, asks for the passphrase only when a vault is present, validates the manifest and the gzip CRC, and reloads every store live — no restart. Built so the old app can be deleted after the full rename to MJR Browser (v1.2.0) without losing data. Format is tar.gz (chosen by Ruslim); segments of unfinished downloads are not included, and in-flight downloads restore as paused.
+
 ## [1.1.21] - 2026-12-06
 
 ### Added

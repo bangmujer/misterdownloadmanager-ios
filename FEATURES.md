@@ -113,7 +113,7 @@ Record from the ⋯ menu while browsing; recordings are separated by host.
 
 The Tools tab gathers the tools in one place, with search, sorting, and category filters: Video Grabber, Terabox, Add Torrent (beta), Debrid, Remote Control, API Tester, DevTools, Diagnostic Log, AdBlock & Extensions, Passwords, File Sharing, and Proxy & DNS. Each card opens only its own destination or settings section.
 
-- **Settings** is a searchable hub (Download, Debrid, Proxy & DNS, Appearance & Language, Remote Control, Browser, About), with a version pill, an identity card, and grouped sections.
+- **Settings** is a searchable hub (Download, Debrid, Proxy & DNS, Appearance & Language, Remote Control, Browser, Backup & Restore, About), with a version pill, an identity card, and grouped sections.
 - **Wi-Fi file sharing:** share the Downloads folder over the local network with a QR code, using the same pairing token as Remote Control (401 without it). Foreground only, same Wi-Fi, no resume.
 - **Remote control (LAN):** plain HTTP on trusted Wi-Fi with a pairing token, while the app is in the foreground.
 - **Music & video player:** a Spotify-style music library that follows the app's theme. It lists every downloaded song and video, found by an automatic scan of the Downloads folder (newest first; rescans when a download finishes, on pull-to-refresh, and from the rescan button — no manual importing). Each row shows its own artwork (the file's embedded cover for audio, the first frame for a video). A mini player bar sits above the tab bar; the full now-playing sheet has a seek bar, shuffle, previous, play, next, repeat (off/all/one), and the queue. Audio keeps playing in the background (the app declares the audio background mode). Tapping a video opens it in the native Apple player (system controls, AirPlay, picture-in-picture). A Play button also appears in a completed download's detail view. Playable formats: audio MP3/M4A/AAC/FLAC/WAV, video MP4/MOV/M4V (AV1/VP9/WebM/MKV are not decodable by AVFoundation on iOS).
@@ -121,3 +121,8 @@ The Tools tab gathers the tools in one place, with search, sorting, and category
 - **Privacy:** Enhanced Tracking Protection levels (Off / Standard / Strict), per-site exceptions, HTTPS-Only mode (local/LAN hosts are exempt), incognito tabs. DNS over HTTPS cannot be forced onto WKWebView from inside an app.
 
 Themes are System, Premium Dark, and Premium Light; the browser chrome icons follow the theme instead of staying one fixed colour. The interface language can be switched without restarting (English, Indonesian, Arabic, French, German, Japanese).
+
+## Backup & Restore (stable)
+
+- Settings → Backup & Restore exports the whole app into one .tgz file: download history + settings, browser settings, history, reading list, tabs, AI chats, API Tester requests, login metadata, and optionally the Downloads folder (size shown, `.part` files skipped). Passwords, debrid keys, the LAN pairing token, and API Tester secrets are exported inside the backup encrypted with a user-chosen passphrase (PBKDF2-HMAC-SHA256, 100k rounds, AES-GCM) — the passphrase is never stored, and forgetting it makes the vault half unrecoverable.
+- Restore reads a .tgz back, asks for the passphrase only when the backup has a vault, validates the manifest and the gzip CRC, and reloads every store live (no restart). In-flight downloads restore as paused; unfinished-download segments are not backed up.
