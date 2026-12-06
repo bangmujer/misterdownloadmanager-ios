@@ -53,7 +53,7 @@ Three workflows run on every push to `main` (and on manual dispatch), under a co
 
 - `.github/workflows/build-ipa.yml` — job `build-ipa` on `macos-15`: selects the latest Xcode, installs XcodeGen, generates the project, compile-checks the `MJRBrowserMac` target, archives the `MJRBrowser` scheme, packages the unsigned IPA, uploads the `mjrbrowser-ios-unsigned-ipa` artifact (30 days), and publishes the release.
 - `.github/workflows/build-mac.yml` — jobs `build-mac-arm64` (`macos-15`) and `build-mac-intel` (`macos-15-intel`) archive the `MJRBrowserMac` scheme with `ARCHS` pinned, then job `merge-dmg` downloads both archives, merges the Universal app, packages the DMG, uploads the `mjrbrowser-macos-dmg` artifact (30 days), and publishes the release.
-- `.github/workflows/build-native-mac.yml` — jobs `build-native-arm64` (`macos-15`) and `build-native-intel` (`macos-15-intel`) build the `MJRBrowserNative` scheme (AppKit + CEF), then job `package-dmgs` wraps each arch's app into its own DMG (lzma/ULMO, per-arch: arm64 ~313 MB, Intel ~364 MB) and uploads the two `mjrbrowser-macos-native-*-dmg` artifacts (30 days). Slice 1 is pre-release: the native DMGs are Actions artifacts only and are NOT published to the release yet.
+- `.github/workflows/build-native-mac.yml` — jobs `build-native-arm64` (`macos-15`) and `build-native-intel` (`macos-15-intel`) build the `MJRBrowserNative` scheme (AppKit + CEF), then job `package-dmgs` wraps each arch's app into its own DMG (lzma/ULMO, per-arch: arm64 ~313 MB, Intel ~364 MB) and uploads the two `mjrbrowser-macos-native-*-dmg` artifacts (30 days), and publishes the release (both per-arch DMGs are uploaded to the versioned and `latest` releases).
 
 A run queued for ~15 minutes without a macOS runner is cancelled by GitHub (job conclusion `cancelled`, run conclusion `failure`, no steps); re-trigger it from the Actions page.
 
@@ -61,7 +61,7 @@ A run queued for ~15 minutes without a macOS runner is cancelled by GitHub (job 
 
 Every green push to `main` publishes two releases (never just `latest`):
 
-- `v<version>` (version read from `MARKETING_VERSION` in `project.yml`) — stable, with all artifacts from both workflows and the changelog for that version.
+- `v<version>` (version read from `MARKETING_VERSION` in `project.yml`) — stable, with all artifacts from all three workflows and the changelog for that version.
 - `latest` — prerelease, rolling build from `main`, same artifacts, body pointing at the versioned release.
 
 All published releases are on the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases).
@@ -72,15 +72,15 @@ v1.2.0 publishes automatically when its CI goes green.
 
 ### Release-body template (automatic)
 
-The publish step in both workflows builds the release body the same way every time — no manual editing:
+The publish step in all three workflows builds the release body the same way every time — no manual editing:
 
 1. Create the release if missing (`--generate-notes` for the versioned tag).
-2. Upload the workflow's asset with `--clobber` to both releases.
+2. Upload the workflow's asset(s) with `--clobber` to both releases.
 3. Take the current version's section from `CHANGELOG.md` (the `## [x.y.z]` section) as the What's New / Fixes text. If the section is missing, a fallback line points at the Full Changelog.
-4. Append the standard sections: **Downloads** (both files, both platforms), **Compatibility** (iOS 16.0+, macOS Catalyst), **Installation Notes** (unsigned IPA/DMG, sideloading required), and **Full Changelog** (compare link from the previous version tag, resolved via `gh release list`).
+4. Append the standard sections: **Downloads** (four files: IPA, Universal Catalyst DMG, and the two per-arch native DMGs), **Compatibility** (iOS 16.0+, macOS Catalyst, native macOS 14+), **Installation Notes** (unsigned IPA/DMGs, sideloading required, Tahoe `xattr -cr` for the native app), and **Full Changelog** (compare link from the previous version tag, resolved via `gh release list`).
 5. Write the body with `gh release edit --notes-file` (the flag is `--notes-file`, not `--body-file`).
 
-The `latest` body is the same template with a rolling header line instead of the changelog section. Because both workflows write the identical template, the final body is the same regardless of which workflow finishes last.
+The `latest` body is the same template with a rolling header line instead of the changelog section. Because all three workflows write the identical template, the final body is the same regardless of which workflow finishes last.
 
 ### Release checklist (permanent rule)
 
