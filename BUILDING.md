@@ -4,7 +4,7 @@
 
 - A Mac with Xcode 16 or later (`project.yml` sets `xcodeVersion: "16.0"`).
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (installed via Homebrew).
-- The project is generated from `project.yml` — there is no checked-in `.xcodeproj`. Targets: `MDM` (iOS app, iOS 16.0+), `MDMMac` (Mac Catalyst), `MDMLiveActivity` (Live Activity extension, iOS 16.1), `MDMTests`.
+- The project is generated from `project.yml` — there is no checked-in `.xcodeproj`. Targets: `MDM` (iOS app, iOS 16.0+), `MDMMac` (Mac Catalyst), `MDMNative` (native macOS app, AppKit + CEF, macOS 14.0+), `MDMLiveActivity` (Live Activity extension, iOS 16.1), `MDMTests`.
 - SwiftPM dependencies (resolved by Xcode): ZIPFoundation and YouTubeKit (pinned revision — do not change the pin; the v2.8.0 tag breaks compilation).
 
 ## Local build
@@ -49,10 +49,11 @@ Only the main executable is universalised; the rest of the bundle is taken from 
 
 ## Continuous integration
 
-Two workflows run on every push to `main` (and on manual dispatch), under a concurrency group with `cancel-in-progress: true` — a newer push cancels an older run still queued or in progress:
+Three workflows run on every push to `main` (and on manual dispatch), under a concurrency group with `cancel-in-progress: true` — a newer push cancels an older run still queued or in progress:
 
 - `.github/workflows/build-ipa.yml` — job `build-ipa` on `macos-15`: selects the latest Xcode, installs XcodeGen, generates the project, compile-checks the `MDMMac` target, archives the `MDM` scheme, packages the unsigned IPA, uploads the `misterdownloadmanager-ios-unsigned-ipa` artifact (30 days), and publishes the release.
 - `.github/workflows/build-mac.yml` — jobs `build-mac-arm64` (`macos-15`) and `build-mac-intel` (`macos-15-intel`) archive the `MDMMac` scheme with `ARCHS` pinned, then job `merge-dmg` downloads both archives, merges the Universal app, packages the DMG, uploads the `misterdownloadmanager-macos-dmg` artifact (30 days), and publishes the release.
+- `.github/workflows/build-native-mac.yml` — jobs `build-native-arm64` (`macos-15`) and `build-native-intel` (`macos-15-intel`) build the `MDMNative` scheme (AppKit + CEF), then job `package-dmgs` wraps each arch's app into its own DMG (lzma/ULMO, per-arch: arm64 ~313 MB, Intel ~364 MB) and uploads the two `misterdownloadmanager-macos-native-*-dmg` artifacts (30 days). Slice 1 is pre-release: the native DMGs are Actions artifacts only and are NOT published to the release yet.
 
 A run queued for ~15 minutes without a macOS runner is cancelled by GitHub (job conclusion `cancelled`, run conclusion `failure`, no steps); re-trigger it from the Actions page.
 

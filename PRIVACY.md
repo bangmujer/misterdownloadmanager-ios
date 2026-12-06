@@ -4,6 +4,10 @@
 
 Downloads, browsing history, bookmarks, saved logins, and settings stay on the device. There is no account, no analytics, no telemetry, and no tracking. The app contains no analytics SDK; its only third-party packages are ZIPFoundation and YouTubeKit.
 
+## Backups
+
+A backup file (Settings → Backup & Restore) contains your data — download history, browser state, AI chats, login metadata, and optionally your downloaded files. The whole file is encrypted with a passphrase only you choose (chunked AES-GCM); the passphrase is never stored on the device, never sent anywhere, and cannot be recovered. Whoever holds the file still needs the passphrase to open it. Keep the file somewhere only you can reach, the same as any copy of your data.
+
 ## Keychain
 
 Secrets are stored only in the iOS Keychain (service `com.bangmujer.misterdownloadmanager.secrets`), never in settings files:

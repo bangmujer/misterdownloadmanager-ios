@@ -33,7 +33,7 @@ It is a separate Swift implementation of the ideas behind [anefzaoui/misterdownl
 
 ### Backup & Restore
 
-- Export the whole app into one `.tgz` file (Settings → Backup & Restore): downloads, browser state, AI chats, and login metadata, plus the Downloads folder (optional). Passwords, debrid keys, and API secrets travel encrypted with a passphrase you choose (PBKDF2 + AES-GCM) — restore on a fresh install asks for it and reloads everything live
+- Export the whole app into one `.tgz` file (Settings → Backup & Restore): downloads, browser state, AI chats, and login metadata, plus the Downloads folder (optional). The whole file is encrypted with a passphrase you choose (chunked AES-GCM, PBKDF2) — without it the backup cannot be opened at all, and restore always asks for it. Passwords, debrid keys, and API secrets travel in a second passphrase-sealed vault inside the backup
 
 ### Advanced Browser
 
@@ -107,7 +107,7 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
   curl -L -o MisterDownloadManager.dmg https://github.com/bangmujer/mjr-browser/releases/download/latest/MisterDownloadManager.dmg
   ```
 
-- **macOS Native (Chromium / CEF)** — **Pre-release:** a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. v1.1.21 built the first DMGs, one per architecture (~450 MB each) — get yours from the [native workflow runs](https://github.com/bangmujer/mjr-browser/actions/workflows/build-native-mac.yml) (artifact `misterdownloadmanager-macos-native-arm64-dmg` for Apple Silicon or `misterdownloadmanager-macos-native-intel-dmg` for Intel, unzip it first). Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"Mister Download Manager Native.app"` once (unsigned — Tahoe needs the quarantine cleared). It is not on the [releases page](https://github.com/bangmujer/mjr-browser/releases) yet — release publishing comes with the native release step.
+- **macOS Native (Chromium / CEF)** — **Pre-release:** a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. v1.1.21 built the first DMGs, one per architecture (arm64 313 MB, Intel 364 MB) — get yours from the [native workflow runs](https://github.com/bangmujer/mjr-browser/actions/workflows/build-native-mac.yml) (artifact `misterdownloadmanager-macos-native-arm64-dmg` for Apple Silicon or `misterdownloadmanager-macos-native-intel-dmg` for Intel, unzip it first). Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"Mister Download Manager Native.app"` once (unsigned — Tahoe needs the quarantine cleared). It is not on the [releases page](https://github.com/bangmujer/mjr-browser/releases) yet — release publishing comes with the native release step.
 
 ### Installing on macOS (including Hackintosh)
 

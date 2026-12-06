@@ -1,6 +1,6 @@
 # Features
 
-Detailed reference for Mister Download Manager. Features marked **experimental** or **beta** are implemented but have known limits or are unverified on device; see [LIMITATIONS.md](LIMITATIONS.md) for the full list.
+Detailed reference for MJR Browser. Features marked **experimental** or **beta** are implemented but have known limits or are unverified on device; see [LIMITATIONS.md](LIMITATIONS.md) for the full list.
 
 ## Download Manager (stable)
 
@@ -124,5 +124,5 @@ Themes are System, Premium Dark, and Premium Light; the browser chrome icons fol
 
 ## Backup & Restore (stable)
 
-- Settings → Backup & Restore exports the whole app into one .tgz file: download history + settings, browser settings, history, reading list, tabs, AI chats, API Tester requests, login metadata, and optionally the Downloads folder (size shown, `.part` files skipped). Passwords, debrid keys, the LAN pairing token, and API Tester secrets are exported inside the backup encrypted with a user-chosen passphrase (PBKDF2-HMAC-SHA256, 100k rounds, AES-GCM) — the passphrase is never stored, and forgetting it makes the vault half unrecoverable.
-- Restore reads a .tgz back, asks for the passphrase only when the backup has a vault, validates the manifest and the gzip CRC, and reloads every store live (no restart). In-flight downloads restore as paused; unfinished-download segments are not backed up.
+- Settings → Backup & Restore exports the whole app into one .tgz file: download history + settings, browser settings, history, reading list, tabs, AI chats, API Tester requests, login metadata, and optionally the Downloads folder (size shown, `.part` files skipped). The WHOLE file is encrypted with a user-chosen passphrase (chunked AES-GCM over the gzipped tar, PBKDF2-HMAC-SHA256, 100k rounds) — without the passphrase the backup cannot be opened at all. Passwords, debrid keys, the LAN pairing token, and API Tester secrets travel in a second passphrase-sealed vault inside the backup; the passphrase is never stored anywhere.
+- Restore reads a .tgz back, always asks for the passphrase on encrypted backups, validates the manifest and the gzip CRC, and reloads every store live (no restart). A legacy unencrypted .tgz still restores without a passphrase. In-flight downloads restore as paused; unfinished-download segments are not backed up.
