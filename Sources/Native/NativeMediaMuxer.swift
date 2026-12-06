@@ -69,7 +69,7 @@ enum NativeMediaMuxer {
 
     /// Re-encodes the video track to H.264 (highest quality, source
     /// resolution) and copies the audio into one .mp4.
-    static func transcodeMux(videoFile: URL, audioFile: URL?, outputFile: URL) async throws {
+    @MainActor static func transcodeMux(videoFile: URL, audioFile: URL?, outputFile: URL) async throws {
         let composition = try await composition(videoFile: videoFile, audioFile: audioFile)
         // Only presets the device can actually run for this asset:
         // when AVFoundation cannot decode the input (no VP9/AV1
