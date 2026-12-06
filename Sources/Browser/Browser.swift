@@ -1257,7 +1257,7 @@ struct SavedBrowserSession: Codable {
 
 final class BrowserSession: ObservableObject {
     @Published var tabs: [BrowserTabState] = [BrowserTabState()]
-    @Published var selectedID: UUID
+    @Published var selectedID: UUID = UUID()
     /// Tabs closed with Cmd+W / the x button (v1.1.20, Fase 9): the last
     /// 10 non-incognito tabs with a real URL, so Cmd+Shift+T can reopen
     /// them. Start-page and incognito tabs are never recorded.
