@@ -437,7 +437,7 @@ struct AIAttachment: Equatable, Codable {
     /// yields nil and the caller falls back to the name-and-size note.
     private func zipTextContents() -> String? {
         let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mdm-zip-\(UUID().uuidString).zip")
+            .appendingPathComponent("mjr-zip-\(UUID().uuidString).zip")
         do {
             try data.write(to: tmp)
             defer { try? FileManager.default.removeItem(at: tmp) }
@@ -501,7 +501,7 @@ struct AIAttachment: Equatable, Codable {
     /// written to a temp file for AVFoundation, then deleted.
     static func fromVideoData(fileName: String, mimeType: String, data: Data) async -> AIAttachment {
         let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mdm-video-\(UUID().uuidString).\((fileName as NSString).pathExtension)")
+            .appendingPathComponent("mjr-video-\(UUID().uuidString).\((fileName as NSString).pathExtension)")
         do {
             try data.write(to: tmp)
         } catch {
@@ -577,7 +577,7 @@ struct AIAttachment: Equatable, Codable {
                 ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
               recognizer.isAvailable else { return "" }
         let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mdm-video-audio-\(UUID().uuidString).m4a")
+            .appendingPathComponent("mjr-video-audio-\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: tmp) }
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { return "" }
         session.outputURL = tmp
@@ -699,7 +699,7 @@ final class AIAttachmentPicker: NSObject, PHPickerViewControllerDelegate, UIDocu
                 // The picker's copy is only valid inside this callback,
                 // so copy it to our own temp file first.
                 let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("mdm-pick-\(UUID().uuidString).\(url.pathExtension)")
+                    .appendingPathComponent("mjr-pick-\(UUID().uuidString).\(url.pathExtension)")
                 guard (try? FileManager.default.copyItem(at: url, to: dest)) != nil else { return }
                 let name = url.lastPathComponent
                 DispatchQueue.main.async { pickVideo(dest, name) }

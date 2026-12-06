@@ -4,18 +4,18 @@ import Combine
 /// Brave-style block statistics, measured the only way WKWebView
 /// allows an app to measure them: the page itself reports loads
 /// that failed, and the native side counts the ones whose host is
-/// on MDM's own tracker/ad block lists.
+/// on MJR Browser's own tracker/ad block lists.
 ///
 /// This is NOT a WebKit report. WKContentRuleList has no callback
 /// and no count API — WebKit never tells the app what it blocked
 /// (Brave can show exact counts because it ships its own Rust
-/// filtering engine that counts as it filters; MDM hands compiled
+/// filtering engine that counts as it filters; MJR Browser hands compiled
 /// lists to WebKit and gets nothing back). The numbers here are
 /// real failed loads observed on real pages, labelled "terdeteksi"
 /// (detected), with honest limits:
 /// - Main-frame loads only. Subframe internals are invisible to the
 ///   main frame's script.
-/// - Matching is against MDM's curated host lists (builtin +
+/// - Matching is against MJR Browser's curated host lists (builtin +
 ///   extra + the user's custom filters), NOT against the ~134k
 ///   Ghostery regexes: those are URL-pattern regexes, not hosts,
 ///   and host extraction from them yields junk (verified 2 Dec
@@ -35,15 +35,15 @@ enum BlockStats {
     /// content — it only observes load failures.
     static let script = """
     (function() {
-      if (window.__mdmBlockStatsInstalled) return;
-      window.__mdmBlockStatsInstalled = true;
+      if (window.__mjrBlockStatsInstalled) return;
+      window.__mjrBlockStatsInstalled = true;
       var seen = {};
       function report(raw) {
         var u = raw;
         try { u = new URL(raw, document.baseURI).href; } catch (e) { return; }
         if (seen[u]) return;
         seen[u] = true;
-        try { window.webkit.messageHandlers.mdmBlockStats.postMessage({ url: u, page: location.hostname }); } catch (e2) {}
+        try { window.webkit.messageHandlers.mjrBlockStats.postMessage({ url: u, page: location.hostname }); } catch (e2) {}
       }
       function urlOf(el) {
         var u = '';
@@ -61,25 +61,25 @@ enum BlockStats {
       }, true);
       try {
         var ofetch = window.fetch;
-        if (ofetch && !ofetch.__mdmWrapped) {
+        if (ofetch && !ofetch.__mjrWrapped) {
           var nf = function() {
             var first = arguments[0];
             var u = (typeof first === 'string') ? first : (first && first.url) || '';
             return ofetch.apply(this, arguments).then(function(r) { return r; }, function(err) { if (u) report(u); throw err; });
           };
-          nf.__mdmWrapped = true;
+          nf.__mjrWrapped = true;
           window.fetch = nf;
         }
       } catch (e) {}
       try {
         var oopen = XMLHttpRequest.prototype.open;
         var osend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(m, u) { try { this.__mdmURL = u; } catch (e) {} return oopen.apply(this, arguments); };
+        XMLHttpRequest.prototype.open = function(m, u) { try { this.__mjrURL = u; } catch (e) {} return oopen.apply(this, arguments); };
         XMLHttpRequest.prototype.send = function() {
           var self = this;
           try {
             self.addEventListener('readystatechange', function() {
-              if (self.readyState === 4 && self.status === 0 && self.__mdmURL) report(self.__mdmURL);
+              if (self.readyState === 4 && self.status === 0 && self.__mjrURL) report(self.__mjrURL);
             });
           } catch (e) {}
           return osend.apply(this, arguments);
@@ -93,7 +93,7 @@ enum BlockStats {
         let pathPrefix: String?
     }
 
-    /// Host/path patterns from MDM's always-on block lists. The
+    /// Host/path patterns from MJR Browser's always-on block lists. The
     /// strict-tracker list is deliberately excluded: it only applies
     /// in strict protection mode, so counting it unconditionally
     /// would mislabel unblocked loads as blocked.
@@ -188,7 +188,7 @@ final class BlockStatsStore: ObservableObject {
 
     private var fileURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("mdm-block-stats.json")
+            .appendingPathComponent("mjr-block-stats.json")
     }
 
     init() {

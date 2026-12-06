@@ -64,13 +64,13 @@ struct DevResourceEntry: Decodable, Identifiable {
 
 enum DevToolsBridge {
     /// Installed at document start in every tab. Reports console activity
-    /// and fetch/XHR calls back through the "mdmDevTools" message handler.
+    /// and fetch/XHR calls back through the "mjrDevTools" message handler.
     static let script = """
     (function() {
-      if (window.__mdmDevToolsInstalled) return;
-      window.__mdmDevToolsInstalled = true;
+      if (window.__mjrDevToolsInstalled) return;
+      window.__mjrDevToolsInstalled = true;
       function post(msg) {
-        try { window.webkit.messageHandlers.mdmDevTools.postMessage(msg); } catch (e) {}
+        try { window.webkit.messageHandlers.mjrDevTools.postMessage(msg); } catch (e) {}
       }
       function fmt(a) {
         try {
@@ -140,16 +140,16 @@ enum DevToolsBridge {
       var origSend = XMLHttpRequest.prototype.send;
       var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
       XMLHttpRequest.prototype.setRequestHeader = function(k, v) {
-        try { this.__mdmReqHeaders = this.__mdmReqHeaders || {}; this.__mdmReqHeaders[k] = v; } catch (e) {}
+        try { this.__mjrReqHeaders = this.__mjrReqHeaders || {}; this.__mjrReqHeaders[k] = v; } catch (e) {}
         return origSetHeader.apply(this, arguments);
       };
       XMLHttpRequest.prototype.open = function(method, url) {
-        this.__mdmMethod = method; this.__mdmURL = url;
+        this.__mjrMethod = method; this.__mjrURL = url;
         return origOpen.apply(this, arguments);
       };
       XMLHttpRequest.prototype.send = function(body) {
         var xhr = this, start = performance.now();
-        try { xhr.__mdmReqBody = (typeof body === 'string') ? body.slice(0, 4000) : (body ? '[binary]' : ''); } catch (e) {}
+        try { xhr.__mjrReqBody = (typeof body === 'string') ? body.slice(0, 4000) : (body ? '[binary]' : ''); } catch (e) {}
         function done() {
           var resHeaders = {};
           try {
@@ -163,7 +163,7 @@ enum DevToolsBridge {
           try { resBody = String(xhr.responseText || '').slice(0, 20000); } catch (e3) {}
           var mime = '';
           try { mime = xhr.getResponseHeader('Content-Type') || ''; } catch (e4) {}
-          post({kind: 'network', method: xhr.__mdmMethod || 'GET', url: String(xhr.__mdmURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mdmReqHeaders || {}, reqBody: xhr.__mdmReqBody || '', resHeaders: resHeaders, resBody: resBody, mime: mime});
+          post({kind: 'network', method: xhr.__mjrMethod || 'GET', url: String(xhr.__mjrURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mjrReqHeaders || {}, reqBody: xhr.__mjrReqBody || '', resHeaders: resHeaders, resBody: resBody, mime: mime});
         }
         xhr.addEventListener('load', done);
         xhr.addEventListener('error', done);
@@ -175,25 +175,25 @@ enum DevToolsBridge {
     /// Tap-to-inspect: hovering outlines the element, tapping reports it.
     static let startInspect = """
     (function() {
-      if (window.__mdmInspectOn) return 'already';
-      window.__mdmInspectOn = true;
+      if (window.__mjrInspectOn) return 'already';
+      window.__mjrInspectOn = true;
       var current = null;
       function unoutline(el) {
         if (!el) return;
-        try { el.style.outline = el.__mdmPrevOutline || ''; } catch (e) {}
+        try { el.style.outline = el.__mjrPrevOutline || ''; } catch (e) {}
       }
       function outline(el) {
         try {
-          if (el.__mdmPrevOutline === undefined) el.__mdmPrevOutline = el.style.outline;
+          if (el.__mjrPrevOutline === undefined) el.__mjrPrevOutline = el.style.outline;
           el.style.outline = '2px solid #ff375f';
         } catch (e) {}
       }
-      window.__mdmOver = function(e) {
+      window.__mjrOver = function(e) {
         if (current && current !== e.target) unoutline(current);
         current = e.target;
         outline(current);
       };
-      window.__mdmPick = function(e) {
+      window.__mjrPick = function(e) {
         e.preventDefault();
         e.stopPropagation();
         var el = e.target;
@@ -206,7 +206,7 @@ enum DevToolsBridge {
         var html = '';
         try { html = el.outerHTML.slice(0, 2000); } catch (e4) {}
         try {
-          window.webkit.messageHandlers.mdmDevTools.postMessage({
+          window.webkit.messageHandlers.mjrDevTools.postMessage({
             kind: 'inspect',
             tag: String(el.tagName || '').toLowerCase(),
             id: el.id || '',
@@ -217,25 +217,25 @@ enum DevToolsBridge {
             style: { color: cs.color, background: cs.backgroundColor, fontSize: cs.fontSize, display: cs.display, position: cs.position }
           });
         } catch (e5) {}
-        window.__mdmStopInspect();
+        window.__mjrStopInspect();
       };
-      window.__mdmStopInspect = function() {
-        window.__mdmInspectOn = false;
+      window.__mjrStopInspect = function() {
+        window.__mjrInspectOn = false;
         try {
-          document.removeEventListener('mouseover', window.__mdmOver, true);
-          document.removeEventListener('click', window.__mdmPick, true);
+          document.removeEventListener('mouseover', window.__mjrOver, true);
+          document.removeEventListener('click', window.__mjrPick, true);
         } catch (e) {}
         unoutline(current);
         current = null;
       };
-      document.addEventListener('mouseover', window.__mdmOver, true);
-      document.addEventListener('click', window.__mdmPick, true);
+      document.addEventListener('mouseover', window.__mjrOver, true);
+      document.addEventListener('click', window.__mjrPick, true);
       return 'on';
     })()
     """
 
     static let stopInspect = """
-    (function(){ if (window.__mdmStopInspect) window.__mdmStopInspect(); return 'off'; })()
+    (function(){ if (window.__mjrStopInspect) window.__mjrStopInspect(); return 'off'; })()
     """
 
     static let resourceTiming = """
@@ -448,9 +448,9 @@ struct DevToolsView: View {
             HStack(spacing: 10) {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.mdmAccent)
+                    .foregroundStyle(Color.mjrAccent)
                     .frame(width: 34, height: 34)
-                    .background(Color.mdmAccent.opacity(0.15), in: Circle())
+                    .background(Color.mjrAccent.opacity(0.15), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text("DevTools").font(.headline)
                     Text(session.selectedTab?.host ?? "—").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -460,7 +460,7 @@ struct DevToolsView: View {
                     Image(systemName: "xmark")
                         .font(.body.weight(.semibold))
                         .frame(width: 34, height: 34)
-                        .background(Color.mdmSurfaceMuted, in: Circle())
+                        .background(Color.mjrSurfaceMuted, in: Circle())
                 }
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)

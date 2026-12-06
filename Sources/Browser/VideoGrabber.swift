@@ -1,6 +1,6 @@
 import Foundation
 
-/// Page video / gallery extraction, MDM-style (video button + gallery-dl idea),
+/// Page video / gallery extraction, MJR Browser-style (video button + gallery-dl idea),
 /// reimplemented for iOS without yt-dlp/ffmpeg: direct <video>/mp4/m3u8 links
 /// found in the page HTML, plus <img> gallery links. Sites that hide their
 /// streams behind JS/DRM will not yield a direct link here — that is stated
@@ -29,7 +29,7 @@ enum VideoGrabber {
         var req = URLRequest(url: url)
         req.setValue(settings.userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: req)
-        guard (response as? HTTPURLResponse)?.statusCode ?? 0 < 400 else { throw NSError(domain: "MDMGrabber", code: 0, userInfo: [NSLocalizedDescriptionKey: "Halaman tidak bisa dibuka."]) }
+        guard (response as? HTTPURLResponse)?.statusCode ?? 0 < 400 else { throw NSError(domain: "MJRGrabber", code: 0, userInfo: [NSLocalizedDescriptionKey: "Halaman tidak bisa dibuka."]) }
         return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
     }
 
@@ -99,7 +99,7 @@ enum VideoGrabber {
                     bestURL = URL(string: lines[i + 1].trimmingCharacters(in: .whitespaces), relativeTo: playlistURL)?.absoluteURL
                 }
             }
-            guard let variant = bestURL else { throw NSError(domain: "MDMHLS", code: 0, userInfo: [NSLocalizedDescriptionKey: "Playlist master tidak punya varian."]) }
+            guard let variant = bestURL else { throw NSError(domain: "MJRHLS", code: 0, userInfo: [NSLocalizedDescriptionKey: "Playlist master tidak punya varian."]) }
             text = try await fetchText(variant)
             // Rebase segment URLs against the variant URL below.
             return try await downloadSegments(text: text, base: variant, destination: destination, settings: settings, onProgress: onProgress)
@@ -109,10 +109,10 @@ enum VideoGrabber {
 
     private static func downloadSegments(text: String, base: URL, destination: URL, settings: AppSettings, onProgress: ((Int64, Int64?) -> Void)?) async throws {
         if text.contains("#EXT-X-KEY") {
-            throw NSError(domain: "MDMHLS", code: 0, userInfo: [NSLocalizedDescriptionKey: "Playlist terenkripsi (AES-128) tidak didukung di port iOS ini."])
+            throw NSError(domain: "MJRHLS", code: 0, userInfo: [NSLocalizedDescriptionKey: "Playlist terenkripsi (AES-128) tidak didukung di port iOS ini."])
         }
         let segmentLines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        guard !segmentLines.isEmpty else { throw NSError(domain: "MDMHLS", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tidak ada segmen di playlist."]) }
+        guard !segmentLines.isEmpty else { throw NSError(domain: "MJRHLS", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tidak ada segmen di playlist."]) }
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         var done: Int64 = 0
         for line in segmentLines {

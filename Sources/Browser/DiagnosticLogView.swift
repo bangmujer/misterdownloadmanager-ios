@@ -9,8 +9,8 @@ import SwiftUI
 /// lines in memory so they can be read, copied, and sent from inside
 /// the app. Every log() also print()s, so Xcode/Console workflows
 /// keep working unchanged.
-final class MDMLogStore: ObservableObject {
-    static let shared = MDMLogStore()
+final class MJRLogStore: ObservableObject {
+    static let shared = MJRLogStore()
     @Published private(set) var lines: [String] = []
     private let lock = NSLock()
     private var buffer: [String] = []
@@ -42,27 +42,27 @@ final class MDMLogStore: ObservableObject {
     }
 }
 
-/// Call sites read `MDMLog("[TB] ...")` — one call both prints (device
+/// Call sites read `MJRLog("[TB] ...")` — one call both prints (device
 /// console) and captures (in-app viewer).
-func MDMLog(_ line: String) {
-    MDMLogStore.shared.log(line)
+func MJRLog(_ line: String) {
+    MJRLogStore.shared.log(line)
 }
 
 /// Tools hub → Log Diagnostik: the captured native diagnostic lines,
 /// newest last, selectable and copyable. Open it, tap Hapus, run the
 /// test, come back here, tap Salin, and paste the lines into chat.
 struct DiagnosticLogView: View {
-    @StateObject private var log = MDMLogStore.shared
+    @StateObject private var log = MJRLogStore.shared
     @State private var copied = false
 
     var body: some View {
         VStack(spacing: 0) {
             Text("Baris [TB]/[DL] dari diagnostik aplikasi. Panel DevTools hanya menampilkan console halaman web — log ini tidak muncul di sana.")
                 .font(.caption)
-                .foregroundStyle(Color.mdmMuted)
+                .foregroundStyle(Color.mjrMuted)
                 .padding()
             if log.lines.isEmpty {
-                MDMEmptyState(icon: "list.bullet.rectangle", title: "Belum ada log", message: "Jalankan dulu unduhan Terabox atau YouTube, lalu kembali ke sini.")
+                MJREmptyState(icon: "list.bullet.rectangle", title: "Belum ada log", message: "Jalankan dulu unduhan Terabox atau YouTube, lalu kembali ke sini.")
             } else {
                 List {
                     ForEach(log.lines.indices, id: \.self) { index in
@@ -74,7 +74,7 @@ struct DiagnosticLogView: View {
                 .listStyle(.plain)
             }
         }
-        .background(Color.mdmBackground)
+        .background(Color.mjrBackground)
         .navigationTitle("Log Diagnostik")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -83,7 +83,7 @@ struct DiagnosticLogView: View {
                     Button(copied ? "Tersalin" : "Salin") {
                         UIPasteboard.general.string = log.lines.joined(separator: "\n")
                         copied = true
-                        MDMHaptics.tap()
+                        MJRHaptics.tap()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                     }
                     .disabled(log.lines.isEmpty)

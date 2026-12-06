@@ -985,7 +985,7 @@ enum PostmanCollectionBuilder {
             items.append(["name": e.method + " " + (URL(string: e.baseURL)?.path ?? e.baseURL), "request": req])
         }
         let col: [String: Any] = [
-            "info": ["name": "MDM — " + host, "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"],
+            "info": ["name": "MJR Browser — " + host, "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"],
             "item": items
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: col, options: [.prettyPrinted, .sortedKeys]) else { return "{}" }
@@ -1010,7 +1010,7 @@ enum OpenAPIBuilder {
         }
         let spec: [String: Any] = [
             "openapi": "3.0.0",
-            "info": ["title": "MDM — " + host, "version": "1.0.0"],
+            "info": ["title": "MJR Browser — " + host, "version": "1.0.0"],
             "servers": [["url": "https://" + host]],
             "paths": paths
         ]
@@ -1098,8 +1098,8 @@ enum UserscriptGenerator {
             let method = e.method.isEmpty ? "GET" : e.method.uppercased()
             lines.append("    try {")
             lines.append("      const r" + String(e.id.uuidString.prefix(8)) + " = await fetch(" + jsStr(e.url) + ", { method: '" + method + "'" + (e.reqBody.isEmpty ? "" : ", body: " + jsStr(e.reqBody)) + " });")
-            lines.append("      console.log('[MDM replay] " + method + " " + e.url + " -> ' + r" + String(e.id.uuidString.prefix(8)) + ".status);")
-            lines.append("    } catch (err) { console.log('[MDM replay] gagal: " + e.url + "', err); }")
+            lines.append("      console.log('[MJR replay] " + method + " " + e.url + " -> ' + r" + String(e.id.uuidString.prefix(8)) + ".status);")
+            lines.append("    } catch (err) { console.log('[MJR replay] gagal: " + e.url + "', err); }")
         }
         lines.append("  }")
         lines.append("  replay();")
@@ -1670,7 +1670,7 @@ enum InsomniaBuilder {
             var req: [String: Any] = [
                 "_id": "req_" + String(i),
                 "_type": "request",
-                "parentId": "grp_mdm",
+                "parentId": "grp_mjr",
                 "name": e.method.uppercased() + " " + (URL(string: e.url)?.path ?? e.url),
                 "method": e.method.uppercased(),
                 "url": e.url,
@@ -1686,8 +1686,8 @@ enum InsomniaBuilder {
             "__export_format": 4,
             "__export_date": ISO8601DateFormatter().string(from: Date()),
             "resources": [
-                ["_id": "wrk_mdm", "_type": "workspace", "name": "MDM Forensics — " + host],
-                ["_id": "grp_mdm", "_type": "request_group", "parentId": "wrk_mdm", "name": host]
+                ["_id": "wrk_mjr", "_type": "workspace", "name": "MJR Browser Forensics — " + host],
+                ["_id": "grp_mjr", "_type": "request_group", "parentId": "wrk_mjr", "name": host]
             ] + requests
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) else { return "{}" }

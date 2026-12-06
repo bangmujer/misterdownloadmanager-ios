@@ -16,7 +16,7 @@ import Foundation
 //   (capturing the algorithm, the key material when imported, and the
 //   exact message being signed). It does nothing while recording is off
 //   (a single flag check), so there is no cost on normal browsing.
-// - Events travel through the existing "mdmDevTools" message handler with
+// - Events travel through the existing "mjrDevTools" message handler with
 //   kind "forensic"; DevToolsRouter dispatches them to the session.
 // - The native side analyses each request: it finds tokens (Authorization
 //   header, query params, cookies, JSON bodies), decodes JWTs (alg, exp,
@@ -231,13 +231,13 @@ struct ForensicEvent: Identifiable, Codable {
 // MARK: - Hook script
 
 enum WebForensics {
-    static let recordFlagOn = "window.__mdmForensicsOn = true; if (window.__mdmForensicsWatchCryptoJS) window.__mdmForensicsWatchCryptoJS(); if (window.__mdmForensicsDomSnapshot) window.__mdmForensicsDomSnapshot(); if (window.__mdmForensicsHookEval) window.__mdmForensicsHookEval(); if (window.__mdmForensicsHookRTC) window.__mdmForensicsHookRTC(); if (window.__mdmForensicsHookIDB) window.__mdmForensicsHookIDB(); if (window.__mdmForensicsSwSnapshot) window.__mdmForensicsSwSnapshot(); if (window.__mdmForensicsPerfSnapshot) window.__mdmForensicsPerfSnapshot();"
-    static let recordFlagOff = "window.__mdmForensicsOn = false; if (window.__mdmForensicsUnhookEval) window.__mdmForensicsUnhookEval(); if (window.__mdmForensicsUnhookRTC) window.__mdmForensicsUnhookRTC(); if (window.__mdmForensicsUnhookIDB) window.__mdmForensicsUnhookIDB();"
+    static let recordFlagOn = "window.__mjrForensicsOn = true; if (window.__mjrForensicsWatchCryptoJS) window.__mjrForensicsWatchCryptoJS(); if (window.__mjrForensicsDomSnapshot) window.__mjrForensicsDomSnapshot(); if (window.__mjrForensicsHookEval) window.__mjrForensicsHookEval(); if (window.__mjrForensicsHookRTC) window.__mjrForensicsHookRTC(); if (window.__mjrForensicsHookIDB) window.__mjrForensicsHookIDB(); if (window.__mjrForensicsSwSnapshot) window.__mjrForensicsSwSnapshot(); if (window.__mjrForensicsPerfSnapshot) window.__mjrForensicsPerfSnapshot();"
+    static let recordFlagOff = "window.__mjrForensicsOn = false; if (window.__mjrForensicsUnhookEval) window.__mjrForensicsUnhookEval(); if (window.__mjrForensicsUnhookRTC) window.__mjrForensicsUnhookRTC(); if (window.__mjrForensicsUnhookIDB) window.__mjrForensicsUnhookIDB();"
 
     static let hookScript = """
     (function() {
-      if (window.__mdmForensicsInstalled) return;
-      window.__mdmForensicsInstalled = true;
+      if (window.__mjrForensicsInstalled) return;
+      window.__mjrForensicsInstalled = true;
       var NL = String.fromCharCode(10);
       function videoStateStr() {
         try {
@@ -252,12 +252,12 @@ enum WebForensics {
           return 't=' + (Math.round(t * 10) / 10) + '/' + Math.round(d) + 's ' + (paused ? 'jeda' : 'jalan') + ' ' + w + 'x' + h + ' rs' + rs;
         } catch (e) { return ''; }
       }
-      function mdmShowDrmBanner() {
+      function mjrShowDrmBanner() {
         try {
-          if (window.__mdmDrmBannerShown || !document.body) return;
-          window.__mdmDrmBannerShown = true;
+          if (window.__mjrDrmBannerShown || !document.body) return;
+          window.__mjrDrmBannerShown = true;
           var b = document.createElement('div');
-          b.setAttribute('data-mdm-drm-banner', '1');
+          b.setAttribute('data-mjr-drm-banner', '1');
           b.style.cssText = 'position:fixed;top:8px;right:8px;z-index:2147483647;background:#7c3aed;color:#fff;font:600 12px/1.4 -apple-system,sans-serif;padding:6px 10px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,0.3);max-width:220px;';
           b.textContent = 'DRM terdeteksi — rekaman forensik aktif';
           var x = document.createElement('span');
@@ -273,12 +273,12 @@ enum WebForensics {
           if (msg && msg.type === 'drm') {
             msg.frame = (window === window.top) ? '' : location.href;
             msg.videoState = videoStateStr();
-            if (on()) mdmShowDrmBanner();
+            if (on()) mjrShowDrmBanner();
           }
-          window.webkit.messageHandlers.mdmDevTools.postMessage(msg);
+          window.webkit.messageHandlers.mjrDevTools.postMessage(msg);
         } catch (e) {}
       }
-      function on() { return window.__mdmForensicsOn === true; }
+      function on() { return window.__mjrForensicsOn === true; }
       function stackOf() {
         try {
           var s = new Error().stack || '';
@@ -287,7 +287,7 @@ enum WebForensics {
           for (var i = 0; i < lines.length; i++) {
             var l = lines[i].trim();
             if (!l) continue;
-            if (l.indexOf('mdmForensic') !== -1) continue;
+            if (l.indexOf('mjrForensic') !== -1) continue;
             if (l.indexOf('stackOf') !== -1) continue;
             out.push(l);
             if (out.length >= 4) break;
@@ -329,8 +329,8 @@ enum WebForensics {
         return h;
       }
       // ---- Intercept & breakpoint (v1.0.98): rules come from native as
-      // window.__mdmInterceptRules (array of {id,name,match,mode,action,
-      // value,header,enabled}); __mdmInterceptOn is the master switch.
+      // window.__mjrInterceptRules (array of {id,name,match,mode,action,
+      // value,header,enabled}); __mjrInterceptOn is the master switch.
       // Only fetch/XHR can be intercepted — navigation, images, scripts
       // and WebSocket loads never pass through here.
       var bpSeq = 0;
@@ -338,9 +338,9 @@ enum WebForensics {
       var bpPendingXHR = {};
       function findRule(url, method, kind) {
         try {
-          if (!window.__mdmInterceptOn || !window.__mdmInterceptRules) return null;
-          for (var r = 0; r < window.__mdmInterceptRules.length; r++) {
-            var rule = window.__mdmInterceptRules[r];
+          if (!window.__mjrInterceptOn || !window.__mjrInterceptRules) return null;
+          for (var r = 0; r < window.__mjrInterceptRules.length; r++) {
+            var rule = window.__mjrInterceptRules[r];
             if (!rule.enabled || rule.mode !== kind) continue;
             if (String(url).indexOf(rule.match) !== -1) return rule;
           }
@@ -384,15 +384,15 @@ enum WebForensics {
           return;
         }
         try {
-          if (newUrl) { origOpen.call(p.xhr, p.xhr.__mdmFMethod || 'GET', newUrl); p.xhr.__mdmFURL = newUrl; }
+          if (newUrl) { origOpen.call(p.xhr, p.xhr.__mjrFMethod || 'GET', newUrl); p.xhr.__mjrFURL = newUrl; }
           if (newHeaders) {
-            p.xhr.__mdmFReqHeaders = p.xhr.__mdmFReqHeaders || {};
-            for (var hk in newHeaders) { origSetHeader.call(p.xhr, hk, newHeaders[hk]); p.xhr.__mdmFReqHeaders[hk] = newHeaders[hk]; }
+            p.xhr.__mjrFReqHeaders = p.xhr.__mjrFReqHeaders || {};
+            for (var hk in newHeaders) { origSetHeader.call(p.xhr, hk, newHeaders[hk]); p.xhr.__mjrFReqHeaders[hk] = newHeaders[hk]; }
           }
           origSend.call(p.xhr, (newBody === undefined || newBody === null) ? p.body : newBody);
         } catch (e) {}
       }
-      window.__mdmBreakpointResolve = function(id, action, newUrl, newHeaders, newBody, changedHeaders) {
+      window.__mjrBreakpointResolve = function(id, action, newUrl, newHeaders, newBody, changedHeaders) {
         var p = bpPending[id];
         if (p) {
           delete bpPending[id];
@@ -406,7 +406,7 @@ enum WebForensics {
       // ---- Protobuf summary (v1.0.100, item 3): ringkasan struktur field
       // dari body request biner (challenge lisensi Widevine = SignedMessage
       // protobuf). Hanya ringkasan — nilai mentah panjang tidak ikut.
-      function mdmProtoSummary(buf) {
+      function mjrProtoSummary(buf) {
         try {
           var b = new Uint8Array(buf);
           if (b.length < 4 || b.length > 65536) return '';
@@ -440,7 +440,7 @@ enum WebForensics {
               if (!ok2 || pos + len > b.length) return '';
               var slice = b.slice(pos, pos + len);
               var sub = '';
-              if (len >= 4 && len <= 1024) { sub = mdmProtoSummary(slice.buffer); }
+              if (len >= 4 && len <= 1024) { sub = mjrProtoSummary(slice.buffer); }
               out.push('f' + num + ' bytes ' + len + 'B' + (sub ? ' {' + sub + '}' : (len <= 16 ? ' hex=' + hexOf(slice.buffer) : '')));
               pos += len;
             } else if (wire === 5) {
@@ -458,7 +458,7 @@ enum WebForensics {
           return out.join('; ');
         } catch (e) { return ''; }
       }
-      function mdmDoFetch(origArgs, url, method, headers, body, stk, replaceResp) {
+      function mjrDoFetch(origArgs, url, method, headers, body, stk, replaceResp) {
         var args = origArgs;
         if (!args) {
           var init = { method: method || 'GET' };
@@ -468,7 +468,7 @@ enum WebForensics {
         }
         var dispBody = (typeof body === 'string') ? String(body).slice(0, 4000) : (body ? '[binary]' : '');
         var protoSum = '';
-        try { if (body && typeof body !== 'string') protoSum = mdmProtoSummary(body); } catch (e9) {}
+        try { if (body && typeof body !== 'string') protoSum = mjrProtoSummary(body); } catch (e9) {}
         var start = performance.now();
         return origFetch.apply(window, args).then(function(res) {
           var h = {};
@@ -499,7 +499,7 @@ enum WebForensics {
           throw err;
         });
       }
-      window.fetch = function mdmForensicFetch() {
+      window.fetch = function mjrForensicFetch() {
         if (!on()) return origFetch.apply(this, arguments);
         var url = '', method = 'GET', reqHeaders = {}, reqBody = '', origBody = '';
         try {
@@ -516,7 +516,7 @@ enum WebForensics {
         var bpRule = findRule(url, method, 'breakpoint');
         if (bpRule) {
           return breakpointFetch(bpRule, url, method, reqHeaders, origBody, reqBody, stk).then(function(d) {
-            return mdmDoFetch(null, d.url, method, d.headers, d.body, stk, null);
+            return mjrDoFetch(null, d.url, method, d.headers, d.body, stk, null);
           });
         }
         var iRule = findRule(url, method, 'intercept');
@@ -524,20 +524,20 @@ enum WebForensics {
           var applied = applyInterceptRule(iRule, url, method, reqHeaders, origBody);
           if (applied.blocked) {
             post({kind: 'forensic', type: 'intercept', method: method, url: String(url), status: 403, message: 'Rule ' + iRule.name + ': diblokir', stack: stk});
-            try { return Promise.resolve(new Response('', { status: 403, statusText: 'Blocked by MDM' })); } catch (e8) { return Promise.reject(new Error('Blocked by MDM intercept rule: ' + iRule.name)); }
+            try { return Promise.resolve(new Response('', { status: 403, statusText: 'Blocked by MJR Browser' })); } catch (e8) { return Promise.reject(new Error('Blocked by MJR Browser intercept rule: ' + iRule.name)); }
           }
           if (applied.changed.length) {
             post({kind: 'forensic', type: 'intercept', method: method, url: String(applied.url), status: 0, message: 'Rule ' + iRule.name + ': ' + applied.changed.join(', '), stack: stk});
           }
           var rr = (iRule.action === 'replaceResponse') ? iRule.value : null;
-          return mdmDoFetch(null, applied.url, method, applied.headers, applied.body, stk, rr);
+          return mjrDoFetch(null, applied.url, method, applied.headers, applied.body, stk, rr);
         }
-        return mdmDoFetch(arguments, url, method, reqHeaders, origBody, stk, null);
+        return mjrDoFetch(arguments, url, method, reqHeaders, origBody, stk, null);
       };
       // ---- Ambil kunci AES-128 HLS (v1.0.100, item 7): dipanggil native
       // saat playlist AES-128 terdeteksi. Pakai fetch ASLI (bukan wrapper)
       // supaya tidak double-post; hasilnya dicatat sebagai event DRM.
-      window.__mdmForensicsFetchAESKey = function(uri) {
+      window.__mjrForensicsFetchAESKey = function(uri) {
         try {
           return origFetch(uri, { credentials: 'include' }).then(function(r) {
             return r.arrayBuffer();
@@ -556,14 +556,14 @@ enum WebForensics {
       var origSend = XMLHttpRequest.prototype.send;
       var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
       XMLHttpRequest.prototype.setRequestHeader = function(k, v) {
-        try { this.__mdmFReqHeaders = this.__mdmFReqHeaders || {}; this.__mdmFReqHeaders[k] = v; } catch (e) {}
+        try { this.__mjrFReqHeaders = this.__mjrFReqHeaders || {}; this.__mjrFReqHeaders[k] = v; } catch (e) {}
         return origSetHeader.apply(this, arguments);
       };
       XMLHttpRequest.prototype.open = function(method, url) {
-        this.__mdmFMethod = method; this.__mdmFURL = url;
+        this.__mjrFMethod = method; this.__mjrFURL = url;
         return origOpen.apply(this, arguments);
       };
-      XMLHttpRequest.prototype.send = function mdmForensicSend(body) {
+      XMLHttpRequest.prototype.send = function mjrForensicSend(body) {
         var xhr = this;
         if (!on()) return origSend.apply(this, arguments);
         var stk = stackOf();
@@ -571,7 +571,7 @@ enum WebForensics {
         var reqBody = '';
         try { reqBody = (typeof body === 'string') ? body.slice(0, 4000) : (body ? '[binary]' : ''); } catch (e) {}
         var protoSum = '';
-        try { if (body && typeof body !== 'string') protoSum = mdmProtoSummary(body); } catch (e9) {}
+        try { if (body && typeof body !== 'string') protoSum = mjrProtoSummary(body); } catch (e9) {}
         function done() {
           var resHeaders = {};
           try {
@@ -586,34 +586,34 @@ enum WebForensics {
           var mime = '';
           try { mime = xhr.getResponseHeader('Content-Type') || ''; } catch (e4) {}
           if (!on()) return;
-          post({kind: 'forensic', type: 'request', method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mdmFReqHeaders || {}, reqBody: reqBody, challengeProto: protoSum, resHeaders: resHeaders, resBody: resBody, mime: mime, stack: stk, finalURL: (xhr.responseURL || String(xhr.__mdmFURL || '')), redirected: !!(xhr.responseURL && xhr.responseURL !== String(xhr.__mdmFURL || ''))});
+          post({kind: 'forensic', type: 'request', method: xhr.__mjrFMethod || 'GET', url: String(xhr.__mjrFURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mjrFReqHeaders || {}, reqBody: reqBody, challengeProto: protoSum, resHeaders: resHeaders, resBody: resBody, mime: mime, stack: stk, finalURL: (xhr.responseURL || String(xhr.__mjrFURL || '')), redirected: !!(xhr.responseURL && xhr.responseURL !== String(xhr.__mjrFURL || ''))});
         }
         xhr.addEventListener('load', done);
         xhr.addEventListener('error', done);
-        var xbpRule = findRule(xhr.__mdmFURL || '', xhr.__mdmFMethod || 'GET', 'breakpoint');
+        var xbpRule = findRule(xhr.__mjrFURL || '', xhr.__mjrFMethod || 'GET', 'breakpoint');
         if (xbpRule) {
           var xbpId = 'bp' + (++bpSeq) + '_' + Date.now();
           bpPendingXHR[xbpId] = { xhr: xhr, body: body, start: start, stk: stk };
-          post({kind: 'forensic', type: 'breakpoint', bpId: xbpId, method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), reqHeaders: xhr.__mdmFReqHeaders || {}, reqBody: reqBody, message: xbpRule.name, stack: stk});
+          post({kind: 'forensic', type: 'breakpoint', bpId: xbpId, method: xhr.__mjrFMethod || 'GET', url: String(xhr.__mjrFURL || ''), reqHeaders: xhr.__mjrFReqHeaders || {}, reqBody: reqBody, message: xbpRule.name, stack: stk});
           setTimeout(function() { resolveXHRBreakpoint(xbpId, 'continue', null, null, null); }, 60000);
           return;
         }
-        var xiRule = findRule(xhr.__mdmFURL || '', xhr.__mdmFMethod || 'GET', 'intercept');
+        var xiRule = findRule(xhr.__mjrFURL || '', xhr.__mjrFMethod || 'GET', 'intercept');
         if (xiRule) {
-          var xapplied = applyInterceptRule(xiRule, xhr.__mdmFURL || '', xhr.__mdmFMethod || 'GET', xhr.__mdmFReqHeaders || {}, body);
+          var xapplied = applyInterceptRule(xiRule, xhr.__mjrFURL || '', xhr.__mjrFMethod || 'GET', xhr.__mjrFReqHeaders || {}, body);
           if (xapplied.blocked) {
-            post({kind: 'forensic', type: 'intercept', method: xhr.__mdmFMethod || 'GET', url: String(xhr.__mdmFURL || ''), status: 403, message: 'Rule ' + xiRule.name + ': diblokir', stack: stk});
+            post({kind: 'forensic', type: 'intercept', method: xhr.__mjrFMethod || 'GET', url: String(xhr.__mjrFURL || ''), status: 403, message: 'Rule ' + xiRule.name + ': diblokir', stack: stk});
             try { xhr.dispatchEvent(new Event('error')); } catch (e5) {}
             return;
           }
           if (xapplied.changed.length) {
-            post({kind: 'forensic', type: 'intercept', method: xhr.__mdmFMethod || 'GET', url: String(xapplied.url), status: 0, message: 'Rule ' + xiRule.name + ': ' + xapplied.changed.join(', '), stack: stk});
+            post({kind: 'forensic', type: 'intercept', method: xhr.__mjrFMethod || 'GET', url: String(xapplied.url), status: 0, message: 'Rule ' + xiRule.name + ': ' + xapplied.changed.join(', '), stack: stk});
           }
-          if (xapplied.url !== (xhr.__mdmFURL || '')) {
-            try { origOpen.call(xhr, xhr.__mdmFMethod || 'GET', xapplied.url); xhr.__mdmFURL = xapplied.url; } catch (e6) {}
+          if (xapplied.url !== (xhr.__mjrFURL || '')) {
+            try { origOpen.call(xhr, xhr.__mjrFMethod || 'GET', xapplied.url); xhr.__mjrFURL = xapplied.url; } catch (e6) {}
           }
           if (xapplied.changedHeader) {
-            try { origSetHeader.call(xhr, xapplied.changedHeader.name, xapplied.changedHeader.value); xhr.__mdmFReqHeaders = xapplied.headers; } catch (e7) {}
+            try { origSetHeader.call(xhr, xapplied.changedHeader.name, xapplied.changedHeader.value); xhr.__mjrFReqHeaders = xapplied.headers; } catch (e7) {}
           }
           return origSend.call(xhr, xapplied.body);
         }
@@ -622,10 +622,10 @@ enum WebForensics {
       function hookSubtle() {
         try {
           var subtle = window.crypto && window.crypto.subtle;
-          if (!subtle || subtle.__mdmFHooked) return;
-          subtle.__mdmFHooked = true;
+          if (!subtle || subtle.__mjrFHooked) return;
+          subtle.__mjrFHooked = true;
           var origSign = subtle.sign.bind(subtle);
-          subtle.sign = function mdmForensicSign(algo, key, data) {
+          subtle.sign = function mjrForensicSign(algo, key, data) {
             if (!on()) return origSign.apply(subtle, arguments);
             var stk = stackOf();
             var algoName = '', hashName = '';
@@ -644,7 +644,7 @@ enum WebForensics {
             return p;
           };
           var origImport = subtle.importKey.bind(subtle);
-          subtle.importKey = function mdmForensicImport(format, keyData, algo, extractable, usages) {
+          subtle.importKey = function mjrForensicImport(format, keyData, algo, extractable, usages) {
             var p = origImport.apply(subtle, arguments);
             if (on() && p && p.then) {
               var stk = stackOf();
@@ -664,7 +664,7 @@ enum WebForensics {
             return p;
           };
           var origDigest = subtle.digest.bind(subtle);
-          subtle.digest = function mdmForensicDigest(algo, data) {
+          subtle.digest = function mjrForensicDigest(algo, data) {
             if (!on()) return origDigest.apply(subtle, arguments);
             var stk = stackOf();
             var algoName = '';
@@ -681,15 +681,15 @@ enum WebForensics {
         } catch (e) {}
       }
       hookSubtle();
-      window.__mdmForensicsWatchCryptoJS = function() {
+      window.__mjrForensicsWatchCryptoJS = function() {
         var tries = 0;
         var timer = setInterval(function() {
           tries += 1;
           if (tries > 30) { clearInterval(timer); return; }
           try {
             var CJ = window.CryptoJS;
-            if (!CJ || CJ.__mdmFHooked) return;
-            CJ.__mdmFHooked = true;
+            if (!CJ || CJ.__mjrFHooked) return;
+            CJ.__mjrFHooked = true;
             clearInterval(timer);
             ['HmacSHA1', 'HmacSHA256', 'HmacSHA512', 'HmacMD5'].forEach(function(fnName) {
               if (typeof CJ[fnName] !== 'function') return;
@@ -714,8 +714,8 @@ enum WebForensics {
       function hookWebSocket() {
         try {
           var OrigWS = window.WebSocket;
-          if (!OrigWS || OrigWS.__mdmFHooked) return;
-          OrigWS.__mdmFHooked = true;
+          if (!OrigWS || OrigWS.__mjrFHooked) return;
+          OrigWS.__mjrFHooked = true;
           window.WebSocket = function(url, protocols) {
             var ws = protocols === undefined ? new OrigWS(url) : new OrigWS(url, protocols);
             var wsUrl = String(url);
@@ -766,7 +766,7 @@ enum WebForensics {
           if (res.length) post({kind: 'forensic', type: 'dom', url: location.href, message: res.join(String.fromCharCode(10)), stack: ''});
         } catch (e) {}
       }
-      window.__mdmForensicsDomSnapshot = domSnapshot;
+      window.__mjrForensicsDomSnapshot = domSnapshot;
       function describeNode(n) {
         try {
           var d = n.tagName ? n.tagName.toLowerCase() : '#text';
@@ -819,48 +819,48 @@ enum WebForensics {
       function hookTracking() {
         try {
           var cvs = HTMLCanvasElement.prototype;
-          if (cvs.toDataURL && !cvs.toDataURL.__mdmFHooked) {
+          if (cvs.toDataURL && !cvs.toDataURL.__mjrFHooked) {
             var origToDataURL = cvs.toDataURL;
             cvs.toDataURL = function() { trackApi('canvas.toDataURL'); return origToDataURL.apply(this, arguments); };
-            cvs.toDataURL.__mdmFHooked = true;
+            cvs.toDataURL.__mjrFHooked = true;
           }
-          if (cvs.toBlob && !cvs.toBlob.__mdmFHooked) {
+          if (cvs.toBlob && !cvs.toBlob.__mjrFHooked) {
             var origToBlob = cvs.toBlob;
             cvs.toBlob = function() { trackApi('canvas.toBlob'); return origToBlob.apply(this, arguments); };
-            cvs.toBlob.__mdmFHooked = true;
+            cvs.toBlob.__mjrFHooked = true;
           }
           var ctx2d = CanvasRenderingContext2D.prototype;
-          if (ctx2d && ctx2d.getImageData && !ctx2d.getImageData.__mdmFHooked) {
+          if (ctx2d && ctx2d.getImageData && !ctx2d.getImageData.__mjrFHooked) {
             var origGetImageData = ctx2d.getImageData;
             ctx2d.getImageData = function() { trackApi('canvas.getImageData'); return origGetImageData.apply(this, arguments); };
-            ctx2d.getImageData.__mdmFHooked = true;
+            ctx2d.getImageData.__mjrFHooked = true;
           }
           var glProto = null;
           try { var t = document.createElement('canvas').getContext('webgl'); if (t) glProto = Object.getPrototypeOf(t); } catch (e) {}
-          if (glProto && glProto.getParameter && !glProto.getParameter.__mdmFHooked) {
+          if (glProto && glProto.getParameter && !glProto.getParameter.__mjrFHooked) {
             var origGetParameter = glProto.getParameter;
             glProto.getParameter = function(p) {
               try { if (p === 37445 || p === 37446) trackApi('webgl.getParameter(UNMASKED_' + (p === 37445 ? 'VENDOR' : 'RENDERER') + ')'); } catch (e) {}
               return origGetParameter.apply(this, arguments);
             };
-            glProto.getParameter.__mdmFHooked = true;
+            glProto.getParameter.__mjrFHooked = true;
           }
-          if (navigator.getBattery && !navigator.getBattery.__mdmFHooked) {
+          if (navigator.getBattery && !navigator.getBattery.__mjrFHooked) {
             var origBattery = navigator.getBattery.bind(navigator);
             navigator.getBattery = function() { trackApi('navigator.getBattery'); return origBattery(); };
-            navigator.getBattery.__mdmFHooked = true;
+            navigator.getBattery.__mjrFHooked = true;
           }
-          if (document.fonts && document.fonts.check && !document.fonts.check.__mdmFHooked) {
+          if (document.fonts && document.fonts.check && !document.fonts.check.__mjrFHooked) {
             var origCheck = document.fonts.check.bind(document.fonts);
             document.fonts.check = function() { trackApi('document.fonts.check'); return origCheck.apply(this, arguments); };
-            document.fonts.check.__mdmFHooked = true;
+            document.fonts.check.__mjrFHooked = true;
           }
           try {
             var acProto = window.AudioContext && window.AudioContext.prototype;
-            if (acProto && acProto.createAnalyser && !acProto.createAnalyser.__mdmFHooked) {
+            if (acProto && acProto.createAnalyser && !acProto.createAnalyser.__mjrFHooked) {
               var origAnalyser = acProto.createAnalyser;
               acProto.createAnalyser = function() { trackApi('AudioContext.createAnalyser'); return origAnalyser.apply(this, arguments); };
-              acProto.createAnalyser.__mdmFHooked = true;
+              acProto.createAnalyser.__mjrFHooked = true;
             }
           } catch (e) {}
         } catch (e) {}
@@ -868,7 +868,7 @@ enum WebForensics {
       // ---- sendBeacon + EventSource ----
       function hookBeaconSSE() {
         try {
-          if (navigator.sendBeacon && !navigator.sendBeacon.__mdmFHooked) {
+          if (navigator.sendBeacon && !navigator.sendBeacon.__mjrFHooked) {
             var origBeacon = navigator.sendBeacon.bind(navigator);
             navigator.sendBeacon = function(url, data) {
               if (on()) {
@@ -878,11 +878,11 @@ enum WebForensics {
               }
               return origBeacon(url, data);
             };
-            navigator.sendBeacon.__mdmFHooked = true;
+            navigator.sendBeacon.__mjrFHooked = true;
           }
           var OrigES = window.EventSource;
-          if (OrigES && !OrigES.__mdmFHooked) {
-            OrigES.__mdmFHooked = true;
+          if (OrigES && !OrigES.__mjrFHooked) {
+            OrigES.__mjrFHooked = true;
             window.EventSource = function(url, opts) {
               var es = opts === undefined ? new OrigES(url) : new OrigES(url, opts);
               var esUrl = String(url);
@@ -1034,12 +1034,12 @@ enum WebForensics {
       }
       function hookEME() {
         try {
-          if (window.__mdmFEMEHooked) return;
-          window.__mdmFEMEHooked = true;
+          if (window.__mjrFEMEHooked) return;
+          window.__mjrFEMEHooked = true;
           if (navigator && typeof navigator.requestMediaKeySystemAccess === 'function') {
             var origRMSA = navigator.requestMediaKeySystemAccess.bind(navigator);
             navigator.requestMediaKeySystemAccess = function(ks, cfgs) {
-              if (window.__mdmDRMProbe) { return origRMSA(ks, cfgs); }
+              if (window.__mjrDRMProbe) { return origRMSA(ks, cfgs); }
               var short = drmName(ks);
               var cfg = drmCfgSummary(cfgs);
               var p;
@@ -1055,7 +1055,7 @@ enum WebForensics {
                       var origCMK = access.createMediaKeys.bind(access);
                       access.createMediaKeys = function() {
                         var mp = origCMK();
-                        if (mp && typeof mp.then === 'function') { mp.then(function(mk) { try { mk.__mdmKeySystem = ks; } catch (e2) {} }); }
+                        if (mp && typeof mp.then === 'function') { mp.then(function(mk) { try { mk.__mjrKeySystem = ks; } catch (e2) {} }); }
                         return mp;
                       };
                     }
@@ -1073,10 +1073,10 @@ enum WebForensics {
               MediaKeys.prototype.createSession = function() {
                 var sess = origCreateSession.apply(this, arguments);
                 try {
-                  var ks = this.__mdmKeySystem || '';
+                  var ks = this.__mjrKeySystem || '';
                   drmSessionSeq += 1;
                   var sid = 's' + drmSessionSeq;
-                  try { sess.__mdmKeySystem = ks; sess.__mdmSessionId = sid; } catch (e) {}
+                  try { sess.__mjrKeySystem = ks; sess.__mjrSessionId = sid; } catch (e) {}
                   sess.addEventListener('message', function(ev) {
                     if (!on()) return;
                     var hx = '';
@@ -1102,7 +1102,7 @@ enum WebForensics {
             if (MediaKeys.prototype.getStatusForPolicy) {
               var origGSP = MediaKeys.prototype.getStatusForPolicy;
               MediaKeys.prototype.getStatusForPolicy = function(policy) {
-                var ks = this.__mdmKeySystem || '';
+                var ks = this.__mjrKeySystem || '';
                 var p = origGSP.apply(this, arguments);
                 if (p && typeof p.then === 'function') {
                   p.then(function(status) {
@@ -1118,8 +1118,8 @@ enum WebForensics {
               var origGenReq = MediaKeySession.prototype.generateRequest;
               MediaKeySession.prototype.generateRequest = function(initDataType, initData) {
                 if (on()) {
-                  var ks = this.__mdmKeySystem || '';
-                  var sid = this.__mdmSessionId || '';
+                  var ks = this.__mjrKeySystem || '';
+                  var sid = this.__mjrSessionId || '';
                   var hx = '';
                   try { hx = hexOf(initData).slice(0, 8192); } catch (e) {}
                   var parsed = parseInitData(initDataType, initData);
@@ -1134,8 +1134,8 @@ enum WebForensics {
               var origUpdate = MediaKeySession.prototype.update;
               MediaKeySession.prototype.update = function(response) {
                 if (on()) {
-                  var ks = this.__mdmKeySystem || '';
-                  var sid = this.__mdmSessionId || '';
+                  var ks = this.__mjrKeySystem || '';
+                  var sid = this.__mjrSessionId || '';
                   post({kind: 'forensic', type: 'drm', url: location.href, message: drmName(ks) + ' · update · respons lisensi ' + (response ? response.byteLength : 0) + ' byte diteruskan ke CDM (kunci konten tetap di dalam CDM, tidak terlihat)', key: ks, algo: 'license-response', session: sid, hex: hexOf(response ? response.slice(0, 32) : new ArrayBuffer(0)), stack: stackOf()});
                   if (ks && ks.indexOf('clearkey') !== -1) {
                     try {
@@ -1158,7 +1158,7 @@ enum WebForensics {
             if (HTMLMediaElement.prototype.setMediaKeys) {
               var origSMK = HTMLMediaElement.prototype.setMediaKeys;
               HTMLMediaElement.prototype.setMediaKeys = function(mk) {
-                var ks = (mk && mk.__mdmKeySystem) || '';
+                var ks = (mk && mk.__mjrKeySystem) || '';
                 if (on()) post({kind: 'forensic', type: 'drm', url: location.href, message: 'setMediaKeys' + (ks ? ' · ' + drmName(ks) : '') + ' · video ' + (this.currentSrc || this.src || '(belum ada src)'), key: ks, algo: 'setMediaKeys', stack: stackOf()});
                 return origSMK.apply(this, arguments);
               };
@@ -1191,8 +1191,8 @@ enum WebForensics {
           // Pindai DRM sekali tap (dipanggil dari native, BUKAN saat merekam):
           // daftar semua <video>/<audio> + status MediaKeys-nya, dan probe
           // dukungan 4 sistem DRM di perangkat ini. Probe-nya ditekan
-          // posting-nya lewat __mdmDRMProbe supaya tidak mengotori rekaman.
-          window.__mdmForensicsScanDRM = function() {
+          // posting-nya lewat __mjrDRMProbe supaya tidak mengotori rekaman.
+          window.__mjrForensicsScanDRM = function() {
             return (async function() {
               var videos = [];
               try {
@@ -1200,7 +1200,7 @@ enum WebForensics {
                 for (var i = 0; i < els.length; i++) {
                   var el = els[i];
                   var ks = '';
-                  try { if (el.mediaKeys && el.mediaKeys.__mdmKeySystem) ks = el.mediaKeys.__mdmKeySystem; } catch (e) {}
+                  try { if (el.mediaKeys && el.mediaKeys.__mjrKeySystem) ks = el.mediaKeys.__mjrKeySystem; } catch (e) {}
                   videos.push({ src: el.currentSrc || el.src || '', hasMediaKeys: !!(el.mediaKeys), keySystem: ks });
                 }
               } catch (e) {}
@@ -1212,7 +1212,7 @@ enum WebForensics {
                 ['clearkey', 'org.w3.clearkey']
               ];
               try {
-                window.__mdmDRMProbe = true;
+                window.__mjrDRMProbe = true;
                 for (var t = 0; t < tests.length; t++) {
                   var ok = false;
                   try {
@@ -1224,7 +1224,7 @@ enum WebForensics {
                   support[tests[t][0]] = ok;
                 }
               } catch (e3) {}
-              try { window.__mdmDRMProbe = false; } catch (e4) {}
+              try { window.__mjrDRMProbe = false; } catch (e4) {}
               return JSON.stringify({ videos: videos, support: support });
             })();
           };
@@ -1243,7 +1243,7 @@ enum WebForensics {
       // ---- Pindai konfigurasi EME di skrip halaman (v1.0.100, item 10):
       // ketahuan situs pakai DRM bahkan sebelum video diputar. Hanya skrip
       // inline + HTML halaman (skrip eksternal tidak diunduh di sini).
-      window.__mdmForensicsScanEME = function() {
+      window.__mjrForensicsScanEME = function() {
         try {
           var found = [];
           var keys = ['requestMediaKeySystemAccess', 'com.widevine.alpha', 'com.apple.fps', 'com.microsoft.playready', 'org.w3.clearkey', 'createMediaKeys', 'generateRequest', 'setMediaKeys', 'skd://'];
@@ -1277,7 +1277,7 @@ enum WebForensics {
       // renderer WebGL asli, font yang terdeteksi, dan info perangkat.
       // Dipanggil on-demand dari app (bukan otomatis) supaya tidak
       // mengganggu halaman.
-      window.__mdmForensicsFingerprint = function() {
+      window.__mjrForensicsFingerprint = function() {
         try {
           var out = {};
           out.userAgent = navigator.userAgent || '';
@@ -1295,9 +1295,9 @@ enum WebForensics {
             var x = c.getContext('2d');
             x.textBaseline = 'top';
             x.font = '14px Arial';
-            x.fillText('MdmFingerprint123', 2, 2);
+            x.fillText('MjrFingerprint123', 2, 2);
             x.fillStyle = 'rgba(102, 204, 0, 0.7)';
-            x.fillText('MdmFingerprint123', 4, 4);
+            x.fillText('MjrFingerprint123', 4, 4);
             var data = c.toDataURL();
             var h = 5381;
             for (var i = 0; i < data.length; i++) { h = ((h * 33) + data.charCodeAt(i)) >>> 0; }
@@ -1342,8 +1342,8 @@ enum WebForensics {
       };
       function hookEvalWasm() {
         try {
-          if (window.__mdmFEvalHooked) return;
-          window.__mdmFEvalHooked = true;
+          if (window.__mjrFEvalHooked) return;
+          window.__mjrFEvalHooked = true;
           origEvalFn = window.eval;
           window.eval = function(code) {
             if (on()) post({kind: 'forensic', type: 'eval', url: location.href, message: String(code).slice(0, 500), stack: stackOf()});
@@ -1411,8 +1411,8 @@ enum WebForensics {
       }
       function unhookEvalWasm() {
         try {
-          if (!window.__mdmFEvalHooked) return;
-          window.__mdmFEvalHooked = false;
+          if (!window.__mjrFEvalHooked) return;
+          window.__mjrFEvalHooked = false;
           if (origEvalFn) window.eval = origEvalFn;
           if (origFunctionCtor) window.Function = origFunctionCtor;
           if (window.WebAssembly) {
@@ -1429,8 +1429,8 @@ enum WebForensics {
       var origRTCPeerConnection = null;
       function hookWebRTC() {
         try {
-          if (window.__mdmFRtcHooked) return;
-          window.__mdmFRtcHooked = true;
+          if (window.__mjrFRtcHooked) return;
+          window.__mjrFRtcHooked = true;
           var OrigPC = window.RTCPeerConnection;
           if (!OrigPC) return;
           origRTCPeerConnection = OrigPC;
@@ -1467,8 +1467,8 @@ enum WebForensics {
       }
       function unhookWebRTC() {
         try {
-          if (!window.__mdmFRtcHooked) return;
-          window.__mdmFRtcHooked = false;
+          if (!window.__mjrFRtcHooked) return;
+          window.__mjrFRtcHooked = false;
           if (origRTCPeerConnection) window.RTCPeerConnection = origRTCPeerConnection;
         } catch (e) {}
       }
@@ -1477,8 +1477,8 @@ enum WebForensics {
       var origIDBAdd = null, origIDBPut = null;
       function hookIndexedDB() {
         try {
-          if (window.__mdmFIdbHooked) return;
-          window.__mdmFIdbHooked = true;
+          if (window.__mjrFIdbHooked) return;
+          window.__mjrFIdbHooked = true;
           var idb = window.indexedDB;
           if (!idb || !idb.open) return;
           origIDBOpen = idb.open.bind(idb);
@@ -1498,16 +1498,16 @@ enum WebForensics {
           try {
             var proto = window.IDBObjectStore && window.IDBObjectStore.prototype;
             if (proto) {
-              if (proto.add && !proto.add.__mdmFHooked) { origIDBAdd = proto.add; proto.add = function(v, k) { if (on()) { try { post({kind: 'forensic', type: 'idb', url: location.href, message: 'IDB add ke ' + (this.name || '?') + ' key=' + String(k === undefined ? '' : k) + ' val=' + String(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 200), stack: ''}); } catch (e) {} } return origIDBAdd.apply(this, arguments); }; proto.add.__mdmFHooked = true; }
-              if (proto.put && !proto.put.__mdmFHooked) { origIDBPut = proto.put; proto.put = function(v, k) { if (on()) { try { post({kind: 'forensic', type: 'idb', url: location.href, message: 'IDB put ke ' + (this.name || '?') + ' key=' + String(k === undefined ? '' : k) + ' val=' + String(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 200), stack: ''}); } catch (e) {} } return origIDBPut.apply(this, arguments); }; proto.put.__mdmFHooked = true; }
+              if (proto.add && !proto.add.__mjrFHooked) { origIDBAdd = proto.add; proto.add = function(v, k) { if (on()) { try { post({kind: 'forensic', type: 'idb', url: location.href, message: 'IDB add ke ' + (this.name || '?') + ' key=' + String(k === undefined ? '' : k) + ' val=' + String(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 200), stack: ''}); } catch (e) {} } return origIDBAdd.apply(this, arguments); }; proto.add.__mjrFHooked = true; }
+              if (proto.put && !proto.put.__mjrFHooked) { origIDBPut = proto.put; proto.put = function(v, k) { if (on()) { try { post({kind: 'forensic', type: 'idb', url: location.href, message: 'IDB put ke ' + (this.name || '?') + ' key=' + String(k === undefined ? '' : k) + ' val=' + String(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 200), stack: ''}); } catch (e) {} } return origIDBPut.apply(this, arguments); }; proto.put.__mjrFHooked = true; }
             }
           } catch (e3) {}
         } catch (e) {}
       }
       function unhookIndexedDB() {
         try {
-          if (!window.__mdmFIdbHooked) return;
-          window.__mdmFIdbHooked = false;
+          if (!window.__mjrFIdbHooked) return;
+          window.__mjrFIdbHooked = false;
           if (window.indexedDB && origIDBOpen) window.indexedDB.open = origIDBOpen;
           var proto = window.IDBObjectStore && window.IDBObjectStore.prototype;
           if (proto) { if (origIDBAdd) proto.add = origIDBAdd; if (origIDBPut) proto.put = origIDBPut; }
@@ -1547,7 +1547,7 @@ enum WebForensics {
           }
         } catch (e) {}
       }
-      window.__mdmForensicsSwSnapshot = swCacheSnapshot;
+      window.__mjrForensicsSwSnapshot = swCacheSnapshot;
       // ---- Performance / waterfall snapshot (v1.0.99): on demand ----
       function perfSnapshot() {
         try {
@@ -1567,13 +1567,13 @@ enum WebForensics {
           post({kind: 'forensic', type: 'perf', url: location.href, message: JSON.stringify(out).slice(0, 60000), stack: ''});
         } catch (e3) {}
       }
-      window.__mdmForensicsPerfSnapshot = perfSnapshot;
-      window.__mdmForensicsHookEval = hookEvalWasm;
-      window.__mdmForensicsUnhookEval = unhookEvalWasm;
-      window.__mdmForensicsHookRTC = hookWebRTC;
-      window.__mdmForensicsUnhookRTC = unhookWebRTC;
-      window.__mdmForensicsHookIDB = hookIndexedDB;
-      window.__mdmForensicsUnhookIDB = unhookIndexedDB;
+      window.__mjrForensicsPerfSnapshot = perfSnapshot;
+      window.__mjrForensicsHookEval = hookEvalWasm;
+      window.__mjrForensicsUnhookEval = unhookEvalWasm;
+      window.__mjrForensicsHookRTC = hookWebRTC;
+      window.__mjrForensicsUnhookRTC = unhookWebRTC;
+      window.__mjrForensicsHookIDB = hookIndexedDB;
+      window.__mjrForensicsUnhookIDB = unhookIndexedDB;
       hookDom();
       hookTracking();
       hookBeaconSSE();
@@ -1812,7 +1812,7 @@ enum WebForensics {
 
     static func drmPsshURL() -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("mdm-drm-pssh.json")
+            .appendingPathComponent("mjr-drm-pssh.json")
     }
 
     static func loadDrmPssh() -> [String: [String: DrmPsshEntry]] {
@@ -2240,7 +2240,7 @@ extension BrowserSession {
             if !alreadyFetched {
                 let esc = keyURL.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
                 DispatchQueue.main.async {
-                    self.evaluateJS("window.__mdmForensicsFetchAESKey && window.__mdmForensicsFetchAESKey('" + esc + "')", completion: nil)
+                    self.evaluateJS("window.__mjrForensicsFetchAESKey && window.__mjrForensicsFetchAESKey('" + esc + "')", completion: nil)
                 }
             }
         }
@@ -2408,7 +2408,7 @@ extension BrowserSession {
 
     static var interceptRulesFileURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("mdm-intercept-rules.json")
+            .appendingPathComponent("mjr-intercept-rules.json")
     }
 
     func loadInterceptRules() {
@@ -2429,7 +2429,7 @@ extension BrowserSession {
         encoder.outputFormatting = .sortedKeys
         guard let data = try? encoder.encode(interceptRules),
               let json = String(data: data, encoding: .utf8) else { return }
-        let script = "window.__mdmInterceptRules = " + json + "; window.__mdmInterceptOn = " + (interceptEnabled ? "true" : "false") + ";"
+        let script = "window.__mjrInterceptRules = " + json + "; window.__mjrInterceptOn = " + (interceptEnabled ? "true" : "false") + ";"
         evaluateJS(script, completion: nil)
     }
 
@@ -2444,7 +2444,7 @@ extension BrowserSession {
         args.append(changedHeaders ?? NSNull())
         guard let data = try? JSONSerialization.data(withJSONObject: args),
               let json = String(data: data, encoding: .utf8) else { return }
-        evaluateJS("if (window.__mdmBreakpointResolve) window.__mdmBreakpointResolve.apply(null, " + json + ");", completion: nil)
+        evaluateJS("if (window.__mjrBreakpointResolve) window.__mjrBreakpointResolve.apply(null, " + json + ");", completion: nil)
     }
 
     /// Downloads every script the page loads (external + inline) and scans
@@ -2553,12 +2553,12 @@ extension BrowserSession {
         var support: [String: Bool] = [:]
     }
 
-    /// Jalankan `window.__mdmForensicsScanDRM()` di halaman: daftar
+    /// Jalankan `window.__mjrForensicsScanDRM()` di halaman: daftar
     /// <video>/<audio> + probe 4 sistem DRM. Probe-nya ditekan
-    /// posting-nya oleh hook (flag __mdmDRMProbe) supaya tidak
+    /// posting-nya oleh hook (flag __mjrDRMProbe) supaya tidak
     /// mengotori rekaman.
     func scanPageDRM(completion: @escaping (DrmScanResult?) -> Void) {
-        evaluateJS("window.__mdmForensicsScanDRM ? window.__mdmForensicsScanDRM() : '{\"videos\":[],\"support\":{}}'") { result, _ in
+        evaluateJS("window.__mjrForensicsScanDRM ? window.__mjrForensicsScanDRM() : '{\"videos\":[],\"support\":{}}'") { result, _ in
             guard let json = result as? String,
                   let data = json.data(using: .utf8),
                   let parsed = try? JSONDecoder().decode(DrmScanResult.self, from: data) else {
@@ -2588,10 +2588,10 @@ extension BrowserSession {
         var deviceMemory: Double = 0
     }
 
-    /// Jalankan `window.__mdmForensicsFingerprint()` di halaman: hitung
+    /// Jalankan `window.__mjrForensicsFingerprint()` di halaman: hitung
     /// hash canvas, baca renderer WebGL, dan deteksi font yang terpasang.
     func scanFingerprint(completion: @escaping (FingerprintResult?) -> Void) {
-        evaluateJS("window.__mdmForensicsFingerprint ? window.__mdmForensicsFingerprint() : '{}'") { result, _ in
+        evaluateJS("window.__mjrForensicsFingerprint ? window.__mjrForensicsFingerprint() : '{}'") { result, _ in
             guard let json = result as? String,
                   let data = json.data(using: .utf8),
                   let parsed = try? JSONDecoder().decode(FingerprintResult.self, from: data) else {
@@ -2611,11 +2611,11 @@ extension BrowserSession {
         var found: [Finding] = []
     }
 
-    /// Jalankan `window.__mdmForensicsScanEME()` di halaman: cari jejak
+    /// Jalankan `window.__mjrForensicsScanEME()` di halaman: cari jejak
     /// EME (requestMediaKeySystemAccess, keySystem, skd://, ...) di skrip
     /// inline + HTML halaman.
     func scanPageEME(completion: @escaping (EmeScanResult?) -> Void) {
-        evaluateJS("window.__mdmForensicsScanEME ? window.__mdmForensicsScanEME() : '{\"found\":[]}'") { result, _ in
+        evaluateJS("window.__mjrForensicsScanEME ? window.__mjrForensicsScanEME() : '{\"found\":[]}'") { result, _ in
             guard let json = result as? String,
                   let data = json.data(using: .utf8),
                   let parsed = try? JSONDecoder().decode(EmeScanResult.self, from: data) else {
@@ -2674,7 +2674,7 @@ extension BrowserSession {
 
     static func forensicBaselineURL(host: String) -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("mdm-forensic-baseline-" + host.replacingOccurrences(of: ".", with: "-") + ".json")
+            .appendingPathComponent("mjr-forensic-baseline-" + host.replacingOccurrences(of: ".", with: "-") + ".json")
     }
 
     func saveForensicBaseline(host: String) {

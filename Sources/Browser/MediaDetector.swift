@@ -335,7 +335,7 @@ enum MediaDetector {
     /// manifests are useful rows.
     static let liveSnifferScript = """
     (function() {
-      var handler = 'mdmLiveMedia';
+      var handler = 'mjrLiveMedia';
       var seen = {};
       function cleanPlayback(u) {
         var parts = u.split('?');
@@ -718,7 +718,7 @@ enum MediaDetector {
     }
 
     /// Fetches a blob: URL inside the page and streams it back as
-    /// base64 chunks through the mdmMediaBlob message handler. The
+    /// base64 chunks through the mjrMediaBlob message handler. The
     /// URL is escaped for a single-quoted JS string at runtime.
     /// 200 MB cap: a bigger blob aborts instead of exploding memory.
     static func blobFetchScript(url: String, id: String) -> String {
@@ -728,7 +728,7 @@ enum MediaDetector {
         (function() {
           var url = '\(safeURL)';
           var id = '\(safeID)';
-          function post(o) { try { window.webkit.messageHandlers.mdmMediaBlob.postMessage(o); } catch (e) {} }
+          function post(o) { try { window.webkit.messageHandlers.mjrMediaBlob.postMessage(o); } catch (e) {} }
           fetch(url).then(function(r) {
             if (!r.ok) { post({id: id, error: 'HTTP ' + r.status}); return; }
             return r.arrayBuffer().then(function(buf) {
@@ -747,7 +747,7 @@ enum MediaDetector {
               post({id: id, done: true, total: chunks});
             });
           }).catch(function(e) { post({id: id, error: String((e && e.message) || e)}); });
-          return 'mdm-blob-fetch-started';
+          return 'mjr-blob-fetch-started';
         })()
         """
     }

@@ -65,7 +65,7 @@ final class PasswordStore: ObservableObject {
     @Published private(set) var logins: [SavedLogin] = []
 
     private let fileURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("mdm-logins.json")
+        .appendingPathComponent("mjr-logins.json")
 
     init() {
         if let data = try? Data(contentsOf: fileURL),
@@ -124,22 +124,6 @@ final class PasswordStore: ObservableObject {
         logins.removeAll { $0.id == login.id }
         Self.keychainDelete(account: login.id.uuidString)
         persist()
-    }
-
-    /// Re-reads mdm-logins.json (the password values themselves are
-    /// read from the Keychain on demand).
-    func reloadFromDisk() {
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([SavedLogin].self, from: data) {
-            logins = decoded
-        }
-    }
-
-    /// Writes one password value straight to the Keychain (backup
-    /// restore — the metadata file already carries the login's
-    /// original id, so the value must land under that same id).
-    func importPassword(id: UUID, value: String) {
-        Self.keychainSave(account: id.uuidString, value: value)
     }
 
     // MARK: - Host matching
@@ -225,12 +209,12 @@ final class PasswordStore: ObservableObject {
     // MARK: - In-page login scripts
 
     /// Detects a login form on the page and reports submissions to the
-    /// native `mdmLogin` handler. The password VALUE is only included
+    /// native `mjrLogin` handler. The password VALUE is only included
     /// in `submitted` reports (never in `detected`), stays in-process,
     /// and is never logged or sent anywhere.
     static let detectionScript = """
     (function() {
-      if (window.__mdmLoginInstalled) return; window.__mdmLoginInstalled = true;
+      if (window.__mjrLoginInstalled) return; window.__mjrLoginInstalled = true;
       // True visibility: a zero rect (display:none on the field or
       // any ancestor, e.g. the inspection app's login overlay hidden
       // with .hidden{display:none!important} while logged in), or a
@@ -274,11 +258,11 @@ final class PasswordStore: ObservableObject {
       function postSubmitted() {
         var pw = pwField(); if (!pw) return;
         var u = userField(pw);
-        try { window.webkit.messageHandlers.mdmLogin.postMessage({ type: 'submitted', host: location.hostname, username: u ? (u.value || '') : '', password: pw.value || '' }); } catch (e) {}
+        try { window.webkit.messageHandlers.mjrLogin.postMessage({ type: 'submitted', host: location.hostname, username: u ? (u.value || '') : '', password: pw.value || '' }); } catch (e) {}
       }
       function reportDetected() {
         if (!pwField()) return;
-        try { window.webkit.messageHandlers.mdmLogin.postMessage({ type: 'detected', host: location.hostname }); } catch (e) {}
+        try { window.webkit.messageHandlers.mjrLogin.postMessage({ type: 'detected', host: location.hostname }); } catch (e) {}
       }
       if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', reportDetected); } else { reportDetected(); }
       setTimeout(reportDetected, 1500);

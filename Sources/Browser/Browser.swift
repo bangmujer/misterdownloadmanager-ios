@@ -10,7 +10,7 @@ import ZIPFoundation
 //
 // What iOS allows here, and what it does not:
 // - YES: an in-app WKWebView browser with tabs, tab groups, private
-//   (incognito) tabs, download capture into the MDM queue, video/media
+//   (incognito) tabs, download capture into the MJR Browser queue, video/media
 //   finding, and content-rule ad blocking.
 // - YES: built-in + custom URL filters running TOGETHER (both lists are
 //   compiled into one WKContentRuleList; allowlist rules win).
@@ -68,7 +68,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     /// document), and without this guard the prototype hijacks in a
     /// script like Gallery Unlock would install twice.
     var guardedSource: String {
-        "(function(){if(window['__mdmExtInstalled_\(id.uuidString)'])return;window['__mdmExtInstalled_\(id.uuidString)']=true;\n" + source + "\n})();"
+        "(function(){if(window['__mjrExtInstalled_\(id.uuidString)'])return;window['__mjrExtInstalled_\(id.uuidString)']=true;\n" + source + "\n})();"
     }
 
     /// Tampermonkey-style @match glob: scheme/host/path with `*`
@@ -230,11 +230,11 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                 // never loads, while fast gallery picks beat the
                 // re-render and work. Mark the node and re-resolve
                 // the LIVE input at handoff time.
-                var marker = 'mdm' + Date.now() + Math.floor(Math.random() * 100000);
-                try { originalInput.setAttribute('data-mdm-gallery', marker); } catch (eM) {}
+                var marker = 'mjr' + Date.now() + Math.floor(Math.random() * 100000);
+                try { originalInput.setAttribute('data-mjr-gallery', marker); } catch (eM) {}
                 function findLiveInput() {
                     try {
-                        var byMarker = document.querySelector('input[data-mdm-gallery="' + marker + '"]');
+                        var byMarker = document.querySelector('input[data-mjr-gallery="' + marker + '"]');
                         if (byMarker) return byMarker;
                     } catch (eQ) {}
                     if (document.contains(originalInput)) return originalInput;
@@ -277,7 +277,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                                 });
                             } catch (err2) {}
                         }
-                        try { target.removeAttribute('data-mdm-gallery'); } catch (eC) {}
+                        try { target.removeAttribute('data-mjr-gallery'); } catch (eC) {}
 
                         // Teruskan event ke handler Vue/React web aslinya
                         target.dispatchEvent(new Event('change', { bubbles: true }));
@@ -418,7 +418,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
       function hide(found) {
         var node = found.node;
         if (!node || node === document.body || node === document.documentElement) return;
-        if (node.dataset && node.dataset.mdmFeedAd === '1') return;
+        if (node.dataset && node.dataset.mjrFeedAd === '1') return;
         var tag = node.tagName;
         if (tag === 'MAIN' || tag === 'BODY' || tag === 'HTML') return;
         if (node.getAttribute && (node.getAttribute('role') === 'main' || node.getAttribute('role') === 'feed')) return;
@@ -436,13 +436,13 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
           } catch (eQ) {}
         }
         node.style.display = 'none';
-        if (node.dataset) node.dataset.mdmFeedAd = '1';
-        window.__mdmFeedAdsHidden = (window.__mdmFeedAdsHidden || 0) + 1;
+        if (node.dataset) node.dataset.mjrFeedAd = '1';
+        window.__mjrFeedAdsHidden = (window.__mjrFeedAdsHidden || 0) + 1;
       }
 
       function scanRoot(root, rule) {
         if (!root || root.nodeType !== 1) return;
-        if (root.closest && root.closest('[data-mdm-feed-ad="1"]')) return;
+        if (root.closest && root.closest('[data-mjr-feed-ad="1"]')) return;
         var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
         var textNode;
         var checked = 0;
@@ -453,7 +453,7 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
           if (!isLabel(t)) continue;
           var holder = textNode.parentElement;
           if (!holder) continue;
-          if (holder.closest && holder.closest('[data-mdm-feed-ad="1"]')) continue;
+          if (holder.closest && holder.closest('[data-mjr-feed-ad="1"]')) continue;
           var found = findPost(holder, rule);
           if (found) hide(found);
         }
@@ -464,9 +464,9 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
       var pending = [];
       function scheduleScanFor(node) {
         pending.push(node);
-        if (window.__mdmFeedAdTimer) return;
-        window.__mdmFeedAdTimer = setTimeout(function () {
-          window.__mdmFeedAdTimer = 0;
+        if (window.__mjrFeedAdTimer) return;
+        window.__mjrFeedAdTimer = setTimeout(function () {
+          window.__mjrFeedAdTimer = 0;
           var roots = pending;
           pending = [];
           for (var i = 0; i < roots.length; i++) {
@@ -498,9 +498,9 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
               }
             }
           }
-          if (needsScan && !window.__mdmFeedAdTimer) {
-            window.__mdmFeedAdTimer = setTimeout(function () {
-              window.__mdmFeedAdTimer = 0;
+          if (needsScan && !window.__mjrFeedAdTimer) {
+            window.__mjrFeedAdTimer = setTimeout(function () {
+              window.__mjrFeedAdTimer = 0;
               var roots = pending;
               pending = [];
               for (var k = 0; k < roots.length; k++) {
@@ -1122,7 +1122,7 @@ enum AdBlockRules {
                 let group = DispatchGroup()
                 for (i, chunk) in chunks.enumerated() {
                     group.enter()
-                    loadChunk(chunk, identifier: "mdm-ghostery-\(ghosterySnapshot)-\(i)-\(tag)") { list in
+                    loadChunk(chunk, identifier: "mjr-ghostery-\(ghosterySnapshot)-\(i)-\(tag)") { list in
                         lock.lock()
                         if let list { lists[i] = list } else { failed = true }
                         lock.unlock()
@@ -1161,7 +1161,7 @@ enum AdBlockRules {
             let group = DispatchGroup()
             for (i, json) in jsons.enumerated() {
                 group.enter()
-                let identifier = "mdm-ext-\(stableHash(json))"
+                let identifier = "mjr-ext-\(stableHash(json))"
                 store.lookUpContentRuleList(forIdentifier: identifier) { list, _ in
                     if let list {
                         lock.lock(); lists[i] = list; lock.unlock()
@@ -1291,7 +1291,7 @@ final class BrowserSession: ObservableObject {
     /// Top edge of the floating navbar in web-view coordinates,
     /// measured by the browser view alongside the overlap (see
     /// refreshChromeOverlap). Planted into the page as
-    /// window.__mdmPillTop so the lift script's button-clearance
+    /// window.__mjrPillTop so the lift script's button-clearance
     /// math uses the real pill top instead of deriving it from the
     /// overlap (which read ~34pt low: the bottom safe-area inset).
     var pillTopPx: CGFloat = 0
@@ -1365,8 +1365,8 @@ final class BrowserSession: ObservableObject {
     @Published var forensicRecording: Bool = false
     /// Mode "rekam DRM saja" (item 36) — hanya event DRM + request yang
     /// berhubungan dengan DRM yang disimpan; hemat memori di sesi panjang.
-    @Published var forensicDRMOnly: Bool = UserDefaults.standard.bool(forKey: "mdm-forensic-drm-only") {
-        didSet { UserDefaults.standard.set(forensicDRMOnly, forKey: "mdm-forensic-drm-only") }
+    @Published var forensicDRMOnly: Bool = UserDefaults.standard.bool(forKey: "mjr-forensic-drm-only") {
+        didSet { UserDefaults.standard.set(forensicDRMOnly, forKey: "mjr-forensic-drm-only") }
     }
     /// Forensic events, separated per website (keyed by host) — recordings
     /// from different sites never mix. v1.0.97.
@@ -1381,7 +1381,7 @@ final class BrowserSession: ObservableObject {
     var forensicStorageBefore: (String, [String: String], [String: String])?
     @Published var forensicStorageDiff: [String] = []
     /// Intercept & breakpoint rules (v1.0.98) — persisted to
-    /// mdm-intercept-rules.json; pushed to the page via applyInterceptRules().
+    /// mjr-intercept-rules.json; pushed to the page via applyInterceptRules().
     @Published var interceptRules: [InterceptRule] = []
     @Published var interceptEnabled = false
     /// The breakpoint currently waiting for the user's decision (nil when none).
@@ -1389,20 +1389,10 @@ final class BrowserSession: ObservableObject {
 
     init() {
         reloadTabs()
-        // A backup restore reloads the tabs live (no restart).
-        backupObserver = NotificationCenter.default.addObserver(forName: BackupEngine.restoredNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.reloadTabs()
-        }
-    }
-
-    private var backupObserver: NSObjectProtocol?
-
-    deinit {
-        if let token = backupObserver { NotificationCenter.default.removeObserver(token) }
     }
 
     /// Restores the saved tabs (URLs only, private tabs excluded) — run
-    /// at launch and after a backup restore.
+    /// at launch.
     func reloadTabs() {
         // Restore the previous session: open tabs (URLs only, private
         // tabs excluded) survive the app being closed or swiped out of
@@ -1432,7 +1422,7 @@ final class BrowserSession: ObservableObject {
 
     private static var tabsFileURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("mdm-browser-tabs.json")
+            .appendingPathComponent("mjr-browser-tabs.json")
     }
 
     func saveTabs() {
@@ -1751,11 +1741,11 @@ final class BrowserSession: ObservableObject {
         // Plant the value as a plain var FIRST: if the lift script is
         // not installed yet, the guarded setter call below is a
         // no-op and the value would otherwise be lost — the script
-        // reads window.__mdmChromeBottom on every pass, so planting
+        // reads window.__mjrChromeBottom on every pass, so planting
         // it makes any later install pick the measured height up
         // instead of defaulting to 0 and lifting nothing (YouTube
         // report 2 Dec 2026: navbar left behind the pill on 1.0.50).
-        webView.evaluateJavaScript("window.__mdmPillTop = \(pillTopPx); window.__mdmChromeBottom = \(chromeLiftPx); window.__mdmSetChromeBottom && window.__mdmSetChromeBottom(\(chromeLiftPx));", completionHandler: nil)
+        webView.evaluateJavaScript("window.__mjrPillTop = \(pillTopPx); window.__mjrChromeBottom = \(chromeLiftPx); window.__mjrSetChromeBottom && window.__mjrSetChromeBottom(\(chromeLiftPx));", completionHandler: nil)
     }
 
     /// Injects the bottom-bar lift script into a live document (the
@@ -1992,7 +1982,7 @@ final class BrowserSession: ObservableObject {
             forMainFrameOnly: true))
         // Block stats: always present so failed tracker/ad loads are
         // counted on every page; the native side only records loads
-        // matching MDM's tracker/ad host lists, and only while
+        // matching MJR Browser's tracker/ad host lists, and only while
         // AdBlock is on.
         ucc.addUserScript(WKUserScript(
             source: BlockStats.script,
@@ -2299,7 +2289,7 @@ final class BrowserSession: ObservableObject {
     private var blobFetches: [String: BlobFetchState] = [:]
 
     /// One in-flight blob: fetch, chunked from the page through the
-    /// mdmMediaBlob message handler.
+    /// mjrMediaBlob message handler.
     private final class BlobFetchState {
         var chunks: [Int: Data] = [:]
         var expectedTotal = 0
@@ -2404,14 +2394,14 @@ final class BrowserSession: ObservableObject {
         guard let videoID = YouTubeExtraction.videoID(from: baseURL) else {
             let host = (baseURL.host ?? "").lowercased()
             if host.hasSuffix("youtube.com") || host == "youtu.be" {
-                MDMLog("[YT] no videoID host=\(host)")
+                MJRLog("[YT] no videoID host=\(host)")
             }
             return
         }
         let key = "\(tabID.uuidString):\(videoID)"
         guard extractedYouTubeKey != key else { return }
         extractedYouTubeKey = key
-        MDMLog("[YT] extract start videoID=\(videoID)")
+        MJRLog("[YT] extract start videoID=\(videoID)")
         Task {
             let rows = await YouTubeExtraction.formats(for: videoID)
             guard !rows.isEmpty else {
@@ -2419,11 +2409,11 @@ final class BrowserSession: ObservableObject {
                 // cleared so the next scan/rescan retries instead of
                 // skipping this video forever (the .184 sheet showed
                 // generic rows only, with rescan unable to recover).
-                MDMLog("[YT] extract empty videoID=\(videoID) retry-on-next-scan")
+                MJRLog("[YT] extract empty videoID=\(videoID) retry-on-next-scan")
                 DispatchQueue.main.async { [weak self] in self?.extractedYouTubeKey = nil }
                 return
             }
-            MDMLog("[YT] extract rows=\(rows.count) videoID=\(videoID)")
+            MJRLog("[YT] extract rows=\(rows.count) videoID=\(videoID)")
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.selectedID == tabID else { return }
                 for row in rows { self.mergeLiveMedia(row) }
@@ -2492,12 +2482,12 @@ final class BrowserSession: ObservableObject {
         // tells a hung fetch (no error posted) from a rejected one
         // (HTTP status).
         let errText = state.error.map { " error=\(String($0.prefix(120)))" } ?? ""
-        MDMLog("[DL] pagefetch host=\(URL(string: media.url)?.host ?? "-") bytes=\(result?.count ?? -1) errored=\(state.error != nil) ms=\(elapsed)\(errText)")
+        MJRLog("[DL] pagefetch host=\(URL(string: media.url)?.host ?? "-") bytes=\(result?.count ?? -1) errored=\(state.error != nil) ms=\(elapsed)\(errText)")
         return result
     }
 
     /// One chunk (or the done/error marker) of a blob fetch, posted
-    /// from the page through the mdmMediaBlob handler.
+    /// from the page through the mjrMediaBlob handler.
     func onBlobMessage(_ body: [String: Any]) {
         guard let id = body["id"] as? String, let state = blobFetches[id] else { return }
         state.lock.lock()
@@ -2524,7 +2514,7 @@ final class BrowserSession: ObservableObject {
     }
 
     /// One live media report from the page's fetch/XHR hooks
-    /// (mdmLiveMedia handler). Only the selected tab's reports merge
+    /// (mjrLiveMedia handler). Only the selected tab's reports merge
     /// into detectedMedia, mirroring the scans; the media-detection
     /// switch gates both the script and this handler.
     func onLiveMediaMessage(tabID: UUID, body: [String: Any]) {
@@ -2579,8 +2569,8 @@ final class BrowserSession: ObservableObject {
     /// background. Only installed while background playback is enabled.
     static let backgroundPlaybackScript = """
     (function() {
-      if (window.__mdmBgPlayback) return;
-      window.__mdmBgPlayback = true;
+      if (window.__mjrBgPlayback) return;
+      window.__mjrBgPlayback = true;
       try {
         Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
         Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
@@ -2600,7 +2590,7 @@ final class BrowserSession: ObservableObject {
     /// nav ended up behind the address pill. The script watches the DOM
     /// (SPA view switches included) and shifts any bar pinned to the
     /// viewport bottom up by the chrome height Swift sends via
-    /// `__mdmSetChromeBottom`. Bars sized by top+height ignore `bottom`,
+    /// `__mjrSetChromeBottom`. Bars sized by top+height ignore `bottom`,
     /// so those get a translateY nudge instead, preserving any transform
     /// they already had. Full-screen overlays and tall elements are
     /// never touched.
@@ -2614,8 +2604,8 @@ final class BrowserSession: ObservableObject {
     /// SPA route change) rewrites it. Guarded against double-install.
     static let pinchZoomScript = """
     (function () {
-      if (window.__mdmPinchZoomInstalled) return;
-      window.__mdmPinchZoomInstalled = true;
+      if (window.__mjrPinchZoomInstalled) return;
+      window.__mjrPinchZoomInstalled = true;
       function fixViewport() {
         var metas = document.querySelectorAll('meta[name="viewport"]');
         for (var i = 0; i < metas.length; i++) {
@@ -2650,48 +2640,48 @@ final class BrowserSession: ObservableObject {
 
     static let bottomBarLiftScript = """
 (function () {
-  if (window.__mdmLiftInstalled) return;
-  window.__mdmLiftInstalled = true;
-  var ORIG_BOTTOM = 'data-mdm-orig-bottom';
-  var ORIG_TRANSFORM = 'data-mdm-orig-transform';
-  var LIFT_PX = 'data-mdm-lift-px';
-  var DEAD_PX = 'data-mdm-dead-px';
-  var LIFT_KIND_DIALOG = 'data-mdm-lift-dialog';
-  var LIFT_KIND_SHEET = 'data-mdm-lift-sheet';
-  var LIFT_BOTTOM = 'data-mdm-lift-bottom';
-  var RELEASE_VOTES = 'data-mdm-release-votes';
-  var DRAWER_PAD = 'data-mdm-drawer-pad';
-  var DRAWER_PAD_TARGET = 'data-mdm-pad-target';
-  var ORIG_PAD_BOTTOM = 'data-mdm-orig-pad-bottom';
-  var SHEET_STRETCHED = 'data-mdm-sheet';
-  var GLASS_STYLE_ID = 'mdm-glass-dialog';
+  if (window.__mjrLiftInstalled) return;
+  window.__mjrLiftInstalled = true;
+  var ORIG_BOTTOM = 'data-mjr-orig-bottom';
+  var ORIG_TRANSFORM = 'data-mjr-orig-transform';
+  var LIFT_PX = 'data-mjr-lift-px';
+  var DEAD_PX = 'data-mjr-dead-px';
+  var LIFT_KIND_DIALOG = 'data-mjr-lift-dialog';
+  var LIFT_KIND_SHEET = 'data-mjr-lift-sheet';
+  var LIFT_BOTTOM = 'data-mjr-lift-bottom';
+  var RELEASE_VOTES = 'data-mjr-release-votes';
+  var DRAWER_PAD = 'data-mjr-drawer-pad';
+  var DRAWER_PAD_TARGET = 'data-mjr-pad-target';
+  var ORIG_PAD_BOTTOM = 'data-mjr-orig-pad-bottom';
+  var SHEET_STRETCHED = 'data-mjr-sheet';
+  var GLASS_STYLE_ID = 'mjr-glass-dialog';
   var lastScrollAt = 0;
   var lastPostedClearance = null;
   var noBarPosted = false;
   function postLiftGeometry(clearance) {
     try {
-      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mdmLiftGeometry) {
-        window.webkit.messageHandlers.mdmLiftGeometry.postMessage({ clearance: clearance });
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mjrLiftGeometry) {
+        window.webkit.messageHandlers.mjrLiftGeometry.postMessage({ clearance: clearance });
       }
     } catch (e) {}
   }
-  var ORIG_BG = 'data-mdm-orig-bg';
-  var ORIG_SHADOW = 'data-mdm-orig-shadow';
-  var ORIG_GLASS = 'data-mdm-glass';
-  var ORIG_BF = 'data-mdm-orig-bf';
-  var ORIG_WBF = 'data-mdm-orig-wbf';
-  var ORIG_BORDER = 'data-mdm-orig-bordertop';
-  var ORIG_RADIUS = 'data-mdm-orig-radius';
-  var ORIG_LEFT = 'data-mdm-orig-left';
-  var ORIG_RIGHT = 'data-mdm-orig-right';
-  var ORIG_WIDTH = 'data-mdm-orig-width';
+  var ORIG_BG = 'data-mjr-orig-bg';
+  var ORIG_SHADOW = 'data-mjr-orig-shadow';
+  var ORIG_GLASS = 'data-mjr-glass';
+  var ORIG_BF = 'data-mjr-orig-bf';
+  var ORIG_WBF = 'data-mjr-orig-wbf';
+  var ORIG_BORDER = 'data-mjr-orig-bordertop';
+  var ORIG_RADIUS = 'data-mjr-orig-radius';
+  var ORIG_LEFT = 'data-mjr-orig-left';
+  var ORIG_RIGHT = 'data-mjr-orig-right';
+  var ORIG_WIDTH = 'data-mjr-orig-width';
   var lifted = [];
   var paddedDrawers = [];
   var scheduled = false;
   var lastApply = 0;
   var hadBar = false;
   var probe = null;
-  function log(msg) { try { console.log('[MDM lift] ' + msg); } catch (e) {} }
+  function log(msg) { try { console.log('[MJR lift] ' + msg); } catch (e) {} }
   function describe(el) {
     var s = el.tagName ? el.tagName.toLowerCase() : '?';
     if (el.id) s += '#' + el.id;
@@ -2709,7 +2699,7 @@ final class BrowserSession: ObservableObject {
       if (!document.body) return 1;
       if (!probe || !probe.isConnected) {
         probe = document.createElement('div');
-        probe.id = '__mdmZoomProbe';
+        probe.id = '__mjrZoomProbe';
         probe.style.position = 'fixed';
         probe.style.left = '0';
         probe.style.top = '0';
@@ -2842,7 +2832,7 @@ final class BrowserSession: ObservableObject {
   // halaman (dialog Summary run GitHub keangkat 158px). Isi bawahnya
   // diangkat lewat padding seperti drawer (padDrawer), bukan lift.
   // v1.1.12: lembar yang sudah direntangkan ke 92vh tetap dihitung
-  // docked (atribut data-mdm-sheet + batas tinggi naik ke 96% vh).
+  // docked (atribut data-mjr-sheet + batas tinggi naik ke 96% vh).
   function isDockedSheet(el, z) {
     if (!(el instanceof HTMLElement)) return false;
     var cs = window.getComputedStyle(el);
@@ -3003,7 +2993,7 @@ final class BrowserSession: ObservableObject {
   }
   // v1.1.5: panel setinggi layar yang nempel ke atas (drawer navigasi)
   // tidak boleh diangkat (v1.1.3/v1.1.4), TAPI isinya bisa ketutup chrome
-  // bawah MDM: area scroll-nya (DialogOverflowWrapper GitHub, tinggi 729,
+  // bawah MJR Browser: area scroll-nya (DialogOverflowWrapper GitHub, tinggi 729,
   // scrollHeight == clientHeight) tidak bisa di-scroll, jadi repo paling
   // bawah (top 692-724) duduk di belakang chrome (120px) dan tidak bisa
   // diklik. Solusinya bukan geser panelnya, melainkan beri padding-bottom
@@ -3375,7 +3365,7 @@ final class BrowserSession: ObservableObject {
   }
   // Effective lift for a bar/sheet: the bar's visible content ends
   // 24px above the pill top, derived from the REAL pill top planted
-  // by native (window.__mdmPillTop) instead of the overlap-derived
+  // by native (window.__mjrPillTop) instead of the overlap-derived
   // px, which reads ~14px low (the bottom safe-area inset) — the old
   // px+16 formula left only ~2px of margin and label bottoms grazed
   // the pill (v1.0.58 on-device report). The fallback keeps the same
@@ -3383,8 +3373,8 @@ final class BrowserSession: ObservableObject {
   // fresh document.
   function liftEff(px, dead, z) {
     var vh = window.innerHeight;
-    if (typeof window.__mdmPillTop === 'number' && window.__mdmPillTop > 0) {
-      return Math.max(0, (vh - (window.__mdmPillTop / z)) - dead + 24);
+    if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) {
+      return Math.max(0, (vh - (window.__mjrPillTop / z)) - dead + 24);
     }
     return Math.max(0, px + 38 - dead);
   }
@@ -3528,7 +3518,7 @@ final class BrowserSession: ObservableObject {
   }
   function apply() {
     installGlassDialogStyle();
-    var px = window.__mdmChromeBottom || 0;
+    var px = window.__mjrChromeBottom || 0;
     var z = zoom();
     var vh = window.innerHeight;
     // Keep connected, visible bars lifted without re-validating their
@@ -3600,7 +3590,7 @@ final class BrowserSession: ObservableObject {
     hadBar = lifted.length > 0;
     // Report the buttons clearance to native, computed here in the
     // page's own coordinate system: the pill top is planted by
-    // native (window.__mdmPillTop, web-view points, zoom-corrected
+    // native (window.__mjrPillTop, web-view points, zoom-corrected
     // below) — deriving it from the overlap read ~34pt low (the
     // bottom safe-area inset) and floated the buttons too high.
     // The buttons sit 16pt above the highest lifted bar top.
@@ -3609,7 +3599,7 @@ final class BrowserSession: ObservableObject {
     // (>4px) keeps the buttons still while scrolling. The widest
     // clearance wins (highest bar).
     var clearance = null;
-    var pillTop = (typeof window.__mdmPillTop === 'number' && window.__mdmPillTop > 0) ? (window.__mdmPillTop / z) : (vh - px + 20);
+    var pillTop = (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) ? (window.__mjrPillTop / z) : (vh - px + 20);
     for (var m = 0; m < lifted.length; m++) {
       var topEl = lifted[m];
       if (topEl.hasAttribute(LIFT_KIND_DIALOG) || topEl.hasAttribute(LIFT_KIND_SHEET)) continue;
@@ -3647,8 +3637,8 @@ final class BrowserSession: ObservableObject {
     var delay = Math.max(0, 350 - (Date.now() - lastApply));
     setTimeout(function () { scheduled = false; lastApply = Date.now(); apply(); }, delay);
   }
-  window.__mdmSetChromeBottom = function (px) {
-    window.__mdmChromeBottom = px;
+  window.__mjrSetChromeBottom = function (px) {
+    window.__mjrChromeBottom = px;
     // A push means real geometry changed: drop the scroll hold so
     // the next pass re-asserts from the fresh value immediately
     // instead of freezing a stale lift mid-scroll.
@@ -3748,8 +3738,8 @@ final class BrowserSession: ObservableObject {
     /// so the gear stays tappable.
     static let pipButtonScript = """
     (function() {
-      if (window.__mdmPiPButton) return;
-      window.__mdmPiPButton = true;
+      if (window.__mjrPiPButton) return;
+      window.__mjrPiPButton = true;
       var btn = null, btnMode = '';
       function bestVideo() {
         var vids = document.querySelectorAll('video');
@@ -3919,8 +3909,8 @@ final class BrowserSession: ObservableObject {
     /// content is caught too; already-linked text is left alone.
     static let addressDetectorScript = """
     (function() {
-      if (window.__mdmAddrDetect) return;
-      window.__mdmAddrDetect = true;
+      if (window.__mjrAddrDetect) return;
+      window.__mjrAddrDetect = true;
       var ADDR_RE = /\\b(Jl\\.?|Jalan)\\s+[A-ZÀ-ÿ0-9][^<\\n,;]{3,60}/g;
       function scan() {
         if (!document.body) return;
@@ -3933,7 +3923,7 @@ final class BrowserSession: ObservableObject {
           if (!parent) continue;
           var tag = parent.tagName;
           if (tag === 'A' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'BUTTON' || tag === 'SELECT') continue;
-          if (parent.closest && parent.closest('a, .__mdmAddr')) continue;
+          if (parent.closest && parent.closest('a, .__mjrAddr')) continue;
           var text = node.nodeValue || '';
           ADDR_RE.lastIndex = 0;
           var m = ADDR_RE.exec(text);
@@ -3944,7 +3934,7 @@ final class BrowserSession: ObservableObject {
           var link = document.createElement('a');
           link.textContent = match;
           link.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(match);
-          link.className = '__mdmAddr';
+          link.className = '__mjrAddr';
           link.style.cssText = 'text-decoration:underline dotted;';
           rest.parentNode.replaceChild(link, rest);
         }
@@ -3987,7 +3977,7 @@ final class BrowserSession: ObservableObject {
             }.joined(separator: ",")
         return """
         (function() {
-          if (window.__mdmTimerFrozen) return;
+          if (window.__mjrTimerFrozen) return;
           var HOSTS = [\(list)];
           var host = (location.hostname || '').toLowerCase();
           var bare = host.replace(/^www\\./, '');
@@ -3997,7 +3987,7 @@ final class BrowserSession: ObservableObject {
             return bare === h || bare.endsWith('.' + h);
           });
           if (!match) return;
-          window.__mdmTimerFrozen = true;
+          window.__mjrTimerFrozen = true;
           window.setTimeout = function() { return 0; };
           window.setInterval = function() { return 0; };
         })()
@@ -4016,8 +4006,8 @@ final class BrowserSession: ObservableObject {
     /// the page's own click handler is the behaviour there.
     static let redirectBlockScript = """
     (function() {
-      if (window.__mdmNoRedirect) return;
-      window.__mdmNoRedirect = true;
+      if (window.__mjrNoRedirect) return;
+      window.__mjrNoRedirect = true;
       var FILE_EXT = /\\.(zip|rar|7z|apk|ipa|dmg|exe|msi|pkg|iso|torrent|mp4|mkv|mov|mp3|flac|epub)(\\?|#|$)/i;
       function resolve(href) {
         try { return new URL(href, location.href); } catch (e) { return null; }
@@ -4210,8 +4200,8 @@ final class BrowserSession: ObservableObject {
     /// Self-gated on the hostname, so it is a no-op everywhere else.
     static let teraboxAppBypassScript = """
     (function() {
-      if (window.__mdmTeraboxBypass) return;
-      window.__mdmTeraboxBypass = true;
+      if (window.__mjrTeraboxBypass) return;
+      window.__mjrTeraboxBypass = true;
       var host = (location.hostname || '').toLowerCase();
       var isTerabox = host.indexOf('terabox') >= 0 || host.indexOf('mirrobox') >= 0 || host.indexOf('1024tera') >= 0;
       var HMAC_KEY = 'iuuPc64E4Fhn0rTXEzrnbLph0o5qyEEa';
@@ -4265,7 +4255,7 @@ final class BrowserSession: ObservableObject {
         var best = null;
         for (var i = 0; i < els.length; i++) {
           var el = els[i];
-          if (el.querySelector('video[data-mdm-tb="1"]')) return el;
+          if (el.querySelector('video[data-mjr-tb="1"]')) return el;
           if (!hasDuration(textOf(el))) continue;
           if (el.querySelector('video')) continue;
           var w = el.offsetWidth || 0, h = el.offsetHeight || 0;
@@ -4327,7 +4317,7 @@ final class BrowserSession: ObservableObject {
             if (inDialog(be)) continue;
             hideEl(be);
           }
-          var videos = document.querySelectorAll('video:not([data-mdm-tb="1"])');
+          var videos = document.querySelectorAll('video:not([data-mjr-tb="1"])');
           for (var v = 0; v < videos.length; v++) { videos[v].controls = true; }
         } catch (e) {}
       }
@@ -4425,7 +4415,7 @@ final class BrowserSession: ObservableObject {
       }
       function injectVideo(box, url, j, file, qi, ct) {
         var v = document.createElement('video');
-        v.setAttribute('data-mdm-tb', '1');
+        v.setAttribute('data-mjr-tb', '1');
         v.src = url;
         v.controls = true;
         v.playsInline = true;
@@ -4448,7 +4438,7 @@ final class BrowserSession: ObservableObject {
         if (!isTerabox) return;
         if (busy) return;
         if (document.readyState !== 'complete') return;
-        if (document.querySelector('video[data-mdm-tb="1"]')) return;
+        if (document.querySelector('video[data-mjr-tb="1"]')) return;
         var box = findPreviewBox();
         if (!box) return;
         var s = getSurl();
@@ -4503,9 +4493,9 @@ final class BrowserSession: ObservableObject {
         // tampil:none padahal isinya sudah ter-render).
         var eid = (el.id || '').toLowerCase();
         if (eid === 'app' || eid === 'root' || eid === '__next' || eid === '__nuxt' || eid === 'main') return;
-        // v1.1.12: elemen injeksi MDM sendiri (tombol share, video
+        // v1.1.12: elemen injeksi MJR Browser sendiri (tombol share, video
         // injeksi) tidak boleh disembunyikan oleh sweep halaman.
-        if ((el.id || '').indexOf('mdm-') === 0) return;
+        if ((el.id || '').indexOf('mjr-') === 0) return;
         // v1.1.12: anak langsung wadah root aplikasi tidak boleh
         // disembunyikan. Diagnosa HP #2: anak #app (DIV tanpa class)
         // display:none sehingga halaman video Terabox putih padahal
@@ -4604,7 +4594,7 @@ final class BrowserSession: ObservableObject {
             var me = mods[n];
             if (!me.isConnected) continue;
             if (me.style.display === 'none') continue;
-            if (me.querySelector('video[data-mdm-tb="1"]')) continue;
+            if (me.querySelector('video[data-mjr-tb="1"]')) continue;
             var mt = textOf(me);
             var hit = false;
             for (var q = 0; q < MODAL_PHRASES.length; q++) { if (mt.indexOf(MODAL_PHRASES[q]) >= 0) { hit = true; break; } }
@@ -4651,7 +4641,7 @@ final class BrowserSession: ObservableObject {
             if (tag === 'MAIN' || tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') continue;
             var eid = (el.id || '').toLowerCase();
             if (eid === 'app' || eid === 'root' || eid === '__next' || eid === '__nuxt' || eid === 'main') continue;
-            if ((el.id || '').indexOf('mdm-') === 0) continue;
+            if ((el.id || '').indexOf('mjr-') === 0) continue;
             try {
               var par = el.parentElement;
               if (par) { var pid = (par.id || '').toLowerCase(); if (pid === 'app' || pid === 'root' || pid === '__next' || pid === '__nuxt' || pid === 'main') continue; }
@@ -4671,11 +4661,11 @@ final class BrowserSession: ObservableObject {
             var bigSvg = false;
             for (var s = 0; s < svgs.length; s++) { try { if (svgs[s].getBoundingClientRect().height > 50) { bigSvg = true; break; } } catch (eS) {} }
             if (bigSvg) continue;
-            if (el.getAttribute('data-mdm-empty') === '1') {
+            if (el.getAttribute('data-mjr-empty') === '1') {
               el.style.display = 'none';
-              el.removeAttribute('data-mdm-empty');
+              el.removeAttribute('data-mjr-empty');
             } else {
-              el.setAttribute('data-mdm-empty', '1');
+              el.setAttribute('data-mjr-empty', '1');
             }
           }
         } catch (e) {}
@@ -4693,12 +4683,12 @@ final class BrowserSession: ObservableObject {
           for (var i = 0; i < els.length; i++) {
             var el = els[i];
             if (!el.isConnected || el.style.display === 'none') continue;
-            if (el.getAttribute('data-mdm-minh') === '1') continue;
+            if (el.getAttribute('data-mjr-minh') === '1') continue;
             var tag = (el.tagName || '').toUpperCase();
             if (tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') continue;
             var eid = (el.id || '').toLowerCase();
             if (eid === 'app' || eid === 'root' || eid === '__next' || eid === '__nuxt' || eid === 'main') continue;
-            if ((el.id || '').indexOf('mdm-') === 0) continue;
+            if ((el.id || '').indexOf('mjr-') === 0) continue;
             try {
               var par = el.parentElement;
               if (par) { var pid = (par.id || '').toLowerCase(); if (pid === 'app' || pid === 'root' || pid === '__next' || pid === '__nuxt' || pid === 'main') continue; }
@@ -4744,7 +4734,7 @@ final class BrowserSession: ObservableObject {
             if (firstTop - r.top > 120) continue;
             if (r.bottom - lastBottom < 200) continue;
             el.style.minHeight = '0px';
-            el.setAttribute('data-mdm-minh', '1');
+            el.setAttribute('data-mjr-minh', '1');
           }
         } catch (e) {}
       }
@@ -4809,7 +4799,7 @@ final class BrowserSession: ObservableObject {
       function injectGenericVideo(box, urls, idx) {
         if (idx >= urls.length) return;
         var v = document.createElement('video');
-        v.setAttribute('data-mdm-tb', '1');
+        v.setAttribute('data-mjr-tb', '1');
         v.src = urls[idx];
         v.controls = true;
         v.playsInline = true;
@@ -4826,7 +4816,7 @@ final class BrowserSession: ObservableObject {
       function tryInjectGeneric() {
         if (isTerabox) return;
         if (document.readyState !== 'complete') return;
-        if (document.querySelector('video[data-mdm-tb="1"]')) return;
+        if (document.querySelector('video[data-mjr-tb="1"]')) return;
         var box = findGenericPreviewBox();
         if (!box) { genericDone = null; return; }
         if (genericDone === box) return;
@@ -4838,7 +4828,7 @@ final class BrowserSession: ObservableObject {
       // v1.1.12: tombol share ke downloader Terabox. Muncul di halaman
       // share (URL bersurl atau /s/), kanan-atas di bawah pil alamat
       // (bukan bawah, supaya script lift tidak mengangkatnya). Ketuk ->
-      // URL halaman dikirim ke native (mdmTeraboxShare) -> downloader
+      // URL halaman dikirim ke native (mjrTeraboxShare) -> downloader
       // Terabox terbuka dengan link sudah terisi.
       function isSharePage() {
         if (!isTerabox) return false;
@@ -4847,18 +4837,18 @@ final class BrowserSession: ObservableObject {
       }
       function ensureShareButton() {
         try {
-          var btn = document.getElementById('mdm-tb-share');
+          var btn = document.getElementById('mjr-tb-share');
           if (!isSharePage()) { if (btn && btn.parentNode) btn.parentNode.removeChild(btn); return; }
           if (btn) return;
           btn = document.createElement('button');
-          btn.id = 'mdm-tb-share';
+          btn.id = 'mjr-tb-share';
           btn.type = 'button';
           btn.textContent = 'Unduh di MJR Browser';
           btn.style.cssText = 'position:fixed;top:76px;right:12px;z-index:2147483647;padding:10px 14px;border-radius:20px;border:1px solid rgba(255,255,255,0.6);background:rgba(255,255,255,0.85);color:#0b5cff;font-size:14px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,0.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);cursor:pointer;';
           btn.addEventListener('click', function() {
             try {
-              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mdmTeraboxShare) {
-                window.webkit.messageHandlers.mdmTeraboxShare.postMessage({ url: location.href });
+              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mjrTeraboxShare) {
+                window.webkit.messageHandlers.mjrTeraboxShare.postMessage({ url: location.href });
               }
             } catch (e) {}
           });
@@ -4877,7 +4867,7 @@ final class BrowserSession: ObservableObject {
           var head = String(current.file.server_filename || '').substring(0, 24);
           var bodyText = (document.body && document.body.textContent) || '';
           if (head && bodyText.indexOf(head) < 0) {
-            var old = document.querySelector('video[data-mdm-tb="1"]');
+            var old = document.querySelector('video[data-mjr-tb="1"]');
             if (old && old.parentNode) old.parentNode.removeChild(old);
             current = null;
           }
@@ -4911,13 +4901,13 @@ final class BrowserSession: ObservableObject {
     /// instead of touching it once and never again.
     static let googleAIOverviewScript = """
     (function() {
-      if (window.__mdmGoogleAiFix) return;
-      window.__mdmGoogleAiFix = true;
+      if (window.__mjrGoogleAiFix) return;
+      window.__mjrGoogleAiFix = true;
       var host = (location.hostname || '').toLowerCase();
       var g = host.indexOf('google.');
       if (g < 0) return;
       if (g !== 0 && host.charAt(g - 1) !== '.') return;
-      var MARK = 'data-mdm-ai-tidy';
+      var MARK = 'data-mjr-ai-tidy';
       var LABELS = ['Tampilkan lainnya', 'Show more', 'Tampilkan lebih banyak', 'Lihat lainnya', 'Show less', 'Tampilkan lebih sedikit'];
       var savedCard = null;
       var savedPill = null;
@@ -5029,8 +5019,8 @@ final class BrowserSession: ObservableObject {
 
     static let adOverlayRemoverScript = """
     (function() {
-      if (window.__mdmAdRemover) return;
-      window.__mdmAdRemover = true;
+      if (window.__mjrAdRemover) return;
+      window.__mjrAdRemover = true;
       try {
         if (!window.adsbygoogle) window.adsbygoogle = [];
         window.adsbygoogle.push = function() {};
@@ -5041,12 +5031,12 @@ final class BrowserSession: ObservableObject {
         // to an ad host. The stub drops ad-host opens and delegates
         // everything else to the real window.open, so legit popups
         // (OAuth, help windows) keep working.
-        var _mdmOpen = window.open;
+        var _mjrOpen = window.open;
         window.open = function(url) {
           try {
             if (AD_SRC.test(String(url || ''))) return null;
           } catch (e2) {}
-          return _mdmOpen.apply(window, arguments);
+          return _mjrOpen.apply(window, arguments);
         };
       } catch (e) {}
       var AD_SRC = /(doubleclick|googlesyndication|googleadservices|adservice\\.google|googletagservices|pagead|adsbygoogle|adsterra|monetag|propellerads|popads|exoclick|adcash)/i;
@@ -5322,15 +5312,15 @@ final class BrowserSession: ObservableObject {
     }
 
     /// Collects the page's text nodes for on-device Apple translation:
-    /// stores the nodes, installs `window.__mdmApplyTranslations(list)`,
+    /// stores the nodes, installs `window.__mjrApplyTranslations(list)`,
     /// and returns the texts as a JSON array. Reloading the tab
     /// restores the original page. No server, no branding.
     static func appleTranslateCollectScript() -> String {
         """
         (function() {
-          if (window.__mdmTranslateOn) return 'already';
+          if (window.__mjrTranslateOn) return 'already';
           if (!document.body) return '[]';
-          window.__mdmTranslateOn = true;
+          window.__mjrTranslateOn = true;
           var skip = {SCRIPT:1, STYLE:1, NOSCRIPT:1, TEXTAREA:1, OPTION:1, SELECT:1, INPUT:1, IFRAME:1};
           var nodes = [];
           var texts = [];
@@ -5345,8 +5335,8 @@ final class BrowserSession: ObservableObject {
             nodes.push(n);
             texts.push(t);
           }
-          window.__mdmTranslateNodes = nodes;
-          window.__mdmApplyTranslations = function(list) {
+          window.__mjrTranslateNodes = nodes;
+          window.__mjrApplyTranslations = function(list) {
             var done = 0;
             for (var i = 0; i < list.length && i < nodes.length; i++) {
               if (list[i]) { nodes[i].nodeValue = list[i]; done++; }
@@ -5479,9 +5469,9 @@ struct BrowserWebView: UIViewRepresentable {
         }
         let isIncognito = session.tabs.first(where: { $0.id == tabID })?.isIncognito ?? false
         let config = WKWebViewConfiguration()
-        // Imported WebExtension resources (mdmext://<extId>/<path>).
+        // Imported WebExtension resources (mjrext://<extId>/<path>).
         // Registered once per configuration, before the web view exists.
-        config.setURLSchemeHandler(MDMExtensionResourceHandler.shared, forURLScheme: "mdmext")
+        config.setURLSchemeHandler(MJRExtensionResourceHandler.shared, forURLScheme: "mjrext")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsPictureInPictureMediaPlayback = settings.pictureInPicture
@@ -5504,23 +5494,23 @@ struct BrowserWebView: UIViewRepresentable {
         }
         // DevTools bridge: message handler + document-start script, added
         // before the first load so early console/network activity is seen.
-        config.userContentController.add(context.coordinator, name: "mdmDevTools")
+        config.userContentController.add(context.coordinator, name: "mjrDevTools")
         // Blob media chunks for the automatic media detector.
-        config.userContentController.add(context.coordinator, name: "mdmMediaBlob")
+        config.userContentController.add(context.coordinator, name: "mjrMediaBlob")
         // Live media reports from the page's own fetch/XHR hooks.
-        config.userContentController.add(context.coordinator, name: "mdmLiveMedia")
+        config.userContentController.add(context.coordinator, name: "mjrLiveMedia")
         // Login capture: handler + document-end script, added before the
         // first load so login forms are seen (configureContent re-adds
         // the script after every navigation).
-        config.userContentController.add(context.coordinator, name: "mdmLogin")
+        config.userContentController.add(context.coordinator, name: "mjrLogin")
         // Lift geometry: the lift script reports the highest lifted
         // bar edge so the floating buttons hug the web navbar.
-        config.userContentController.add(context.coordinator, name: "mdmLiftGeometry")
+        config.userContentController.add(context.coordinator, name: "mjrLiftGeometry")
         // Block stats: failed tracker/ad loads reported by the page.
-        config.userContentController.add(context.coordinator, name: "mdmBlockStats")
+        config.userContentController.add(context.coordinator, name: "mjrBlockStats")
         // Terabox share: the in-page share button posts the share URL so
         // the native Terabox downloader opens prefilled.
-        config.userContentController.add(context.coordinator, name: "mdmTeraboxShare")
+        config.userContentController.add(context.coordinator, name: "mjrTeraboxShare")
         config.userContentController.addUserScript(WKUserScript(
             source: PasswordStore.detectionScript,
             injectionTime: .atDocumentEnd,
@@ -5754,7 +5744,7 @@ struct BrowserWebView: UIViewRepresentable {
             return false
         }
 
-        // Download capture: attachment responses and non-web files go to the MDM queue.
+        // Download capture: attachment responses and non-web files go to the MJR Browser queue.
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
             let downloadExts = ["zip", "rar", "7z", "apk", "ipa", "dmg", "exe", "msi", "pkg", "iso", "torrent", "mp4", "mkv", "mov", "mp3", "flac", "epub"]
@@ -5787,7 +5777,7 @@ struct BrowserWebView: UIViewRepresentable {
             }
             // Servers that hide the filename (e.g. /download?id=123) but serve
             // a binary payload: treat octet-stream and archive/executable
-            // payloads as downloads too, so they land in the MDM queue
+            // payloads as downloads too, so they land in the MJR Browser queue
             // automatically instead of opening a blank page.
             let downloadMimes = ["application/octet-stream", "application/zip",
                 "application/x-rar-compressed", "application/x-7z-compressed",
@@ -6055,39 +6045,39 @@ struct BrowserWebView: UIViewRepresentable {
         // Login-form bridge messages (save prompts, autofill offers).
         // Private tabs never save or fill logins.
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            if message.name == "mdmMediaBlob" {
+            if message.name == "mjrMediaBlob" {
                 guard let body = message.body as? [String: Any] else { return }
                 session.onBlobMessage(body)
                 return
             }
-            if message.name == "mdmBlockStats" {
+            if message.name == "mjrBlockStats" {
                 guard let body = message.body as? [String: Any] else { return }
                 session.onBlockStatsMessage?(tabID, body)
                 return
             }
-            if message.name == "mdmLogin" {
+            if message.name == "mjrLogin" {
                 guard let body = message.body as? [String: Any] else { return }
                 if session.tabs.first(where: { $0.id == tabID })?.isIncognito == true { return }
                 session.onLoginMessage?(tabID, body)
                 return
             }
-            if message.name == "mdmLiftGeometry" {
+            if message.name == "mjrLiftGeometry" {
                 guard let body = message.body as? [String: Any] else { return }
                 Task { @MainActor in session.onLiftGeometryMessage(tabID: tabID, body: body) }
                 return
             }
-            if message.name == "mdmLiveMedia" {
+            if message.name == "mjrLiveMedia" {
                 guard let body = message.body as? [String: Any] else { return }
                 session.onLiveMediaMessage(tabID: tabID, body: body)
                 return
             }
-            if message.name == "mdmTeraboxShare" {
+            if message.name == "mjrTeraboxShare" {
                 guard let body = message.body as? [String: Any],
                       let url = body["url"] as? String, !url.isEmpty else { return }
                 Task { @MainActor in session.onTeraboxShare?(url) }
                 return
             }
-            guard message.name == "mdmDevTools",
+            guard message.name == "mjrDevTools",
                   let body = message.body as? [String: Any] else { return }
             session.onDevToolsMessage?(tabID, body)
         }
@@ -6678,7 +6668,7 @@ struct BrowserView: View {
                 Image(systemName: systemImage)
                     .font(.body.weight(.semibold))
                     .frame(width: 44, height: 32)
-                    .background(Color.mdmSurfaceMuted, in: RoundedRectangle(cornerRadius: 8))
+                    .background(Color.mjrSurfaceMuted, in: RoundedRectangle(cornerRadius: 8))
                 Text(title)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -6964,7 +6954,7 @@ struct BrowserView: View {
         // from its view controller fails silently, so wait until it is
         // gone and resolve the top controller then.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            guard let top = self.mdmTopViewController() else { return }
+            guard let top = self.mjrTopViewController() else { return }
             let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             if let popover = activity.popoverPresentationController,
                let window = UIApplication.shared.connectedScenes
@@ -6979,7 +6969,7 @@ struct BrowserView: View {
         }
     }
 
-    private func mdmTopViewController() -> UIViewController? {
+    private func mjrTopViewController() -> UIViewController? {
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               var top = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return nil }
         while let presented = top.presentedViewController { top = presented }
@@ -7278,7 +7268,7 @@ struct BrowserView: View {
             }
         }
         .onAppear { configureSession(geo: geo) }
-        .onReceive(NotificationCenter.default.publisher(for: .mdmToggleSidebar)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .mjrToggleSidebar)) { _ in
             withAnimation(.easeInOut(duration: 0.25)) { macSidebarVisible.toggle() }
         }
         .onChange(of: store.pendingBrowserURL) { pending in
@@ -7927,8 +7917,8 @@ struct BrowserView: View {
                 }
             }
         }
-        .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mdmBorder, lineWidth: 1))
+        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
         .padding(.horizontal, 12)
     }
@@ -8109,7 +8099,7 @@ struct BrowserView: View {
             let translated = try await BrowserSession.PageTranslator().translate(texts: texts, to: target)
             guard let payload = try? JSONSerialization.data(withJSONObject: translated, options: []),
                   let payloadString = String(data: payload, encoding: .utf8) else { return }
-            session.evaluateJS("window.__mdmApplyTranslations && window.__mdmApplyTranslations(\(payloadString))") { _, _ in
+            session.evaluateJS("window.__mjrApplyTranslations && window.__mjrApplyTranslations(\(payloadString))") { _, _ in
                 Task { @MainActor in
                     self.translatedTab = self.session.selectedID
                     self.capturedNotice = "Halaman diterjemahkan ke \(name). Muat ulang untuk kembali ke aslinya."
@@ -8440,7 +8430,7 @@ struct BrowserView: View {
                     HStack(alignment: .top, spacing: 16) {
                         Text("\(code)")
                             .font(.system(size: 52, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.mdmAccent)
+                            .foregroundStyle(Color.mjrAccent)
                             .monospacedDigit()
                         VStack(alignment: .leading, spacing: 4) {
                             Text(info.title)
@@ -8448,7 +8438,7 @@ struct BrowserView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(info.message)
                                 .font(.subheadline)
-                                .foregroundStyle(Color.mdmMuted)
+                                .foregroundStyle(Color.mjrMuted)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -8468,7 +8458,7 @@ struct BrowserView: View {
                     }
                     Button(labels.original) { session.clearHTTPError(for: tab.id) }
                         .font(.subheadline)
-                        .foregroundStyle(Color.mdmAccent)
+                        .foregroundStyle(Color.mjrAccent)
                         .frame(maxWidth: .infinity)
                 }
                 .padding(20)
@@ -8658,7 +8648,7 @@ private struct PrivacyShieldIcon: View {
 
     var body: some View {
         Image(systemName: active ? "shield.lefthalf.filled" : "shield")
-            .foregroundStyle(Color.mdmAccent)
+            .foregroundStyle(Color.mjrAccent)
     }
 }
 
@@ -8690,7 +8680,7 @@ struct StartPageView: View {
     private var favoriteIconSize: CGFloat { MacSupport.isMac ? 40 : 54 }
     private var favoriteIconPadding: CGFloat { MacSupport.isMac ? 6 : 9 }
     private var favoriteColumnCount: Int { MacSupport.isMac ? 6 : 4 }
-    private var favoriteTileFill: AnyShapeStyle { MacSupport.isMac ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.mdmSurface) }
+    private var favoriteTileFill: AnyShapeStyle { MacSupport.isMac ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.mjrSurface) }
 
     /// Seksi Favorit halaman awal (grid + tombol Lihat Semua /
     /// Lebih Sedikit v1.0.33), dipindah utuh dari body.
@@ -8700,7 +8690,7 @@ struct StartPageView: View {
                         Text("Situs Favorit").font(.title3.weight(.semibold))
                         Spacer()
                         Button(editingFavorites ? "Selesai" : "Edit") { editingFavorites.toggle() }
-                            .foregroundStyle(Color.mdmAccent)
+                            .foregroundStyle(Color.mjrAccent)
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: favoriteColumnCount), spacing: 14) {
                         ForEach(visibleFavorites) { mark in
@@ -8713,12 +8703,12 @@ struct StartPageView: View {
                                             .padding(favoriteIconPadding)
                                             .frame(width: favoriteTileSize, height: favoriteTileSize)
                                             .background(favoriteTileFill, in: RoundedRectangle(cornerRadius: 18))
-                                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmBorder, lineWidth: 1))
+                                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mjrBorder, lineWidth: 1))
                                         if editingFavorites {
                                             Image(systemName: "xmark.circle.fill")
                                                 .font(.body)
                                                 .foregroundStyle(.red)
-                                                .background(Color.mdmSurface, in: Circle())
+                                                .background(Color.mjrSurface, in: Circle())
                                                 .offset(x: 7, y: -7)
                                                 .highPriorityGesture(TapGesture().onEnded {
                                                     store.browserSettings.bookmarks.removeAll { $0.id == mark.id }
@@ -8741,10 +8731,10 @@ struct StartPageView: View {
                             VStack(spacing: 6) {
                                 Image(systemName: "plus")
                                     .font(.title3.weight(.semibold))
-                                    .foregroundStyle(Color.mdmAccent)
+                                    .foregroundStyle(Color.mjrAccent)
                                     .frame(width: favoriteTileSize, height: favoriteTileSize)
-                                    .background(Color.mdmAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
-                                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mdmAccent.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                                    .background(Color.mjrAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+                                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mjrAccent.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                                 Text("Tambah").font(.subheadline)
                             }
                         }
@@ -8755,7 +8745,7 @@ struct StartPageView: View {
                             showingAllFavorites.toggle()
                         }
                         .font(.subheadline)
-                        .foregroundStyle(Color.mdmAccent)
+                        .foregroundStyle(Color.mjrAccent)
                         .frame(maxWidth: .infinity)
                         .buttonStyle(.plain)
                     }
@@ -8768,13 +8758,13 @@ struct StartPageView: View {
     }
     private var distinctHostsLast7Days: Int {
         let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
-        return Set(store.browserHistory.filter { $0.date >= cutoff }.compactMap { mdmHost($0.urlString) }).count
+        return Set(store.browserHistory.filter { $0.date >= cutoff }.compactMap { mjrHost($0.urlString) }).count
     }
 
     /// Kartu Laporan Privasi: jumlah pelacak & iklan yang
     /// TERDETEKSI diblokir dalam 7 hari terakhir, dihitung dari
     /// beban halaman yang gagal dan cocok dengan daftar host
-    /// pelacak/iklan MDM — bukan angka dari WebKit (WebKit tidak
+    /// pelacak/iklan MJR Browser — bukan angka dari WebKit (WebKit tidak
     /// melaporkannya) dan bukan ilustrasi.
     private var privacySection: some View {
         Button { showingPrivacyReport = true } label: {
@@ -8790,8 +8780,8 @@ struct StartPageView: View {
                     .multilineTextAlignment(.leading)
             }
             .padding(16)
-            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+            .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 20)
@@ -8830,8 +8820,8 @@ struct StartPageView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .background(Color.mdmSurface, in: RoundedRectangle(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+            .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
         }
         .padding(.horizontal, 20)
     }
@@ -8841,7 +8831,7 @@ struct StartPageView: View {
     private var recentItems: [BrowserHistoryEntry] {
         var latestByHost: [String: BrowserHistoryEntry] = [:]
         for entry in store.browserHistory {
-            guard let host = mdmHost(entry.urlString) else { continue }
+            guard let host = mjrHost(entry.urlString) else { continue }
             if let current = latestByHost[host] {
                 if entry.date > current.date { latestByHost[host] = entry }
             } else {
@@ -8857,7 +8847,7 @@ struct StartPageView: View {
         var latestByHost: [String: BrowserHistoryEntry] = [:]
         var counts: [String: Int] = [:]
         for entry in store.browserHistory {
-            guard let host = mdmHost(entry.urlString) else { continue }
+            guard let host = mjrHost(entry.urlString) else { continue }
             counts[host, default: 0] += 1
             if let current = latestByHost[host] {
                 if entry.date > current.date { latestByHost[host] = entry }
@@ -8878,13 +8868,13 @@ struct StartPageView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
                 ForEach(cards.indices, id: \.self) { i in
                     let item = cards[i].entry
-                    let host = mdmHost(item.urlString) ?? item.urlString
+                    let host = mjrHost(item.urlString) ?? item.urlString
                     Button {
                         if let url = URL(string: item.urlString) { session.navigateSelected(to: url) }
                     } label: {
                         VStack(alignment: .leading, spacing: 0) {
                             ZStack {
-                                Color.mdmSurfaceMuted
+                                Color.mjrSurfaceMuted
                                 FaviconView(host: URL(string: item.urlString)?.host ?? "", size: 44)
                             }
                             .frame(height: 96)
@@ -8897,9 +8887,9 @@ struct StartPageView: View {
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .background(Color.mdmSurface)
+                        .background(Color.mjrSurface)
                         .clipShape(RoundedRectangle(cornerRadius: 20))
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -8917,7 +8907,7 @@ struct StartPageView: View {
             VStack(spacing: 0) {
                 ForEach(cards.indices, id: \.self) { i in
                     let item = cards[i].entry
-                    let host = mdmHost(item.urlString) ?? item.urlString
+                    let host = mjrHost(item.urlString) ?? item.urlString
                     Button {
                         if let url = URL(string: item.urlString) { session.navigateSelected(to: url) }
                     } label: {
@@ -8940,7 +8930,7 @@ struct StartPageView: View {
                 }
             }
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mdmBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
         }
         .padding(.horizontal, 20)
     }
@@ -8973,7 +8963,7 @@ struct StartPageView: View {
                 }
             }
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mdmBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
         }
         .padding(.horizontal, 20)
     }
@@ -9032,7 +9022,7 @@ struct StartPageView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 0) {
                             ZStack {
-                                Color.mdmSurfaceMuted
+                                Color.mjrSurfaceMuted
                                 FaviconView(host: site.host, size: 44)
                             }
                             .frame(height: 96)
@@ -9044,9 +9034,9 @@ struct StartPageView: View {
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .background(Color.mdmSurface)
+                        .background(Color.mjrSurface)
                         .clipShape(RoundedRectangle(cornerRadius: 20))
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mdmBorder, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -9120,7 +9110,7 @@ struct StartPageView: View {
                         if MacSupport.isMac {
                             Button { showingPrivacyReport = true } label: {
                                 Image(systemName: "shield.lefthalf.filled")
-                                    .foregroundStyle(adBlockOn ? Color.mdmAccent : .secondary)
+                                    .foregroundStyle(adBlockOn ? Color.mjrAccent : .secondary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -9128,7 +9118,7 @@ struct StartPageView: View {
                             Label("Paste Link", systemImage: "doc.on.clipboard")
                                 .font(.subheadline)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(Color.mdmSurfaceMuted, in: Capsule())
+                                .background(Color.mjrSurfaceMuted, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         Button { showingQRScanner = true } label: {
@@ -9137,10 +9127,10 @@ struct StartPageView: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(Color.mdmSurface)
+                    .background(Color.mjrSurface)
                 }
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24))
-                .overlay(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24).stroke(Color.mdmBorder, lineWidth: 1))
+                .overlay(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 24).stroke(Color.mjrBorder, lineWidth: 1))
                 .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
                 .padding(.horizontal, 20)
 
@@ -9153,7 +9143,7 @@ struct StartPageView: View {
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 22).padding(.vertical, 9)
                     .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.mdmBorder, lineWidth: 1))
+                    .overlay(Capsule().stroke(Color.mjrBorder, lineWidth: 1))
                     .buttonStyle(.plain)
                     .frame(maxWidth: .infinity)
                 // Clearance so the card + footer scroll fully above the
@@ -9220,9 +9210,9 @@ struct VoiceSearchSheet: View {
             Text("Pencarian Suara").font(.headline)
             Image(systemName: transcriber.isRecording ? "mic.fill" : "mic.slash.fill")
                 .font(.largeTitle)
-                .foregroundStyle(transcriber.isRecording ? Color.mdmAccent : Color.secondary)
+                .foregroundStyle(transcriber.isRecording ? Color.mjrAccent : Color.secondary)
                 .frame(width: 72, height: 72)
-                .background(Color.mdmSurfaceMuted, in: Circle())
+                .background(Color.mjrSurfaceMuted, in: Circle())
             Text(transcriber.liveText.isEmpty ? "Bicara sekarang…" : transcriber.liveText)
                 .font(.title3)
                 .multilineTextAlignment(.center)
@@ -9291,14 +9281,14 @@ struct AddBookmarkView: View {
 /// Host ternormalisasi (huruf kecil, tanpa "www.") untuk
 /// pengelompokan riwayat per situs. Nil untuk URL tanpa host
 /// (halaman awal, about:blank).
-private func mdmHost(_ urlString: String) -> String? {
+private func mjrHost(_ urlString: String) -> String? {
     guard let host = URL(string: urlString)?.host?.lowercased(), !host.isEmpty else { return nil }
     return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
 }
 
 /// Detail Laporan Privasi gaya Safari: statistik pemblokiran yang
 /// terdeteksi dari halaman (beban gagal yang cocok dengan daftar
-/// host pelacak/iklan MDM — WebKit tidak melaporkan pemblokiran,
+/// host pelacak/iklan MJR Browser — WebKit tidak melaporkan pemblokiran,
 /// jadi tidak ada hitungan resmi) plus statistik 30 hari terakhir
 /// dari riwayat di perangkat ini. Tidak ada angka yang dibuat-buat.
 struct PrivacyReportDetailView: View {
@@ -9307,11 +9297,11 @@ struct PrivacyReportDetailView: View {
 
     private var cutoff30: Date { Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast }
     private var recentHistory: [BrowserHistoryEntry] { store.browserHistory.filter { $0.date >= cutoff30 } }
-    private var distinctHosts: Int { Set(recentHistory.compactMap { mdmHost($0.urlString) }).count }
+    private var distinctHosts: Int { Set(recentHistory.compactMap { mjrHost($0.urlString) }).count }
     private var mostVisitedHosts: [(host: String, count: Int)] {
         var counts: [String: Int] = [:]
         for entry in recentHistory {
-            if let h = mdmHost(entry.urlString) { counts[h, default: 0] += 1 }
+            if let h = mjrHost(entry.urlString) { counts[h, default: 0] += 1 }
         }
         return counts.sorted { $0.value > $1.value }.prefix(10).map { (host: $0.key, count: $0.value) }
     }
@@ -9432,7 +9422,7 @@ struct PrivacyReportDetailView: View {
     }
 
     private func blockedPageSubtitle(_ item: (host: String, count: Int)) -> String {
-        let visits = recentHistory.filter { mdmHost($0.urlString) == item.host }.count
+        let visits = recentHistory.filter { mjrHost($0.urlString) == item.host }.count
         if visits > 0 {
             return String(format: "Rata-rata %.1f diblokir per kunjungan", Double(item.count) / Double(visits))
         }
@@ -9450,7 +9440,7 @@ struct PrivacyReportDetailView: View {
 
 /// Sheet "Sesuaikan Laman Mulai" gaya Safari: saklar per seksi +
 /// seret untuk mengubah urutan. Hanya seksi yang memang ada di
-/// MDM yang ditampilkan (tanpa sinkronisasi iCloud / wallpaper,
+/// MJR Browser yang ditampilkan (tanpa sinkronisasi iCloud / wallpaper,
 /// karena fiturnya tidak ada — tidak dibuat-buat).
 struct CustomizeStartPageView: View {
     @EnvironmentObject var store: DownloadStore
