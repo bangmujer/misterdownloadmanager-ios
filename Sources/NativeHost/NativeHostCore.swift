@@ -12,11 +12,13 @@ import Foundation
 // soket Unix, lalu membalas ekstensi dengan bentuk yang ekstensi kenali
 // ({ok: true} / {ok: false, why}).
 //
-// Batasan v1 (jujur, dicatat di CHANGELOG): hanya serah-terima eksplisit
-// (klik kanan / daftar media popup) — auto-capture (rules), tombol video
-// (panel/lookup), dan daftar recent penuh mengikuti setelah intake
-// di-upgrade ke DownloadEngine di slice 2. Tanpa app, unduhan tetap di
-// browser (perilaku aman ekstensi upstream sendiri).
+// Batasan v2 (jujur, dicatat di CHANGELOG): auto-capture memakai daftar
+// tipe bawaan upstream; tombol video tampil dan lookup jalan untuk file
+// media langsung + HLS tanpa enkripsi — YouTube/blob/DASH/playlist
+// terenkripsi menjawab no-choices (butuh ekstraksi halaman penuh, belum
+// ada di app native). Intake memakai segmen multi-koneksi (8).
+// Tanpa app, unduhan tetap di browser (perilaku aman ekstensi upstream
+// sendiri).
 struct NativeHost {
     static let appVersion = "1.2.0"
     static let maxMessageBytes = 64 * 1024 * 1024
@@ -55,12 +57,13 @@ struct NativeHost {
         (try? JSONSerialization.data(withJSONObject: dict)) ?? Data("{\"ok\":false,\"why\":\"encode\"}".utf8)
     }
 
-    // Setiap balasan membawa versi app + videoLookup false, supaya cek versi
-    // ekstensi (update-app) dan tombol video bekerja di balasan apa pun.
+    // Setiap balasan membawa versi app + videoLookup true (supaya ekstensi
+    // mengaktifkan jalur lookup video), supaya cek versi ekstensi
+    // (update-app) dan tombol video bekerja di balasan apa pun.
     private func withCommon(_ dict: [String: Any]) -> [String: Any] {
         var out = dict
         out["version"] = Self.appVersion
-        out["videoLookup"] = false
+        out["videoLookup"] = true
         return out
     }
 
@@ -93,32 +96,45 @@ struct NativeHost {
         if let act = message["downloadAct"] as? [String: Any] {
             return handleDownloadAct(act)
         }
-        // Aturan auto-capture: belum didukung v1 — ekstensi lalu membiarkan
-        // browser menyimpan semuanya (aman, bukan error).
+        // Aturan auto-capture: tanya app (disimpan di native-rules.json).
         if message["rules"] != nil {
-            return errorReply(why: "refused")
+            return forwardToApp(["type": "rules"])
         }
-        // Tombol video di halaman: belum didukung v1.
+        // Tombol video di halaman: app yang memutuskan (situs dikecualikan
+        // -> tombol sembunyi).
         if message["panel"] != nil {
-            return errorReply(why: "refused")
+            var request: [String: Any] = ["type": "panel"]
+            if let url = message["url"] as? String { request["url"] = url }
+            if let referrer = message["referrer"] as? String { request["referrer"] = referrer }
+            return forwardToApp(request)
         }
-        // Poll/pick video: tidak ada lookup di v1.
-        if message["videoPoll"] != nil {
-            return withCommon(["lookup": ["state": "gone"]])
+        // Lookup video: ekstensi mengirim info video, app menjawab pilihan
+        // kualitas (atau failed/no-choices).
+        if let video = message["videoLookup"] as? [String: Any] {
+            var request: [String: Any] = ["type": "videoLookup", "videoLookup": video]
+            if let cookies = message["cookies"] { request["cookies"] = cookies }
+            return forwardToApp(request)
         }
-        if message["videoPick"] != nil {
-            return errorReply(why: "refused")
+        if let poll = message["videoPoll"] as? [String: Any] {
+            return forwardToApp(["type": "videoPoll", "videoPoll": poll])
+        }
+        if let pick = message["videoPick"] as? [String: Any] {
+            return forwardToApp(["type": "videoPick", "videoPick": pick])
         }
         // Buka app / pengaturan.
         if message["open"] != nil || message["openOptions"] != nil {
             let type = message["openOptions"] != nil ? "openOptions" : "open"
             return forwardToApp(["type": type])
         }
-        // Pesan UI lain (tampilkan unduhan/situs, sembunyikan, kecualikan,
-        // tolak tawaran): terima dan abaikan — tidak ada efek samping.
-        if message["showDownload"] != nil || message["showSite"] != nil
-            || message["hideSite"] != nil || message["excludeSite"] != nil
-            || message["includeSite"] != nil || message["declined"] != nil {
+        // Tampilkan/sembunyikan/kecualikan situs: teruskan ke app supaya
+        // tersimpan di aturan (pengecualian situs).
+        for action in ["showSite", "hideSite", "excludeSite", "includeSite"] {
+            if let host = message[action] as? String {
+                return forwardToApp(["type": "site", "action": action, "host": host])
+            }
+        }
+        // Penolakan tawaran unduhan: terima dan abaikan.
+        if message["declined"] != nil {
             return okReply()
         }
         return errorReply(why: "refused")
