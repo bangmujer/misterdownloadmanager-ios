@@ -3373,36 +3373,36 @@
         }
       }
     },
-    "Mister Download Manager — iOS port. Original: github.com/anefzaoui/misterdownloadmanager, GPL-3.0, Rust/egui desktop app for Windows/Mac/Linux. This SwiftUI reimplementation keeps the download engine ideas (segmentation, resume, categories, queues, scheduler window, debrid, video grabber, torrent metadata, remote control) within iOS sandbox limits.": {
+    "MJR Browser — iOS port. Original: github.com/anefzaoui/misterdownloadmanager, GPL-3.0, Rust/egui desktop app for Windows/Mac/Linux. This SwiftUI reimplementation keeps the download engine ideas (segmentation, resume, categories, queues, scheduler window, debrid, video grabber, torrent metadata, remote control) within iOS sandbox limits.": {
       "localizations": {
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mister Download Manager — port iOS. Asli: github.com/anefzaoui/misterdownloadmanager, GPL-3.0, aplikasi desktop Rust/egui untuk Windows/Mac/Linux. Reimplementasi SwiftUI ini mempertahankan ide mesin unduh (segmentasi, lanjutkan, kategori, antrean, jendela penjadwal, debrid, pengambil video, metadata torrent, kontrol jarak jauh) dalam batas sandbox iOS."
+            "value": "MJR Browser — port iOS. Asli: github.com/anefzaoui/misterdownloadmanager, GPL-3.0, aplikasi desktop Rust/egui untuk Windows/Mac/Linux. Reimplementasi SwiftUI ini mempertahankan ide mesin unduh (segmentasi, lanjutkan, kategori, antrean, jendela penjadwal, debrid, pengambil video, metadata torrent, kontrol jarak jauh) dalam batas sandbox iOS."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mister Download Manager — نسخة iOS. الأصل: github.com/anefzaoui/misterdownloadmanager، GPL-3.0، تطبيق حاسوب Rust/egui لنظام Windows/Mac/Linux. تحافظ إعادة التنفيذ هذه بـ SwiftUI على أفكار محرك التنزيل (التجزئة، والاستئناف، والفئات، وقوائم الانتظار، ونافذة المجدول، وDebrid، والتقاط الفيديو، وبيانات التورنت الوصفية، والتحكم عن بُعد) ضمن حدود وضع الحماية في iOS."
+            "value": "MJR Browser — نسخة iOS. الأصل: github.com/anefzaoui/misterdownloadmanager، GPL-3.0، تطبيق حاسوب Rust/egui لنظام Windows/Mac/Linux. تحافظ إعادة التنفيذ هذه بـ SwiftUI على أفكار محرك التنزيل (التجزئة، والاستئناف، والفئات، وقوائم الانتظار، ونافذة المجدول، وDebrid، والتقاط الفيديو، وبيانات التورنت الوصفية، والتحكم عن بُعد) ضمن حدود وضع الحماية في iOS."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mister Download Manager — version iOS. Original : github.com/anefzaoui/misterdownloadmanager, GPL-3.0, app de bureau Rust/egui pour Windows/Mac/Linux. Cette réimplémentation SwiftUI conserve les idées du moteur de téléchargement (segmentation, reprise, catégories, files d'attente, plage du planificateur, debrid, capture vidéo, métadonnées torrent, télécommande) dans les limites du bac à sable d'iOS."
+            "value": "MJR Browser — version iOS. Original : github.com/anefzaoui/misterdownloadmanager, GPL-3.0, app de bureau Rust/egui pour Windows/Mac/Linux. Cette réimplémentation SwiftUI conserve les idées du moteur de téléchargement (segmentation, reprise, catégories, files d'attente, plage du planificateur, debrid, capture vidéo, métadonnées torrent, télécommande) dans les limites du bac à sable d'iOS."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mister Download Manager — iOS-Portierung. Original: github.com/anefzaoui/misterdownloadmanager, GPL-3.0, Rust/egui-Desktop-App für Windows/Mac/Linux. Diese SwiftUI-Neuimplementierung behält die Ideen der Download-Engine (Segmentierung, Fortsetzen, Kategorien, Warteschlangen, Zeitplanerfenster, Debrid, Video-Grabber, Torrent-Metadaten, Fernsteuerung) innerhalb der iOS-Sandbox-Grenzen."
+            "value": "MJR Browser — iOS-Portierung. Original: github.com/anefzaoui/misterdownloadmanager, GPL-3.0, Rust/egui-Desktop-App für Windows/Mac/Linux. Diese SwiftUI-Neuimplementierung behält die Ideen der Download-Engine (Segmentierung, Fortsetzen, Kategorien, Warteschlangen, Zeitplanerfenster, Debrid, Video-Grabber, Torrent-Metadaten, Fernsteuerung) innerhalb der iOS-Sandbox-Grenzen."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mister Download Manager — iOS移植版。オリジナル: github.com/anefzaoui/misterdownloadmanager、GPL-3.0、Windows/Mac/Linux向けRust/eguiデスクトップアプリ。このSwiftUIによる再実装は、ダウンロードエンジンの考え方（分割、再開、カテゴリ、キュー、スケジューラ枠、Debrid、動画取得、トレントメタデータ、リモートコントロール）をiOSサンドボックスの制限内で維持しています。"
+            "value": "MJR Browser — iOS移植版。オリジナル: github.com/anefzaoui/misterdownloadmanager、GPL-3.0、Windows/Mac/Linux向けRust/eguiデスクトップアプリ。このSwiftUIによる再実装は、ダウンロードエンジンの考え方（分割、再開、カテゴリ、キュー、スケジューラ枠、Debrid、動画取得、トレントメタデータ、リモートコントロール）をiOSサンドボックスの制限内で維持しています。"
           }
         }
       }
