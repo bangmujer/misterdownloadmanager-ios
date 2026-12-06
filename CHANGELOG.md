@@ -6,7 +6,7 @@ All notable changes to Mister Download Manager are documented here, grouped by v
 
 ### Added
 
-- Mac browser redesigned from Ruslim's mock (dark Safari + Chrome blend): refined sidebar with vibrancy and sleeker icons (Start Page, Tab Groups, tabs, Saved/Bookmark/Reading List/History), a unified address + tab bar across the top with a tab-count button, and the app title with AI / My Files / Tools at the bottom of the sidebar — those three open as panel overlays instead of switching the whole window away from the browser.
+- Mac browser redesigned from Ruslim's mock (dark Safari + Chrome blend): refined sidebar with vibrancy and sleeker icons (Start Page, Tab Groups, tabs, Saved/Bookmark/Reading List/History), a unified address + tab bar across the top with a tab-count button, and the app title with Unduhan / AI / My Files / Tools at the bottom of the sidebar — Unduhan switches to the Downloads tab, the other three open as panel overlays instead of switching the whole window away from the browser.
 - Browser is now the default tab on Mac: the app opens on the browser instead of Downloads.
 - Start Page on Mac is cleaner and denser: smaller translucent favourite cards, compact "Terakhir Dikunjungi" and "Rekomendasi" rows, and the privacy report moved to a small shield icon in the search field (the big privacy card is iPhone-only now).
 - Downloads on Mac redesigned in the same language: download rows are translucent glass cards, and the empty detail column is a centred glass card.
