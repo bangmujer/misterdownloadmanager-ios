@@ -1,5 +1,9 @@
 ## [1.2.0] - 2026-12-06
 
+### Added
+
+- Mac native (Chromium) — Chrome features, all three at once (Ruslim 2026-12-06): page translate (toolbar button + language menu, 20 languages, source auto-detected, "show original" restores the page without reloading; uses the Google Translate web endpoint, no API key — unofficial, swappable later), Chrome Web Store extensions (paste a store URL or 32-letter ID, Chromium downloads + installs it in the background and keeps it updated, active from the next launch; Load Unpacked works immediately; manage page lists installed extensions with enable/disable/reload/uninstall), and Widevine DRM (CDM downloaded from Google by Chromium's component updater; status + "install now" in the app). Widevine is software-only (L3) on an unverified host — services that require Verified Media Path may refuse or cap quality (e.g. max. 720p); the real test is on the Mac. Chrome Sync / Google sign-in stay unavailable (Google closed Sync to third-party Chromium browsers in 2021).
+
 ### Changed
 
 - Full rename to MJR Browser (Ruslim 2026-12-06): the app is now MJR Browser everywhere — display name, bundle id `com.bangmujer.mjrbrowser` (`.native` for the native Mac app, `.liveactivity`, `.tests`), URL scheme `mjr://` (was `mdm://`), and release files (`mjrbrowser-unsigned.ipa`, `MJRBrowser.dmg`, `MJRBrowser-Native-arm64.dmg`, `MJRBrowser-Native-intel.dmg`). The install script is now `install-mjr-browser.sh`. The old app must be deleted after backing up — it is a new app, and iOS/macOS will not migrate its data on their own.
