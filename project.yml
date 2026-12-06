@@ -270,10 +270,14 @@ targets:
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
+      
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
     # Base config dari CefSwift (diadaptasi: TANPA baris ARCHS upstream —
-    # slice 1 build Universal arm64+x86_64 dalam satu archive, jadi fase
-    # embed mengambil kedua distribusi CEF dan menggabungkannya).
+    # workflow mem-pin ARCHS per job (arm64 / x86_64) lalu merge Universal
+    # dengan lipo: satu build Universal membuat link helper CefSwift gagal
+    # (Native run #6 — clang menolak -needed_library/-needed_framework dari
+    # `swift build --arch arm64 --arch x86_64`). Fase embed per-arch tetap
+    # mengambil distribusi CEF arsitekturnya masing-masing.
     configFiles:
       Debug: Sources/Native/CefSwift.xcconfig
       Release: Sources/Native/CefSwift.xcconfig
