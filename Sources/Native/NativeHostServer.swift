@@ -73,6 +73,55 @@ enum NativeHostServer {
             let id = request["id"] as? Int ?? 0
             let done = NativeDownloadIntake.shared.act(act, id: id)
             return ["ok": done, "act": ["done": done]]
+        case "rules":
+            return NativeRulesStore.shared.dictionary()
+        case "site":
+            let action = request["action"] as? String ?? ""
+            let host = request["host"] as? String ?? ""
+            let done: Bool
+            switch action {
+            case "showSite", "includeSite":
+                done = NativeRulesStore.shared.setSiteExcluded(host, excluded: false)
+            case "hideSite", "excludeSite":
+                done = NativeRulesStore.shared.setSiteExcluded(host, excluded: true)
+            default:
+                done = false
+            }
+            return ["ok": done]
+        case "panel":
+            // Tombol video tampil kecuali situsnya dikecualikan.
+            let page = request["url"] as? String ?? ""
+            let host = URL(string: page)?.host ?? ""
+            if !host.isEmpty && NativeRulesStore.shared.isExcluded(host) {
+                return ["ok": false, "why": "excluded"]
+            }
+            return ["ok": true, "compact": true]
+        case "videoLookup":
+            guard let video = request["videoLookup"] as? [String: Any] else {
+                return ["ok": false, "why": "no-video"]
+            }
+            let lookup = await NativeVideoLookup.resolve(
+                page: video["page"] as? String ?? "",
+                src: video["src"] as? String,
+                title: video["title"] as? String,
+                referrer: video["referrer"] as? String,
+                cookies: request["cookies"] as? String)
+            return ["lookup": NativeVideoLookup.dictionary(lookup)]
+        case "videoPoll":
+            guard let poll = request["videoPoll"] as? [String: Any],
+                  let token = poll["token"] as? String,
+                  let lookup = NativeVideoLookup.lookup(token: token) else {
+                return ["lookup": ["state": "gone"]]
+            }
+            return ["lookup": NativeVideoLookup.dictionary(lookup)]
+        case "videoPick":
+            guard let pick = request["videoPick"] as? [String: Any],
+                  let token = pick["token"] as? String,
+                  let choice = pick["choice"] as? Int,
+                  let lookup = NativeVideoLookup.pick(token: token, choice: choice) else {
+                return ["fallback": true]
+            }
+            return ["lookup": NativeVideoLookup.dictionary(lookup)]
         case "open", "openOptions":
             await MainActor.run {
                 NSApp.activate(ignoringOtherApps: true)

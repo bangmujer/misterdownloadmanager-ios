@@ -1,13 +1,11 @@
 import Foundation
 
-// Intake unduhan minimal untuk app Mac native (v1).
-// Menerima permintaan dari host native messaging (lewat NativeHostServer)
-// dan mengunduhnya dengan URLSession ke folder Downloads user, dengan
-// resume (Range), cookie dari browser, dan POST.
-// Catatan jujur: ini BUKAN DownloadEngine penuh (multi-koneksi, segmen) —
-// engine itu masih terikat DownloadStore iOS (UIKit) dan di-port di
-// slice 2. Intake ini sengaja dibuat dengan protokol soket yang sama,
-// jadi saat engine masuk, host tidak perlu berubah.
+// Intake unduhan untuk app Mac native (v2).
+// Satu unduhan = satu Task async: probe -> segmen paralel (8 koneksi,
+// Range resume, merge) atau satu aliran kalau server tidak mendukung Range.
+// HLS (.m3u8 tanpa enkripsi) diunduh per segmen lalu digabung jadi .ts.
+// API ke host tetap sama seperti v1 (addDownload / act / recent), jadi
+// host native messaging tidak perlu berubah.
 final class NativeDownloadIntake: NSObject {
     static let shared = NativeDownloadIntake()
 
@@ -26,15 +24,12 @@ final class NativeDownloadIntake: NSObject {
         var cookies: String?
         var post: String?
         var postType: String?
+        var kind: String // "file" | "hls"
+        var total: Int64
+        var segments: [NativeSegmentedDownloader.Segment]
     }
 
-    private struct ActiveDownload {
-        var task: URLSessionDataTask
-        var session: URLSession
-        var delegate: NativeDownloadDelegate
-        var handle: FileHandle?
-        var resumeFrom: Int64
-        var pendingError: String?
+    private struct ProgressState {
         var lastTick: Double
         var bytesSinceTick: Int64
     }
@@ -51,7 +46,9 @@ final class NativeDownloadIntake: NSObject {
 
     private let lock = NSLock()
     private var records: [Record] = []
-    private var active: [Int: ActiveDownload] = [:]
+    private var tasks: [Int: Task<Void, Never>] = [:]
+    private var pausingIds: Set<Int> = []
+    private var progress: [Int: ProgressState] = [:]
     private var nextId = 1
 
     override init() {
@@ -62,7 +59,7 @@ final class NativeDownloadIntake: NSObject {
     // MARK: - Intake
 
     @discardableResult
-    func addDownload(url: String, filename: String?, referrer: String?, cookies: String?, post: String?, postType: String?, title: String?) -> Int {
+    func addDownload(url: String, filename: String?, referrer: String?, cookies: String?, post: String?, postType: String?, title: String?, kind: String = "file") -> Int {
         lock.lock()
         let id = nextId
         nextId += 1
@@ -72,12 +69,164 @@ final class NativeDownloadIntake: NSObject {
             id: id, url: url, file: name, destination: destination.path,
             status: "Downloading", size: 0, received: 0, speed: 0, error: nil,
             createdAt: Date().timeIntervalSince1970,
-            referrer: referrer, cookies: cookies, post: post, postType: postType)
+            referrer: referrer, cookies: cookies, post: post, postType: postType,
+            kind: kind, total: 0, segments: [])
         records.append(record)
         saveLocked()
         lock.unlock()
-        startTask(record: record, resume: false)
+        startTask(record: record)
         return id
+    }
+
+    private func startTask(record: Record) {
+        let task = Task {
+            await self.runDownload(id: record.id)
+        }
+        lock.lock()
+        tasks[record.id] = task
+        lock.unlock()
+    }
+
+    private func runDownload(id: Int) async {
+        guard let record = getRecord(id: id) else { return }
+        do {
+            if record.kind == "hls" {
+                try await runHLS(record: record)
+            } else {
+                try await runFile(record: record)
+            }
+            update(id: id) { $0.status = "Complete"; $0.speed = 0; if $0.size == 0 { $0.size = $0.received } }
+        } catch is CancellationError {
+            // Dijeda (pause) atau dihapus — status sudah diatur pemanggil.
+        } catch {
+            lock.lock()
+            let wasPausing = pausingIds.contains(id)
+            lock.unlock()
+            if wasPausing {
+                update(id: id) { $0.status = "Paused"; $0.speed = 0 }
+            } else {
+                update(id: id) { $0.status = "Error"; $0.error = error.localizedDescription; $0.speed = 0 }
+            }
+        }
+        lock.lock()
+        tasks.removeValue(forKey: id)
+        pausingIds.remove(id)
+        progress.removeValue(forKey: id)
+        lock.unlock()
+    }
+
+    // MARK: - Unduhan file (segmen)
+
+    private func runFile(record: Record) async throws {
+        guard let url = URL(string: record.url), url.scheme == "http" || url.scheme == "https" else {
+            throw NSError(domain: "MJRIntake", code: -1, userInfo: [NSLocalizedDescriptionKey: "URL tidak valid"])
+        }
+        let downloader = NativeSegmentedDownloader()
+        let sink = NativeProgressSink(intake: self, id: record.id)
+        let onBytes: @Sendable (Int64) -> Void = { [sink] bytes in sink.report(bytes: bytes) }
+        let onSegmentDone: @Sendable (Int, Int64) -> Void = { [sink] index, received in sink.segmentDone(index: index, received: received) }
+        var segments = record.segments
+        if segments.isEmpty {
+            let probe = try await NativeSegmentedDownloader.probe(
+                url: url, referrer: record.referrer, cookies: record.cookies,
+                post: record.post, postType: record.postType)
+            update(id: record.id) { record in
+                record.total = probe.total ?? 0
+                record.size = probe.total ?? 0
+                if let name = probe.fileName, record.file == "download" {
+                    record.file = sanitizeFileName(name)
+                }
+            }
+            let total = probe.total ?? 0
+            if probe.acceptRanges, total > 0 {
+                segments = NativeSegmentedDownloader.buildSegments(total: total, connections: NativeSegmentedDownloader.connections, prefix: "dl-\(record.id)")
+                update(id: record.id) { $0.segments = segments }
+                // Hitung ulang `received` dari segmen yang sudah ada (resume).
+                var received: Int64 = 0
+                for segment in segments {
+                    let size = (try? FileManager.default.attributesOfItem(atPath: NativeSegmentedDownloader.segmentsDir.appendingPathComponent(segment.file).path)[.size] as? Int64) ?? 0
+                    received += min(size, segment.end - segment.start + 1)
+                }
+                update(id: record.id) { $0.received = received }
+            } else {
+                // Tanpa Range / tanpa total: satu aliran utuh.
+                _ = try await downloader.downloadWhole(
+                    url: url, destination: URL(fileURLWithPath: record.destination),
+                    referrer: record.referrer, cookies: record.cookies,
+                    post: record.post, postType: record.postType, onBytes: onBytes)
+                update(id: record.id) { $0.received = (try? FileManager.default.attributesOfItem(atPath: record.destination)[.size] as? Int64) ?? $0.received }
+                return
+            }
+        }
+        let destination = URL(fileURLWithPath: record.destination)
+        _ = try await downloader.downloadSegments(
+            url: url, destination: destination, segments: &segments,
+            referrer: record.referrer, cookies: record.cookies,
+            post: record.post, postType: record.postType,
+            onBytes: onBytes, onSegmentDone: onSegmentDone)
+        update(id: record.id) { $0.segments = segments }
+    }
+
+    // MARK: - HLS (.m3u8 tanpa enkripsi -> .ts)
+
+    private func runHLS(record: Record) async throws {
+        guard let playlistURL = URL(string: record.url) else {
+            throw NSError(domain: "MJRIntake", code: -1, userInfo: [NSLocalizedDescriptionKey: "URL playlist tidak valid"])
+        }
+        let playlist = try await NativeVideoLookup.fetchText(
+            url: playlistURL, referrer: record.referrer, cookies: record.cookies)
+        // Master playlist -> pilih varian terbaik, lalu ambil playlist medianya.
+        var mediaPlaylist = playlist
+        var baseURL = playlistURL
+        if let variants = NativeVideoLookup.parseMasterPlaylist(playlist, base: playlistURL), !variants.isEmpty {
+            guard let best = variants.first, let variantURL = URL(string: best.url) else {
+                throw NSError(domain: "MJRIntake", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tidak ada varian HLS"])
+            }
+            mediaPlaylist = try await NativeVideoLookup.fetchText(url: variantURL, referrer: record.referrer, cookies: record.cookies)
+            baseURL = variantURL
+        }
+        let partURLs = try NativeVideoLookup.parseMediaPlaylist(mediaPlaylist, base: baseURL)
+        guard !partURLs.isEmpty else {
+            throw NSError(domain: "MJRIntake", code: -3, userInfo: [NSLocalizedDescriptionKey: "Playlist HLS kosong"])
+        }
+        update(id: record.id) { $0.total = Int64(partURLs.count); $0.size = 0 }
+        let downloader = NativeSegmentedDownloader()
+        let sink = NativeProgressSink(intake: self, id: record.id)
+        let onBytes: @Sendable (Int64) -> Void = { [sink] bytes in sink.report(bytes: bytes) }
+        let written = try await downloader.downloadParts(
+            urls: partURLs, destination: URL(fileURLWithPath: record.destination),
+            prefix: "hls-\(record.id)", referrer: record.referrer, cookies: record.cookies, onBytes: onBytes)
+        update(id: record.id) { $0.received = written; $0.size = written }
+    }
+
+    // MARK: - Progres (dipanggil dari sink, thread apa pun — dikunci)
+
+    func noteBytes(id: Int, bytes: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        records[index].received += bytes
+        var state = progress[id] ?? ProgressState(lastTick: Date().timeIntervalSince1970, bytesSinceTick: 0)
+        state.bytesSinceTick += bytes
+        let now = Date().timeIntervalSince1970
+        if now - state.lastTick >= 1.0 {
+            records[index].speed = Double(state.bytesSinceTick) / max(0.1, now - state.lastTick)
+            state.bytesSinceTick = 0
+            state.lastTick = now
+        }
+        progress[id] = state
+    }
+
+    func noteSegmentDone(id: Int, index: Int, received: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let recordIndex = records.firstIndex(where: { $0.id == id }),
+              records[recordIndex].segments.indices.contains(index) else {
+            return
+        }
+        records[recordIndex].segments[index].received = received
+        records[recordIndex].segments[index].done = true
+        saveLocked()
     }
 
     // MARK: - Aksi popup (pause / resume / remove)
@@ -93,10 +242,18 @@ final class NativeDownloadIntake: NSObject {
 
     func pause(id: Int) -> Bool {
         lock.lock()
-        defer { lock.unlock() }
-        guard let dl = active[id] else { return records.contains { $0.id == id } }
-        dl.delegate.pausing = true
-        dl.task.cancel()
+        guard records.contains(where: { $0.id == id }) else {
+            lock.unlock()
+            return false
+        }
+        pausingIds.insert(id)
+        let task = tasks[id]
+        lock.unlock()
+        task?.cancel()
+        // Kalau task sudah selesai / tidak ada, tandai langsung.
+        if task == nil {
+            update(id: id) { if $0.status == "Downloading" { $0.status = "Paused"; $0.speed = 0 } }
+        }
         return true
     }
 
@@ -106,7 +263,7 @@ final class NativeDownloadIntake: NSObject {
             lock.unlock()
             return false
         }
-        guard active[id] == nil else {
+        guard tasks[id] == nil else {
             lock.unlock()
             return true
         }
@@ -116,7 +273,7 @@ final class NativeDownloadIntake: NSObject {
         }
         updateLocked(id: id) { $0.status = "Downloading"; $0.error = nil; $0.speed = 0 }
         lock.unlock()
-        startTask(record: record, resume: true)
+        startTask(record: record)
         return true
     }
 
@@ -126,17 +283,17 @@ final class NativeDownloadIntake: NSObject {
             lock.unlock()
             return false
         }
-        if let dl = active[id] {
-            dl.delegate.pausing = true
-            dl.task.cancel()
-            active.removeValue(forKey: id)
-            try? dl.handle?.close()
-            dl.session.finishTasksAndInvalidate()
-        }
+        pausingIds.insert(id)
+        let task = tasks[id]
+        tasks.removeValue(forKey: id)
         records.removeAll { $0.id == id }
         saveLocked()
         lock.unlock()
+        task?.cancel()
         try? FileManager.default.removeItem(atPath: record.destination)
+        for segment in record.segments {
+            try? FileManager.default.removeItem(at: NativeSegmentedDownloader.segmentsDir.appendingPathComponent(segment.file))
+        }
         return true
     }
 
@@ -173,139 +330,13 @@ final class NativeDownloadIntake: NSObject {
         return ["downloads": rows, "counts": counts, "running": running, "speed": speed, "icons": [:], "share": false]
     }
 
-    // MARK: - Mesin unduh
-
-    private func startTask(record: Record, resume: Bool) {
-        guard let url = URL(string: record.url), url.scheme == "http" || url.scheme == "https" else {
-            update(id: record.id) { $0.status = "Error"; $0.error = "URL tidak valid" }
-            return
-        }
-        var request = URLRequest(url: url)
-        if let post = record.post {
-            request.httpMethod = "POST"
-            request.httpBody = post.data(using: .utf8)
-            if let postType = record.postType {
-                request.setValue(postType, forHTTPHeaderField: "Content-Type")
-            }
-        }
-        if let cookies = record.cookies, !cookies.isEmpty {
-            request.setValue(cookies, forHTTPHeaderField: "Cookie")
-        }
-        if let referrer = record.referrer, !referrer.isEmpty {
-            request.setValue(referrer, forHTTPHeaderField: "Referer")
-        }
-        var resumeFrom: Int64 = 0
-        var handle: FileHandle?
-        if resume,
-           let attrs = try? FileManager.default.attributesOfItem(atPath: record.destination),
-           let size = attrs[.size] as? Int64, size > 0 {
-            resumeFrom = size
-            request.setValue("bytes=\(size)-", forHTTPHeaderField: "Range")
-            handle = try? FileHandle(forWritingTo: URL(fileURLWithPath: record.destination))
-            try? handle?.seek(toOffset: UInt64(size))
-        } else {
-            FileManager.default.createFile(atPath: record.destination, contents: nil)
-            handle = try? FileHandle(forWritingTo: URL(fileURLWithPath: record.destination))
-        }
-        guard let handle else {
-            update(id: record.id) { $0.status = "Error"; $0.error = "Tidak bisa membuat file tujuan" }
-            return
-        }
-        let delegate = NativeDownloadDelegate(id: record.id)
-        delegate.intake = self
-        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-        let task = session.dataTask(with: request)
-        lock.lock()
-        active[record.id] = ActiveDownload(
-            task: task, session: session, delegate: delegate, handle: handle,
-            resumeFrom: resumeFrom, pendingError: nil,
-            lastTick: Date().timeIntervalSince1970, bytesSinceTick: 0)
-        lock.unlock()
-        delegate.onResponse = { [weak self] http in self?.handleResponse(id: record.id, http: http) ?? false }
-        delegate.onData = { [weak self] data in self?.handleData(id: record.id, data: data) }
-        delegate.onComplete = { [weak self] error in self?.handleComplete(id: record.id, error: error) }
-        task.resume()
-    }
-
-    // Dipanggil dari antrean delegate (bukan main actor) — semua akses state dikunci.
-    private func handleResponse(id: Int, http: HTTPURLResponse) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard var record = records.first(where: { $0.id == id }),
-              var dl = active[id] else {
-            return false
-        }
-        if http.statusCode >= 400 {
-            record.status = "Error"
-            record.error = "HTTP \(http.statusCode)"
-            dl.pendingError = record.error
-            active[id] = dl
-            updateLocked(id: id) { $0.status = "Error"; $0.error = record.error }
-            return false
-        }
-        if let lengthString = http.value(forHTTPHeaderField: "Content-Length"),
-           let length = Int64(lengthString) {
-            record.size = http.statusCode == 206 ? dl.resumeFrom + length : length
-        }
-        if http.statusCode == 200 && dl.resumeFrom > 0 {
-            // Server mengabaikan Range — mulai dari nol.
-            try? dl.handle?.truncate(atOffset: 0)
-            try? dl.handle?.seek(toOffset: 0)
-            record.received = 0
-            dl.resumeFrom = 0
-            active[id] = dl
-        }
-        updateLocked(id: id) { $0.size = record.size; $0.received = record.received }
-        return true
-    }
-
-    private func handleData(id: Int, data: Data) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard var record = records.first(where: { $0.id == id }),
-              var dl = active[id] else {
-            return
-        }
-        if let handle = dl.handle {
-            try? handle.write(contentsOf: data)
-        }
-        record.received += Int64(data.count)
-        dl.bytesSinceTick += Int64(data.count)
-        let now = Date().timeIntervalSince1970
-        if now - dl.lastTick >= 1.0 {
-            record.speed = Double(dl.bytesSinceTick) / max(0.1, now - dl.lastTick)
-            dl.bytesSinceTick = 0
-            dl.lastTick = now
-        }
-        active[id] = dl
-        updateLocked(id: id) { $0.received = record.received; $0.speed = record.speed }
-    }
-
-    private func handleComplete(id: Int, error: Error?) {
-        lock.lock()
-        guard var record = records.first(where: { $0.id == id }),
-              let dl = active[id] else {
-            lock.unlock()
-            return
-        }
-        active.removeValue(forKey: id)
-        try? dl.handle?.close()
-        dl.session.finishTasksAndInvalidate()
-        if dl.delegate.pausing {
-            record.status = "Paused"
-        } else if let error {
-            record.status = "Error"
-            record.error = dl.pendingError ?? error.localizedDescription
-        } else {
-            record.status = "Complete"
-            record.speed = 0
-            if record.size == 0 { record.size = record.received }
-        }
-        updateLocked(id: id) { $0.status = record.status; $0.error = record.error; $0.speed = record.speed; $0.size = record.size }
-        lock.unlock()
-    }
-
     // MARK: - Bantuan
+
+    private func getRecord(id: Int) -> Record? {
+        lock.lock()
+        defer { lock.unlock() }
+        return records.first { $0.id == id }
+    }
 
     private func update(id: Int, _ mutate: (inout Record) -> Void) {
         lock.lock()
@@ -361,14 +392,26 @@ final class NativeDownloadIntake: NSObject {
         records = loaded
         nextId = (records.map(\.id).max() ?? 0) + 1
         // Unduhan yang terputus saat app mati: tandai Paused + hitung ulang
-        // `received` dari ukuran file parsial supaya resume tetap bisa.
+        // `received` dari file segmen yang sudah ada supaya resume tetap bisa.
         for index in records.indices {
             if records[index].status == "Downloading" {
                 records[index].status = "Paused"
                 records[index].speed = 0
             }
             if records[index].status == "Paused" || records[index].status == "Error" {
-                if let size = try? FileManager.default.attributesOfItem(atPath: records[index].destination)[.size] as? Int64 {
+                var received: Int64 = 0
+                for segmentIndex in records[index].segments.indices {
+                    let segment = records[index].segments[segmentIndex]
+                    let length = segment.end - segment.start + 1
+                    let size = (try? FileManager.default.attributesOfItem(atPath: NativeSegmentedDownloader.segmentsDir.appendingPathComponent(segment.file).path)[.size] as? Int64) ?? 0
+                    let have = min(size, length)
+                    records[index].segments[segmentIndex].received = have
+                    records[index].segments[segmentIndex].done = have >= length
+                    received += have
+                }
+                if !records[index].segments.isEmpty {
+                    records[index].received = received
+                } else if let size = try? FileManager.default.attributesOfItem(atPath: records[index].destination)[.size] as? Int64 {
                     records[index].received = size
                 }
             }
@@ -377,8 +420,28 @@ final class NativeDownloadIntake: NSObject {
     }
 }
 
-// Delegate URLSession per unduhan: potongan data datang di antrean delegate,
-// lalu diteruskan ke intake lewat closure.
+// Penampung progres yang aman dipakai dari closure @Sendable: yang
+// dipegang hanya weak intake + id, dan semua mutasi lewat lock intake.
+final class NativeProgressSink: @unchecked Sendable {
+    weak var intake: NativeDownloadIntake?
+    let id: Int
+
+    init(intake: NativeDownloadIntake, id: Int) {
+        self.intake = intake
+        self.id = id
+    }
+
+    func report(bytes: Int64) {
+        intake?.noteBytes(id: id, bytes: bytes)
+    }
+
+    func segmentDone(index: Int, received: Int64) {
+        intake?.noteSegmentDone(id: id, index: index, received: received)
+    }
+}
+
+// Delegate URLSession per unduhan/bagian: potongan data datang di antrean
+// delegate, lalu diteruskan ke intake/downloader lewat closure.
 final class NativeDownloadDelegate: NSObject, URLSessionDataDelegate {
     weak var intake: NativeDownloadIntake?
     let id: Int
