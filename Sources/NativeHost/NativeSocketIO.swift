@@ -11,8 +11,20 @@ enum NativeSocketIO {
 
     // Soket host <-> app: ~/Library/Application Support/MJR Browser/native-host.sock
     static var socketPath: String {
-        FileManager.default.homeDirectoryForCurrentUser
+        #if targetEnvironment(macCatalyst)
+        // homeDirectoryForCurrentUser tidak tersedia di Catalyst — ambil
+        // home asli lewat getpwuid, supaya host & app sepakat di jalur yang sama
+        // (NSHomeDirectory() di app Catalyst mengarah ke container, bukan home asli).
+        var home = NSHomeDirectory()
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+            home = String(cString: dir)
+        }
+        return URL(fileURLWithPath: home)
             .appendingPathComponent("Library/Application Support/\(appSupportFolder)/native-host.sock").path
+    #else
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/\(appSupportFolder)/native-host.sock").path
+    #endif
     }
 
     static func connectUnixSocket(path: String) -> Int32 {
