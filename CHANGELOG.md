@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Added
+
+- Automatic install script for the native Mac app (Bodhi 2026-12-07): `install-mjr-browser-native.sh` — downloads the latest native DMG, copies MJR Browser Native to Applications, clears the quarantine attribute, and opens the app. Architecture is auto-detected (`uname -m`) with `--arm` / `--intel` to choose explicitly.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added
