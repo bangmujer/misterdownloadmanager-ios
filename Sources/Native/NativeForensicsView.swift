@@ -262,7 +262,7 @@ struct NativeForensicsView: View {
     }
 
     private func exportHTML() {
-        if let url = NativeForensicsExport.exportHTML(host: activeHost, events: hostEvents, startTime: store.startTime) {
+        if let url = NativeForensicsExport.exportHTML(host: activeHost, events: hostEvents, startTime: store.startTime, storageDiff: store.storageDiff) {
             lastExportURL = url
             exportMessage = "HTML tersimpan: " + url.lastPathComponent
         } else {

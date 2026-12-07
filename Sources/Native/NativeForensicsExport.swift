@@ -5,7 +5,7 @@ import Foundation
 // yang diganti (Downloads macOS) dan event/startTime jadi parameter
 // (di iOS diambil dari session).
 enum NativeForensicsExport {
-    static func exportHTML(host: String, events: [ForensicEvent], startTime: Date?) -> URL? {
+    static func exportHTML(host: String, events: [ForensicEvent], startTime: Date?, storageDiff: [String] = []) -> URL? {
         let events = events
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmm"
@@ -112,9 +112,9 @@ enum NativeForensicsExport {
             for c in Array(Set(setCookies)).sorted() { html += "<li><code>" + esc(String(c.prefix(200))) + "</code></li>" }
             html += "</ul>"
         }
-        if !forensicStorageDiff.isEmpty {
+        if !storageDiff.isEmpty {
             html += "<h2>Perubahan storage selama rekaman</h2><ul>"
-            for line in forensicStorageDiff { html += "<li>" + esc(line) + "</li>" }
+            for line in storageDiff { html += "<li>" + esc(line) + "</li>" }
             html += "</ul>"
         }
         html += "<h2>Timeline (urut waktu)</h2><table><tr><th>Waktu</th><th>Jenis</th><th>Detail</th><th>Status</th></tr>"
