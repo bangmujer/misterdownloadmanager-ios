@@ -24,6 +24,14 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.13] - 2026-12-08
+
+### Fixed
+
+- Build Mac native gagal di v1.2.12 (run #124, kedua arch, exit code 65) — diperbaiki:
+  - `mjrGlassCard` tidak dikenal target native: helper kaca itu tinggal di `DesignSystem.swift` yang `import UIKit` sehingga tidak bisa masuk target macOS. Kedua helper bersama (`mjrGlassCard`/`mjrGlassPanel`) dipindah ke file SwiftUI murni baru `Sources/App/MJRGlass.swift` yang didaftarkan eksplisit di `project.yml` untuk target native; guard ketersediaan kini menyebut `macOS 26.0` juga, jadi di macOS 14/15 fallback-nya material tipis.
+  - `NativeFilesView`: compiler Swift 6 tidak bisa type-check ternary + interpolasi di dalam `Text(...)` kepala dalam waktu wajar — teks kepala dipindah ke properti `headerText` sendiri.
+
 ## [1.2.12] - 2026-12-08
 
 ### Fixed
