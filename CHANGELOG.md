@@ -24,6 +24,12 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.8] - 2026-12-08
+
+### Fixed
+
+- Tabbar web saat rubber-band atas (Bodhi 2026-12-08): kompensasi visualViewport v1.2.7 di-clamp ke shift positif, sehingga saat overscroll atas (scrollY < 0, vv.offsetTop negatif) bar melorot sampai 48px (bot 718 → 766) lalu snap balik. `vvBottomOffset` kini mengembalikan shift bertanda tanpa clamp (guard isFinite) dan ambang di `buildLiftedTransform` memakai |shift|, jadi bar ditahan di 718 di kedua arah rubber-band — hitungan log 23.605s (shift −42, bot 760 = 718 + 42) klop persis. Sinkronisasi visualViewport kini juga dipanggil langsung di listener scroll/resize sebelum schedule(), dengan fallback rAF tetap dipertahankan, supaya tidak ketinggalan satu frame dari handler scroll. Efek keyboard (vv.height mengecil) belum teruji di perangkat — perlu dites apakah bar ikut naik ke atas keyboard atau gesernya kebesaran.
+
 ## [1.2.7] - 2026-12-08
 
 ### Fixed

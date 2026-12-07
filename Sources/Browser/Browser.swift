@@ -3419,21 +3419,26 @@ final class BrowserSession: ObservableObject {
   // 24px effective margin when the pill top has not landed yet on a
   // fresh document.
   // Visual-viewport compensation: while iOS rubber-banding shifts
-  // the visual viewport (offsetTop grows past the layout viewport),
-  // fixed bottom bars ride up with it even though their computed
-  // bottom never changes. Compensate by the overshoot below the
-  // layout viewport, measured after lift()'s reset/measure cycle
-  // so it can never poison the dead-tail or moved measurements.
+  // the visual viewport, fixed bottom bars ride with it even though
+  // their computed bottom never changes. Compensate by the SIGNED
+  // overshoot of the visual viewport's bottom edge past the layout
+  // viewport's, measured after lift()'s reset/measure cycle so it
+  // can never poison the dead-tail or moved measurements. The sign
+  // matters: a positive shift (toolbar collapse / bottom overscroll)
+  // pushes the bar down, a negative one (top rubber-band) pulls it
+  // up. Keyboard-open behaviour (visual viewport shrinks) is
+  // unproven on device — verify it before treating it as settled.
   function vvBottomOffset(z) {
     if (!window.visualViewport) return 0;
     var vv = window.visualViewport;
     var shift = (vv.offsetTop + vv.height) - window.innerHeight;
-    return shift > 0 ? (shift / z) : 0;
+    if (!isFinite(shift)) return 0;
+    return shift / z;
   }
   function buildLiftedTransform(origTransform, eff, moved, z) {
     var base = moved ? origTransform : (origTransform + ' translateY(' + (-eff) + 'px)');
     var vvShift = vvBottomOffset(z);
-    if (vvShift > 0.5) {
+    if (Math.abs(vvShift) > 0.5) {
       return (base + ' translate3d(0,' + vvShift.toFixed(1) + 'px,0)').trim();
     }
     return base;
@@ -3818,10 +3823,12 @@ final class BrowserSession: ObservableObject {
     if (window.visualViewport) {
       window.visualViewport.addEventListener('scroll', function () {
         lastScrollAt = Date.now();
+        syncLiftedVisualViewport();
         scheduleVisualViewportSync();
         schedule();
       }, { passive: true });
       window.visualViewport.addEventListener('resize', function () {
+        syncLiftedVisualViewport();
         scheduleVisualViewportSync();
         schedule();
       }, { passive: true });
