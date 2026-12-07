@@ -1,4 +1,4 @@
-name: "MJR Browser iOS IPA v1.2.0 — Full rename"
+name: "MJR Browser iOS IPA"
 
 on:
   workflow_dispatch:
