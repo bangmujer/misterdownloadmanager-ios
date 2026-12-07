@@ -109,7 +109,15 @@ final class AIChatStore: ObservableObject {
 
     private let fileURL: URL = {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        // Nama file berbeda di macOS (slice 4): app Catalyst di Mac yang
+        // sama juga menulis mjr-ai-chats.json di ~/Documents — kalau Native
+        // memakai nama yang sama, dua app yang jalan bersamaan bisa saling
+        // menimpa saat menyimpan. iOS tidak berubah (cabang #else).
+        #if os(macOS)
+        return dir.appendingPathComponent("mjr-ai-chats-native.json")
+        #else
         return dir.appendingPathComponent("mjr-ai-chats.json")
+        #endif
     }()
 
     init() {
