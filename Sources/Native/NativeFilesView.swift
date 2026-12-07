@@ -305,10 +305,22 @@ struct NativeDirView: View {
         return contents.filter { wqIsDirectory($0) }.count
     }
 
+    /// Teks kepala diringkas ke properti sendiri: ternary + dua
+    /// interpolasi di dalam Text(...) membuat Swift 6 tidak bisa
+    /// type-check body dalam waktu wajar (native run #124, kedua arch).
+    private var headerText: String {
+        let free = nativeFormatBytes(freeSpaceBytes)
+        if isRoot {
+            "\(folderCount) Folder • \(free) Tersedia"
+        } else {
+            "\(items.count) Item • \(free) Tersedia"
+        }
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                Text(isRoot ? "\(folderCount) Folder • \(nativeFormatBytes(freeSpaceBytes)) Tersedia" : "\(items.count) Item • \(nativeFormatBytes(freeSpaceBytes)) Tersedia")
+                Text(headerText)
                     .font(.subheadline).foregroundStyle(.secondary)
                 if isRoot {
                     storageCard
