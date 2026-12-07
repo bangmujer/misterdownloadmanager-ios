@@ -24,6 +24,13 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.3] - 2026-12-07
+
+### Added
+
+- Auto Normal Inspeksi v6 (Bodhi 2026-12-07): capacitor-cabinet chooser - the number of active capacitor filters is now a 0-8 inline chooser on the Capacitor Cabinet card (power-factor field untouched, visual-condition item untouched), alongside the existing 24/25 room-temperature chooser. Same v6 script on iOS/Catalyst (builtin) and Mac native (Userscripts sheet toggle).
+- Workflow display names no longer carry a version (Bodhi 2026-12-07): "MJR Browser iOS IPA", "MJR Browser macOS DMG", "MJR Browser macOS Native DMG" - the old "v1.2.0 - Full rename" suffix went stale because GitHub workflow names are static strings; the version stays visible in commit messages and release tags.
+
 ## [1.2.2] - 2026-12-07
 
 ### Added

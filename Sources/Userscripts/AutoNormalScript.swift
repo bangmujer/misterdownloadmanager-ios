@@ -1,6 +1,6 @@
 // AutoNormalScript.swift
 //
-// Sumber JS di bawah ini PERSIS Auto-Normal-v5.js (yang sudah lolos
+// Sumber JS di bawah ini PERSIS Auto-Normal-v6.js (yang sudah lolos
 // `node --check`), dibungkus raw string Swift #"""..."""# supaya backslash
 // regex JS tidak perlu di-escape ulang. Jangan edit JS di sini langsung -
 // edit berkas .js-nya, cek node, lalu regenerate literal ini.
@@ -12,17 +12,18 @@ import Foundation
 
 extension BrowserExtension {
 
-    /// Otomatisasi form inspeksi E&I (Auto Normal v5): memilih opsi
+    /// Otomatisasi form inspeksi E&I (Auto Normal v6): memilih opsi
     /// Normal, mengisi angka rutin, dan menampilkan pilihan 24/25
-    /// untuk suhu ruangan. Hanya berjalan di host 10.128.4.218
+    /// untuk suhu ruangan serta pilihan 0-8 untuk jumlah filter
+    /// kapasitor yang aktif. Hanya berjalan di host 10.128.4.218
     /// (lihat `matches` di entri builtin) dan aktif secara default.
     static func autoNormalSource() -> String {
         return #"""
         // ==UserScript==
-        // @name         Auto Normal Otomatis - E&I v5
+        // @name         Auto Normal Otomatis - E&I v6
         // @namespace    http://tampermonkey.net/
-        // @version      5.0
-        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27. Untuk suhu ruangan, script menampilkan pilihan 24/25 di dalam kartu dan pengguna yang memilih. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri.
+        // @version      6.0
+        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri.
         // @match        *://10.128.4.218/*
         // @match        http://10.128.4.218:5000/inspection/*
         // @noframes
@@ -34,15 +35,15 @@ extension BrowserExtension {
             'use strict';
 
             // Cegah pasang ganda kalau mesin mengevaluasi script dua kali di dokumen yang sama.
-            if (window.__autoNormalV5) return;
-            window.__autoNormalV5 = true;
+            if (window.__autoNormalV6) return;
+            window.__autoNormalV6 = true;
 
             function norm(s) {
                 return (s || '').replace(/\s+/g, '').toLowerCase();
             }
 
             // ------------------------------------------------------------------
-            // Bagian 1: opsi Normal (dari v3/v4, tidak berubah perilakunya)
+            // Bagian 1: opsi Normal (dari v3/v4/v5, tidak berubah perilakunya)
             // ------------------------------------------------------------------
 
             // Jeda pendinginan per opsi: halaman menyimpan draft + me-render ulang
@@ -102,7 +103,8 @@ extension BrowserExtension {
             }
 
             // ------------------------------------------------------------------
-            // Bagian 2: isi angka rutin (baru di v4; suhu ruangan jadi pilihan di v5)
+            // Bagian 2: isi angka rutin + pilihan (baru di v4; pilihan suhu di v5,
+            // pilihan jumlah filter kapasitor di v6)
             // ------------------------------------------------------------------
             //
             // Pencocokan berdasarkan JUDUL item + LABEL kolom, bukan nomor urut —
@@ -114,10 +116,18 @@ extension BrowserExtension {
             // titleGroups: daftar grup kunci; satu grup cocok kalau SEMUA kunci
             // dalam grup itu ada di judul. fieldKeys: kunci label kolom.
             // choices: kalau ada, nilainya TIDAK diisi otomatis — script menampilkan
-            // tombol pilihan di dalam kartu dan pengguna yang memilih.
+            // tombol pilihan di dalam kartu dan pengguna yang memilih. choiceLabel /
+            // choiceSuffix: teks label dan akhiran tombol pilihannya.
             var FILL_RULES = [
                 // Catat suhu ruangan -> pengguna memilih 24 atau 25
-                { choices: ['24', '25'], titleGroups: [['室内温度'], ['suhuruangan']], fieldKeys: ['读数'] },
+                { choices: ['24', '25'], choiceLabel: 'Suhu ruangan:', choiceSuffix: '°C', titleGroups: [['室内温度'], ['suhuruangan']], fieldKeys: ['读数'] },
+                // Capacitor Cabinet, jumlah filter kapasitor yang aktif -> pengguna
+                // memilih 0-8. Kunci judul HANYA bentuk "kabinet" (电容柜 /
+                // capacitorcabinet) — item "Kondisi visual kapasitor" (电容器外观)
+                // tidak cocok karena 器 != 柜 dan tidak mengandung "capacitorcabinet".
+                // Kolom faktor daya (功率因数/faktor daya) sengaja TIDAK punya kunci,
+                // jadi tidak pernah disentuh.
+                { choices: ['0', '1', '2', '3', '4', '5', '6', '7', '8'], choiceLabel: 'Filter kapasitor aktif:', choiceSuffix: '', titleGroups: [['电容柜'], ['capacitorcabinet']], fieldKeys: ['电容投用个数', 'jumlahfilterkapasitor', 'filterkapasitor'] },
                 // Lampu (jumlah lampu rusak) -> 0
                 { value: '0', titleGroups: [['照明lampu'], ['lampu']], fieldKeys: ['损坏个数'] },
                 // Frekuensi pada panel incoming -> 50 Hz
@@ -132,7 +142,7 @@ extension BrowserExtension {
             // Sekali diisi dalam satu sesi halaman, tidak diisi ulang — supaya kalau
             // pengguna menghapus/mengubah nilainya, script tidak melawannya.
             var filledKeys = new Set();
-            // Kolom pilihan suhu yang sudah ditutup tanpa memilih — tidak ditanya lagi sesi ini.
+            // Kolom pilihan yang sudah ditutup tanpa memilih — tidak ditanya lagi sesi ini.
             var declinedKeys = new Set();
             var CHOOSER_CLASS = 'auto-normal-chooser';
 
@@ -149,6 +159,13 @@ extension BrowserExtension {
                     }
                 }
                 return null;
+            }
+
+            function fieldMatches(labelNorm, rule) {
+                for (var j = 0; j < rule.fieldKeys.length; j++) {
+                    if (labelNorm.indexOf(rule.fieldKeys[j]) !== -1) return true;
+                }
+                return false;
             }
 
             function cardTitle(card) {
@@ -196,16 +213,18 @@ extension BrowserExtension {
                 var row = document.createElement('div');
                 row.className = CHOOSER_CLASS;
                 row.setAttribute('data-chooser-for', key);
-                row.style.cssText = 'display:flex;gap:8px;align-items:center;margin:8px 0 2px;font-size:13px;';
+                // flex-wrap: pilihan 0-8 tidak muat sebaris di HP, biarkan mengalir
+                // ke baris kedua di dalam kartu.
+                row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 2px;font-size:13px;';
                 var label = document.createElement('span');
-                label.textContent = 'Suhu ruangan:';
+                label.textContent = rule.choiceLabel || 'Pilih:';
                 label.style.cssText = 'color:#666;';
                 row.appendChild(label);
 
                 rule.choices.forEach(function (choice) {
                     var b = document.createElement('button');
                     b.type = 'button';
-                    b.textContent = choice + '°C';
+                    b.textContent = choice + (rule.choiceSuffix || '');
                     b.style.cssText = 'padding:6px 14px;border:1px solid #ccc;border-radius:8px;background:#fff;font-size:14px;cursor:pointer;';
                     b.addEventListener('click', function (ev) {
                         ev.preventDefault();
@@ -219,7 +238,7 @@ extension BrowserExtension {
                 var x = document.createElement('button');
                 x.type = 'button';
                 x.textContent = '✕';
-                x.setAttribute('aria-label', 'Tutup pilihan suhu');
+                x.setAttribute('aria-label', 'Tutup pilihan');
                 x.style.cssText = 'padding:6px 10px;border:1px solid #eee;border-radius:8px;background:transparent;font-size:13px;color:#999;cursor:pointer;';
                 x.addEventListener('click', function (ev) {
                     ev.preventDefault();
@@ -240,12 +259,12 @@ extension BrowserExtension {
             }
 
             function processCard(card) {
-                var i, j;
+                var i;
                 var btns = card.querySelectorAll('.option-button');
                 for (i = 0; i < btns.length; i++) tryClick(btns[i]);
 
                 // Kalau pengguna mengetik manual di kartu ini, pindai ulang supaya
-                // baris pilihan suhu yang sudah tidak relevan langsung hilang.
+                // baris pilihan yang sudah tidak relevan langsung hilang.
                 if (card.dataset && !card.dataset.autoNormalBound) {
                     card.dataset.autoNormalBound = '1';
                     card.addEventListener('input', function () { processCard(card); }, true);
@@ -256,16 +275,18 @@ extension BrowserExtension {
 
                 // Cari kolom angka target: label cocok dulu; kalau tidak ada yang
                 // cocok dan kartu hanya punya satu kolom angka, pakai kolom itu.
+                // PENGECUALIAN: aturan pilihan (choices) WAJIB cocok label — tanpa
+                // itu, kartu Capacitor Cabinet yang hanya menampilkan kolom faktor
+                // daya akan salah ditempeli pilihan 0-8.
                 var target = null;
+                var labelMatched = false;
                 var rows = card.querySelectorAll('.numeric-row');
                 for (i = 0; i < rows.length && !target; i++) {
                     var rowInput = rows[i].querySelector('input[data-numeric]');
                     if (!rowInput) continue;
                     var label = rows[i].querySelector('label');
                     var labelNorm = norm(label ? label.textContent : '');
-                    for (j = 0; j < rule.fieldKeys.length; j++) {
-                        if (labelNorm.indexOf(rule.fieldKeys[j]) !== -1) { target = rowInput; break; }
-                    }
+                    if (fieldMatches(labelNorm, rule)) { target = rowInput; labelMatched = true; }
                 }
                 if (!target) {
                     var inputs = card.querySelectorAll('input[data-numeric]');
@@ -274,6 +295,7 @@ extension BrowserExtension {
                 if (!target) { removeChooser(card); return; }
 
                 if (rule.choices) {
+                    if (!labelMatched) { removeChooser(card); return; }
                     ensureChooser(card, target, rule);
                 } else {
                     removeChooser(card);
@@ -361,7 +383,7 @@ extension BrowserExtension {
             // Indikator aktif
             window.addEventListener('DOMContentLoaded', function () {
                 var badge = document.createElement('div');
-                badge.textContent = 'Auto Normal v5 aktif';
+                badge.textContent = 'Auto Normal v6 aktif';
                 badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(52,199,89,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
                 document.body.appendChild(badge);
                 setTimeout(function () { badge.remove(); }, 3000);
