@@ -24,6 +24,12 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.6] - 2026-12-08
+
+### Fixed
+
+- Auto Normal v6 now reaches upgraded installs (Bodhi 2026-12-08): the v1.2.3 bundle upgraded the built-in script from v5 to v6, but saved settings keep the old v5 source — the v1.2.1 seed only appends a missing copy and never refreshes it, so the capacitor 0-8 chooser never appeared on phones updated in place (fresh installs were fine). A seed-v15 migration now pushes the current v6 bundle to the pristine saved copy on first launch, keeping the user's on/off toggle; a deleted or edited copy stays untouched. Includes the v1.2.5 sticky-header fallback.
+
 ## [1.2.5] - 2026-12-08
 
 ### Fixed
