@@ -2697,6 +2697,9 @@ final class BrowserSession: ObservableObject {
   var lastScrollAt = 0;
   var lastPostedClearance = null;
   var noBarPosted = false;
+  var mo = null;
+  var vvRafId = null;
+  var APPLIED_TRANSFORM_ATTR = 'data-mjr-applied-transform';
   function postLiftGeometry(clearance) {
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mjrLiftGeometry) {
@@ -3239,7 +3242,7 @@ final class BrowserSession: ObservableObject {
   // only layers spanning the bar are cleared. Originals are saved per
   // element so restore() puts them back.
   function clearBarBackground(el, z) {
-    if (el.hasAttribute(ORIG_BG)) return;
+    if (el.hasAttribute(ORIG_BG) || el.hasAttribute('data-mjr-bg-cleared')) return;
     var cs0 = window.getComputedStyle(el);
     var dark0 = barIsDark(cs0);
     if (dark0 === null) dark0 = isDarkPage();
@@ -3265,9 +3268,10 @@ final class BrowserSession: ObservableObject {
       var t = targets[j];
       t.setAttribute(ORIG_BG, t.style.background || '');
       t.setAttribute(ORIG_SHADOW, t.style.boxShadow || '');
-      t.style.background = 'transparent';
-      t.style.boxShadow = 'none';
+      if (t.style.background !== 'transparent') t.style.background = 'transparent';
+      if (t.style.boxShadow !== 'none') t.style.boxShadow = 'none';
     }
+    el.setAttribute('data-mjr-bg-cleared', '1');
     if (!glass) log('transparent bg ' + describe(el));
   }
   // iOS 26 style tab items: semibold labels (inherited into shadow
@@ -3310,9 +3314,10 @@ final class BrowserSession: ObservableObject {
       var cn = it.className;
       var cls = (typeof cn === 'string') ? cn : '';
       var active = it.hasAttribute('active') || it.getAttribute('aria-selected') === 'true' || it.getAttribute('aria-current') === 'true' || cls.indexOf('active') >= 0 || cls.indexOf('selected') >= 0;
-      it.style.fontWeight = '600';
-      it.style.borderRadius = '999px';
-      it.style.background = active ? 'rgba(127,127,127,0.22)' : 'transparent';
+      var targetBg = active ? 'rgba(127, 127, 127, 0.22)' : 'transparent';
+      if (it.style.fontWeight !== '600') it.style.fontWeight = '600';
+      if (it.style.borderRadius !== '999px') it.style.borderRadius = '999px';
+      if (it.style.background !== targetBg) it.style.background = targetBg;
     }
   }
   function restoreBgOne(t) {
@@ -3350,6 +3355,9 @@ final class BrowserSession: ObservableObject {
     el.removeAttribute(RELEASE_VOTES);
     el.removeAttribute(ORIG_BOTTOM);
     el.removeAttribute(ORIG_TRANSFORM);
+    el.removeAttribute('data-mjr-bg-cleared');
+    el.removeAttribute(APPLIED_TRANSFORM_ATTR);
+    el.removeAttribute('data-mjr-moved');
     var cleared = el.querySelectorAll('[' + ORIG_BG + ']');
     for (var i = 0; i < cleared.length; i++) restoreBgOne(cleared[i]);
     if (el.hasAttribute(ORIG_BG)) restoreBgOne(el);
@@ -3410,6 +3418,36 @@ final class BrowserSession: ObservableObject {
   // the pill (v1.0.58 on-device report). The fallback keeps the same
   // 24px effective margin when the pill top has not landed yet on a
   // fresh document.
+  // Visual-viewport compensation: while iOS rubber-banding shifts
+  // the visual viewport (offsetTop grows past the layout viewport),
+  // fixed bottom bars ride up with it even though their computed
+  // bottom never changes. Compensate by the overshoot below the
+  // layout viewport, measured after lift()'s reset/measure cycle
+  // so it can never poison the dead-tail or moved measurements.
+  function vvBottomOffset(z) {
+    if (!window.visualViewport) return 0;
+    var vv = window.visualViewport;
+    var shift = (vv.offsetTop + vv.height) - window.innerHeight;
+    return shift > 0 ? (shift / z) : 0;
+  }
+  function buildLiftedTransform(origTransform, eff, moved, z) {
+    var base = moved ? origTransform : (origTransform + ' translateY(' + (-eff) + 'px)');
+    var vvShift = vvBottomOffset(z);
+    if (vvShift > 0.5) {
+      return (base + ' translate3d(0,' + vvShift.toFixed(1) + 'px,0)').trim();
+    }
+    return base;
+  }
+  // Write the transform only when the exact string we last applied
+  // differs: reading el.style.transform back is unreliable because
+  // the browser normalizes the serialization (units, spacing).
+  function applyTransformIfChanged(el, nextTransform) {
+    if (!el) return;
+    var prevApplied = el.getAttribute(APPLIED_TRANSFORM_ATTR);
+    if (prevApplied === nextTransform) return;
+    el.style.transform = nextTransform;
+    el.setAttribute(APPLIED_TRANSFORM_ATTR, nextTransform);
+  }
   function liftEff(px, dead, z) {
     var vh = window.innerHeight;
     if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) {
@@ -3423,15 +3461,6 @@ final class BrowserSession: ObservableObject {
     // Reset to the natural position FIRST: the dead-tail measurement
     // below must read the un-lifted rect, and the kept loop's reset
     // does not cover every path that reaches this function.
-    el.style.bottom = el.getAttribute(ORIG_BOTTOM) || '';
-    el.style.transform = el.getAttribute(ORIG_TRANSFORM) || '';
-    // Measure the dead tail fresh on every pass. Caching it once
-    // poisoned the lift forever when the first paint caught a
-    // JS-rendered bar mid-layout: an over-measured tail zeroed the
-    // lift on YouTube/Vidio/CubMu (v1.0.53) and no later pass ever
-    // recovered, while static pages (inspection) measured correctly
-    // once and looked fine. An empty measurement yields dead 0 for
-    // this pass only and is re-measured on the next pass.
     var dead = 0;
     var r0 = cssRect(el, z);
     var cb = visibleContentBottom(el, z);
@@ -3444,7 +3473,6 @@ final class BrowserSession: ObservableObject {
     // so labels clear the pill with room to spare even when px reads low.
     var eff = liftEff(px, dead, z);
     var prevPx = el.getAttribute(LIFT_PX);
-    var prevBottom = el.getAttribute(LIFT_BOTTOM);
     // Hold the lift steady while scrolling: the native chrome height
     // jitters a few px between layout passes as the page scrolls,
     // and re-lifting to each jittered value drags the bar along with
@@ -3457,37 +3485,38 @@ final class BrowserSession: ObservableObject {
       var prevEff = parseFloat(prevPx);
       if (Math.abs(eff - prevEff) <= 16) eff = prevEff;
     }
-    // No early return when the value looks unchanged: pages rewrite
-    // a bar's inline styles between passes (SPA re-renders), and
-    // returning early leaves the page's rewrite in place. The
-    // position is re-asserted on every pass below.
+    // Re-assert on every pass: pages rewrite a bar's inline styles
+    // between passes (SPA re-renders, hide-on-scroll transforms),
+    // and returning early would leave the page's rewrite in place.
+    // Writes below are guarded by exact-value comparison (and by
+    // the stored applied-transform string) so a steady state emits
+    // no new style mutations; mo.takeRecords() at the end of
+    // apply() discards the ones this pass still makes.
     clearBarBackground(el, z);
     stylePivotItems(el);
     el.setAttribute(LIFT_PX, String(eff));
     var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
     var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
-    // No early return when eff is unchanged: the page itself moves its
-    // navbar while scrolling (hide-on-scroll transforms, style
-    // re-renders), overwriting our positioning. Returning early left
-    // the page's move in place, so after scrolling to the very bottom
-    // the bar ended up floating high above the pill. Re-asserting the
-    // position on every pass locks the bar above the pill no matter
-    // what the page does between passes. But the moved check must be
-    // measured from the NATURAL position: measuring it while the bar
-    // is already lifted reads no movement, applies the translateY
-    // fallback ON TOP of bottom, and lifts the bar twice (the v10
-    // regression — bar floating high with a dead glass slab under the
-    // icons). So reset to the saved originals first, then measure.
+    // The moved check must be measured from the NATURAL position:
+    // measuring it while the bar is already lifted reads no movement,
+    // applies the translateY fallback ON TOP of bottom, and lifts
+    // the bar twice (the v10 regression — bar floating high with a
+    // dead glass slab under the icons). So reset to the saved
+    // originals first, then measure.
     if (eff > 0) {
       el.style.bottom = origBottom;
       el.style.transform = origTransform;
+      el.setAttribute(APPLIED_TRANSFORM_ATTR, origTransform);
       var before = el.getBoundingClientRect().bottom;
       el.style.bottom = eff + 'px';
       var moved = (before - el.getBoundingClientRect().bottom) > 3;
-      el.style.transform = moved ? origTransform : (origTransform + ' translateY(' + (-eff) + 'px)');
+      el.setAttribute('data-mjr-moved', moved ? '1' : '0');
+      var nextTransform = buildLiftedTransform(origTransform, eff, moved, z);
+      applyTransformIfChanged(el, nextTransform);
     } else {
-      el.style.bottom = origBottom;
-      el.style.transform = origTransform;
+      el.setAttribute('data-mjr-moved', '0');
+      if (el.style.bottom !== origBottom) el.style.bottom = origBottom;
+      applyTransformIfChanged(el, origTransform);
     }
     el.setAttribute(LIFT_BOTTOM, String(cssRect(el, z).bottom));
     return eff;
@@ -3717,6 +3746,45 @@ final class BrowserSession: ObservableObject {
       lastPostedClearance = clearance;
       postLiftGeometry(clearance);
     }
+    // Flush our own mutations synchronously: the observer above
+    // watches style/class attributes, so apply()'s own writes would
+    // otherwise re-trigger schedule() every 350ms forever. Genuine
+    // page mutations that land after this flush still schedule
+    // normally, and the 1s tick bounds staleness.
+    if (mo && typeof mo.takeRecords === 'function') { mo.takeRecords(); }
+  }
+  // Fast visual-viewport sync: while the visual viewport moves
+  // (iOS rubber-band / keyboard), re-apply the lift transform from
+  // the stored values without waiting for the 350ms schedule()
+  // throttle or re-measuring. Sheets and dialogs are excluded:
+  // only bottom bars get the compensation.
+  function syncLiftedVisualViewport() {
+    if (!lifted || !lifted.length || !window.visualViewport) return;
+    var z = zoom();
+    for (var i = 0; i < lifted.length; i++) {
+      var el = lifted[i];
+      if (!el || !el.isConnected) continue;
+      if (el.hasAttribute(LIFT_KIND_DIALOG) || el.hasAttribute(LIFT_KIND_SHEET)) continue;
+      var eff = parseFloat(el.getAttribute(LIFT_PX) || '0');
+      if (eff <= 0) continue;
+      var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
+      var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
+      var moved = el.getAttribute('data-mjr-moved') === '1';
+      var nextTransform = buildLiftedTransform(origTransform, eff, moved, z);
+      applyTransformIfChanged(el, nextTransform);
+      // The bar is lifted through bottom when moved, through the
+      // transform otherwise: keep the bottom side in agreement if
+      // the page rewrote it between lift passes.
+      var wantBottom = moved ? (eff + 'px') : origBottom;
+      if (el.style.bottom !== wantBottom) el.style.bottom = wantBottom;
+    }
+  }
+  function scheduleVisualViewportSync() {
+    if (!window.visualViewport || vvRafId !== null) return;
+    vvRafId = requestAnimationFrame(function () {
+      vvRafId = null;
+      syncLiftedVisualViewport();
+    });
   }
   function schedule() {
     if (scheduled) return;
@@ -3735,19 +3803,28 @@ final class BrowserSession: ObservableObject {
   function watch() {
     schedule();
     if (window.MutationObserver) {
-      var mo = new MutationObserver(schedule);
+      mo = new MutationObserver(schedule);
       mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
     }
     window.addEventListener('resize', schedule);
     window.addEventListener('orientationchange', schedule);
     window.addEventListener('scroll', schedule);
     window.addEventListener('scroll', function () { lastScrollAt = Date.now(); }, true);
-    if (window.visualViewport) window.visualViewport.addEventListener('scroll', function () { lastScrollAt = Date.now(); });
     // The visual viewport shifts when scrolling settles at the ends
     // and when the keyboard opens/closes; re-lock after those too.
+    // The rAF sync keeps lifted bars visually still while the
+    // visual viewport moves (iOS rubber-band) without waiting for
+    // the 350ms schedule() throttle.
     if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', schedule);
-      window.visualViewport.addEventListener('scroll', schedule);
+      window.visualViewport.addEventListener('scroll', function () {
+        lastScrollAt = Date.now();
+        scheduleVisualViewportSync();
+        schedule();
+      }, { passive: true });
+      window.visualViewport.addEventListener('resize', function () {
+        scheduleVisualViewportSync();
+        schedule();
+      }, { passive: true });
     }
     // Re-apply on a 1s tick as well: on mostly-static pages the
     // MutationObserver goes quiet and a load-time transient (a tall

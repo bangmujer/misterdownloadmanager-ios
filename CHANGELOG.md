@@ -24,6 +24,12 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.7] - 2026-12-08
+
+### Fixed
+
+- Tabbar web keangkat saat scroll / rubber-band (Bodhi 2026-12-08): log [TABBAR-DBG] membuktikan bar `position: fixed` ikut terseret naik mengikuti pergeseran `visualViewport.offsetTop` (83 → 243, rect naik 160px) padahal `bottom: 75px` tidak berubah, dan lift script menulis ulang style yang sama tiap ~350ms lewat throttle `schedule()` + MutationObserver yang mengawasi atribut `style`. Perbaikan di `bottomBarLiftScript`: kompensasi `visualViewport` (`(offsetTop + height) - innerHeight`, dibagi zoom) ditambahkan ke transform SETELAH pengukuran dead/moved selesai, tanpa `!important`, plus sinkronisasi rAF di event scroll/resize visualViewport; penulisan style dijaga equality (termasuk bentuk ternormalisasi `rgba(127, 127, 127, 0.22)` dan string transform tersimpan `data-mjr-applied-transform`); jalur glass `clearBarBackground` kini ditandai agar tidak memindai ulang tiap pass; `mo.takeRecords()` di akhir `apply()` membuang mutasi internal supaya observer tidak memicu loop sendiri (tick 1 detik tetap jadi batas kebasian). Sheet/dialog sengaja tidak dikompensasi; perilaku release 2-vote dan scroll-hold tidak berubah. Termasuk perbaikan v1.2.6 (seed-v15).
+
 ## [1.2.6] - 2026-12-08
 
 ### Fixed
