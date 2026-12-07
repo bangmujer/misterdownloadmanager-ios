@@ -4039,6 +4039,55 @@ final class BrowserSession: ObservableObject {
         for (var i = 1; i < candidates.length; i++) { if (candidates[i].right > best.right) best = candidates[i]; }
         return best;
       }
+      function buttonAtPoint(px, py) {
+        var hit = null;
+        try { hit = document.elementFromPoint(px, py); } catch (e) {}
+        while (hit && hit.shadowRoot) {
+          var inner = null;
+          try { inner = hit.shadowRoot.elementFromPoint(px, py); } catch (e2) {}
+          if (!inner || inner === hit) break;
+          hit = inner;
+        }
+        for (var d = 0; d < 6 && hit; d++) {
+          var tag = hit.tagName;
+          if (tag === 'BUTTON' || (hit.getAttribute && hit.getAttribute('role') === 'button')) return hit;
+          hit = hit.parentElement;
+        }
+        return null;
+      }
+      function pillBlocker(pr) {
+        var pts = [
+          [pr.left + 4, pr.top + 4], [pr.right - 4, pr.top + 4],
+          [pr.left + pr.width / 2, pr.top + pr.height / 2],
+          [pr.left + 4, pr.bottom - 4], [pr.right - 4, pr.bottom - 4]
+        ];
+        for (var i = 0; i < pts.length; i++) {
+          var b = buttonAtPoint(pts[i][0], pts[i][1]);
+          if (b) {
+            var q = b.getBoundingClientRect();
+            if (q.width > 0 && q.height > 0) return q;
+          }
+        }
+        return null;
+      }
+      function unblockPill(btnEl, r) {
+        for (var tries = 0; tries < 4; tries++) {
+          var pr = btnEl.getBoundingClientRect();
+          if (pr.width <= 0) break;
+          btnEl.style.display = 'none';
+          var blocker = pillBlocker(pr);
+          btnEl.style.display = '';
+          if (!blocker) break;
+          var below = blocker.bottom + 8;
+          if (below + pr.height <= r.bottom + 4) {
+            btnEl.style.top = below + 'px';
+          } else {
+            var left = blocker.left - pr.width - 8;
+            if (left >= r.left) { btnEl.style.left = Math.max(8, left) + 'px'; }
+            else break;
+          }
+        }
+      }
       function refresh() {
         var v = bestVideo();
         var show = !!(v && !v.ended && !inPiP(v));
@@ -4072,7 +4121,12 @@ final class BrowserSession: ObservableObject {
             btn.style.left = Math.max(8, r.right - 64) + 'px';
             btn.style.top = Math.max(8, r.top + 10) + 'px';
           }
+          // Verifikasi posisi: geser pil sampai tidak ada tombol lain
+          // di bawahnya (mini-player Beranda punya tombol sudut yang
+          // lolos dari sweep gear). Tetap dua player: tidak ada kontrol
+          // yang disembunyikan, hanya posisi pil yang geser.
           btn.style.display = '';
+          unblockPill(btn, r);
         }
       }
       document.addEventListener('play', refresh, true);

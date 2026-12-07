@@ -24,6 +24,12 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.11] - 2026-12-08
+
+### Fixed
+
+- Pil PiP tidak lagi ketimpa tombol lain di mini-player Beranda YouTube: setelah diletakkan, posisi pil diverifikasi dengan hit-test (5 titik, tembus shadow DOM) dan digeser ke bawah — lalu ke kiri bila mentok — sampai bersih, maks 4 geseran. Tetap dua player: tidak ada kontrol yang disembunyikan, hanya posisi pil yang geser. Mekanisme ini umum untuk semua pemutar mode float, bukan tambalan khusus mini-player.
+
 ## [1.2.10] - 2026-12-08
 
 ### Fixed
