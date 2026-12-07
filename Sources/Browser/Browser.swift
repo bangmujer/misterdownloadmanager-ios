@@ -540,6 +540,13 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
             builtin: true
         ),
         BrowserExtension(
+            name: "Auto Normal Inspeksi",
+            source: BrowserExtension.autoNormalSource(),
+            enabled: true,
+            matches: ["*://10.128.4.218/*"],
+            builtin: true
+        ),
+        BrowserExtension(
             name: "Sembunyikan Iklan Feed",
             source: BrowserExtension.feedAdHiderSource(),
             enabled: true,
