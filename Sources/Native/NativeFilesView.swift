@@ -311,9 +311,9 @@ struct NativeDirView: View {
     private var headerText: String {
         let free = nativeFormatBytes(freeSpaceBytes)
         if isRoot {
-            "\(folderCount) Folder • \(free) Tersedia"
+            return "\(folderCount) Folder • \(free) Tersedia"
         } else {
-            "\(items.count) Item • \(free) Tersedia"
+            return "\(items.count) Item • \(free) Tersedia"
         }
     }
 
