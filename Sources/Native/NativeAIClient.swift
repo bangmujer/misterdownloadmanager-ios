@@ -751,15 +751,16 @@ enum NativeAIClient {
             // and is delivered just before onDone, even for a stopped
             // stream, so a partial answer keeps its numbers.
             var runningUsage = AIUsage()
-            func finish(_ error: String?) {
-                // One MainActor hop delivers usage before onDone, in
-                // order, so the caller can stamp the duration onto the
-                // usage in onDone.
+            // finish runs on the MainActor (the enclosing Task is
+            // @MainActor), so usage is delivered before onDone, in
+            // order, and the caller can stamp the duration onto the
+            // usage in onDone. No inner Task hop: a local func does not
+            // inherit the Task's isolation, so its Task would capture
+            // onUsage/onDone as task-isolated values (Swift 6 error).
+            @MainActor func finish(_ error: String?) {
                 let usage = runningUsage.hasData ? runningUsage : nil
-                Task { @MainActor in
-                    if let usage { onUsage?(usage) }
-                    onDone(error)
-                }
+                if let usage { onUsage?(usage) }
+                onDone(error)
             }
             do {
                 let (bytes, response) = try await URLSession.shared.bytes(for: request)
