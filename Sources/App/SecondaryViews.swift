@@ -367,6 +367,13 @@ struct SettingsView: View {
                     Toggle("Tanpa redirect (klik download langsung ke link final)", isOn: $store.browserSettings.noRedirects)
                     Text("Blokir popup menahan jendela yang dibuka script (window.open); tautan yang diketuk tetap dibuka. Lewati timer mempercepat hitung mundur di halaman download sampai 50x (atau mode Resolver — lihat menu) dan mengaktifkan tombol download yang dikunci timer; timer yang ditegakkan server dan verifikasi manusia (mis. Cloudflare) tidak bisa dilewati; kalau hitung mundurnya ternyata dikunci server, bypass berhenti sendiri supaya halaman berjalan normal. Jam halaman dipercepat 50x selama episode countdown (jam virtual) dan kembali normal setelahnya. Tanpa redirect membuat klik tombol download langsung membuka link finalnya dan membuang popup ke situs lain; popup login/pembayaran yang sah bisa ikut tertahan, matikan kalau perlu.").font(.caption).foregroundStyle(.secondary)
                 }
+                Section("Gestur") {
+                    Toggle("Geser tepi back/forward", isOn: $store.browserSettings.gestureEdgeSwipe)
+                    Toggle("Tarik reload", isOn: $store.browserSettings.gesturePullRefresh)
+                    Toggle("Hard reload", isOn: $store.browserSettings.gestureHardReload)
+                    Toggle("Geser pill alamat untuk pindah tab", isOn: $store.browserSettings.gesturePillTabSwipe)
+                    Text("Geser tepi: sapu dari tepi kiri/kanan halaman untuk back/forward di dalam satu tab. Tarik reload: tarik halaman ke bawah untuk memuat ulang. Hard reload: tekan lama tombol reload untuk memuat ulang tanpa cache. Geser pill: sapu kiri/kanan di pill alamat untuk pindah ke tab browser berikutnya/sebelumnya.").font(.caption).foregroundStyle(.secondary)
+                }
             }
             if focus == .about {
                 Section("About & honest limits") {

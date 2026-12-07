@@ -271,6 +271,25 @@ targets:
       # butuh tipe GrabbedMedia + MediaDetector.YouTubeFormat + MDMLog
       # yang didefinisikan di Sources/Native/NativeYouTubeTypes.swift.
       - path: Sources/YouTube/YouTubeExtraction.swift
+      # Slice 4: logika file (WQFileTools: sort/search/backups/plist/SQLite —
+      # Foundation + CryptoKit + SQLite3 saja, tanpa UIKit) + logika chat AI
+      # (AIChatSessions: sesi/project + persistensi JSON; AIUsage: hitung
+      # token). UI-nya ditulis ulang di Sources/Native (NativeFilesView,
+      # NativeFileEditors, NativeAIView) karena file aslinya memakai
+      # API khusus-iOS (UIDocumentPicker, UIPasteboard, UIColor).
+      - path: Sources/Tools/WQFileTools.swift
+      - path: Sources/Tools/AIChatSessions.swift
+      - path: Sources/Tools/AIUsage.swift
+    resources:
+      # AdBlock (slice 3): aturan Ghostery yang sama seperti app iOS
+      # (WKContentRuleList di sana) — dibaca NativeAdBlock saat start.
+      - path: Sources/Resources/ghostery-rules-1.json
+      - path: Sources/Resources/ghostery-rules-2.json
+      - path: Sources/Resources/ghostery-rules-3.json
+      - path: Sources/Resources/ghostery-rules-4.json
+      - path: Sources/Resources/ghostery-rules-5.json
+      - path: Sources/Resources/ghostery-rules-6.json
+      - path: Sources/Resources/ghostery-rules-7.json
     dependencies:
       - package: CefSwift
         product: CefSwiftUI
@@ -278,6 +297,10 @@ targets:
         product: CefChromium
       - package: YouTubeKit
         product: YouTubeKit
+      # Slice 4: ZIPFoundation dipakai NativeZip (kompres/ekstrak di
+      # My Files) + AIAttachment.zipTextContents (baca isi ZIP).
+      - package: ZIPFoundation
+        product: ZIPFoundation
       - target: MJRNativeHost
         embed: false
     # XcodeGen generates + overwrites info.path on every generate (pelajaran

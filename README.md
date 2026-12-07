@@ -83,7 +83,7 @@ See [FEATURES.md](FEATURES.md) for the detailed feature reference, including wha
 |---|---|---|---|
 | iOS / iPadOS (iPhone, iPad) | iOS 16.0 | Unsigned IPA | Available |
 | macOS (Apple Silicon + Intel) | Mac Catalyst | Universal DMG | Available |
-| macOS Native (Chromium / CEF) | macOS 14.0 | Per-arch DMG (arm64 334 MB, Intel 385 MB) | Available |
+| macOS Native (Chromium / CEF) | macOS 14.0 | Per-arch DMG (arm64 333 MB, Intel 385 MB) | Available |
 | Android / Windows / Linux | — | Native apps | Separate repo: [misterdownloadmanager-multiplatform](https://github.com/bangmujer/misterdownloadmanager-multiplatform) — Windows C# WPF + CefSharp, Linux C# GtkSharp + CEF, Android Kotlin + system WebView (Flutter port retired in v0.4.0) |
 
 iPad has its own layout (sectioned sidebar, two-column Downloads); macOS opens on the Browser in Floating Chrome: a full-bleed page with a floating pill toolbar and a slide-in sidebar (Start Page, tab groups, tabs, Saved), AI/My Files/Tools as panel overlays. Other tabs live in a unified Mac shell (app sidebar with navigation + recent + favourites); Downloads is a compact table with filters/search/sort, My Files is Finder-style with a locations sidebar, and Tools is a category workspace. Builds run on GitHub Actions for every push to `main`.
@@ -104,13 +104,13 @@ Download the latest build from the [releases page](https://github.com/bangmujer/
   curl -L -o MJRBrowser.dmg https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser.dmg
   ```
 
-- **macOS Native (Chromium / CEF)** — a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. Download the DMG for your architecture from the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases): [MJRBrowser-Native-arm64.dmg](https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser-Native-arm64.dmg) (Apple Silicon, 334 MB) or [MJRBrowser-Native-intel.dmg](https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser-Native-intel.dmg) (Intel, 385 MB).
+- **macOS Native (Chromium / CEF)** — a separate native Mac app with the real Chromium engine (CEF 158), built alongside the Catalyst app above. Download the DMG for your architecture from the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases): [MJRBrowser-Native-arm64.dmg](https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser-Native-arm64.dmg) (Apple Silicon, 333 MB) or [MJRBrowser-Native-intel.dmg](https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser-Native-intel.dmg) (Intel, 385 MB).
 
   ```sh
   curl -L -o MJRBrowser-Native-arm64.dmg https://github.com/bangmujer/mjr-browser-ios-macos/releases/download/latest/MJRBrowser-Native-arm64.dmg
   ```
 
-  Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"MJR Browser Native.app"` once (unsigned — Tahoe needs the quarantine cleared). It has page translate, Chrome Web Store extensions, Widevine (L3), and Chrome DevTools, plus a Chrome native messaging host so the upstream Mister Download Manager extension can hand downloads to the app — with auto-capture, a video button with lookup, and multi-connection segmented downloads — and a YouTube resolver that merges video+audio into one .mp4 — see [FEATURES.md](FEATURES.md). Automatic install with an architecture choice is documented below under Installing on macOS.
+  Install it the same way as the Catalyst app: drag into Applications, then run `xattr -cr /Applications/"MJR Browser Native.app"` once (unsigned — Tahoe needs the quarantine cleared). It has page translate, Chrome Web Store extensions, Widevine (L3), and Chrome DevTools, plus a Chrome native messaging host so the upstream Mister Download Manager extension can hand downloads to the app — with auto-capture, a video button with lookup, and multi-connection segmented downloads — and a YouTube resolver that merges video+audio into one .mp4, and a Downloads window (toolbar button or Cmd+J) listing every download with progress, speed, and pause/resume/open actions — see [FEATURES.md](FEATURES.md). Automatic install with an architecture choice is documented below under Installing on macOS.
 
 ### Installing on macOS (including Hackintosh)
 
@@ -162,7 +162,8 @@ The IPA is unsigned and is not distributed through the App Store; a sideloading 
 ### Release history
 
 Every version has its own release page with the changelog for that
-version: [v1.1.21](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/v1.1.21),
+version: [v1.2.0](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/v1.2.0),
+[v1.1.21](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/v1.1.21),
 [v1.1.20](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/v1.1.20),
 [v1.1.19](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/v1.1.19),
 [v1.1.18](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/v1.1.18),
@@ -178,8 +179,7 @@ version: [v1.1.21](https://github.com/bangmujer/mjr-browser-ios-macos/releases/t
 The rolling build is on the
 [latest](https://github.com/bangmujer/mjr-browser-ios-macos/releases/tag/latest)
 release page. Versions before v1.1.9 have no GitHub release page (see
-[CHANGELOG.md](CHANGELOG.md) for their notes). v1.2.0 publishes when its
-CI goes green.
+[CHANGELOG.md](CHANGELOG.md) for their notes). v1.2.0 is published with all four files, including both native DMGs.
 
 ## Build from Source
 

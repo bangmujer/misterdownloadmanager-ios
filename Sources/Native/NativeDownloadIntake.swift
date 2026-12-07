@@ -388,6 +388,18 @@ final class NativeDownloadIntake: NSObject, @unchecked Sendable {
         return true
     }
 
+    // MARK: - Daftar untuk UI tabel unduhan (slice 2)
+
+    /// Snapshot semua record (aman thread — dikunci) untuk UI tabel
+    /// unduhan native. Intake bukan ObservableObject, jadi view model
+    /// memanggil ini berkala (polling 0,5 detik selagi jendela Unduhan
+    /// terbuka).
+    func allRecords() -> [Record] {
+        lock.lock()
+        defer { lock.unlock() }
+        return records
+    }
+
     // MARK: - Daftar recent untuk popup ekstensi
 
     func recent(filter: String, search: String, limit: Int) -> [String: Any] {
