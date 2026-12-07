@@ -149,7 +149,7 @@ struct NativeTextEditorView: View {
                 attr.addAttribute(.foregroundColor, value: color, range: match.range)
             }
         }
-        paint(#"//.*|/\*[\s\S]*?\*/|#.*$"# , color: .secondaryLabel, options: [.anchorsMatchLines])
+        paint(#"//.*|/\*[\s\S]*?\*/|#.*$"# , color: .secondaryLabelColor, options: [.anchorsMatchLines])
         paint(#""(?:\\.|[^"\\])*""#, color: .systemOrange)
         paint(#"\b\d+(?:\.\d+)?\b"#, color: .systemPurple)
         switch ext {

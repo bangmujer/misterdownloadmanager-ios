@@ -207,7 +207,7 @@ final class NativeUserScripts: ObservableObject {
 
     /// Baca blok `// ==UserScript== ... // ==/UserScript==`. Tanpa blok
     /// metadata: jalan di semua halaman, document-start, semua frame.
-    static func parseMetadata(_ source: String) -> Metadata {
+    private static func parseMetadata(_ source: String) -> Metadata {
         var meta = Metadata()
         var inBlock = false
         for line in source.components(separatedBy: .newlines) {

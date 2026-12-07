@@ -25,6 +25,8 @@ struct NativeBrowserView: View {
     @State private var showingDownloads = false
     // Slice 4 — My Files, AI, Tools: dibuka sebagai sheet dari toolbar.
     @State private var showingFiles = false
+    // Round 2 — Rekam Forensik: panel rekaman per host (toolbar + sheet).
+    @State private var showingForensics = false
     @State private var showingAI = false
     @State private var showingTools = false
     @FocusState private var addressFocused: Bool
@@ -75,6 +77,7 @@ struct NativeBrowserView: View {
         .sheet(isPresented: $showingUserScripts) {
             NativeUserScriptsView(tabs: tabManager.tabs)
         }
+        .sheet(isPresented: $showingForensics) { NativeForensicsView(tabManager: tabManager) }
         .sheet(isPresented: $showingDownloads) { NativeDownloadsView() }
         // Slice 4: sheet My Files / AI / Tools.
         .sheet(isPresented: $showingFiles) { NativeFilesView() }
@@ -234,6 +237,11 @@ struct NativeBrowserView: View {
             }
             .help("DevTools")
             .keyboardShortcut("i", modifiers: [.command, .option])
+
+            Button(action: { showingForensics = true }) {
+                Image(systemName: "magnifyingglass.circle")
+            }
+            .help("Rekam Forensik")
 
             Button(action: { showingDownloads = true }) {
                 Image(systemName: "arrow.down.circle")
