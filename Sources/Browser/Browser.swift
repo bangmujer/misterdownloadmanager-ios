@@ -743,6 +743,8 @@ struct BrowserSettings: Codable {
     var gestureEdgeSwipe: Bool = true
     var gesturePullRefresh: Bool = true
     var gestureHardReload: Bool = true
+    /// Geser pill alamat kiri/kanan = pindah tab browser (v1.2.0+1).
+    var gesturePillTabSwipe: Bool = true
     var bookmarks: [BrowserBookmark] = BrowserBookmark.defaults
     /// Urutan + visibilitas seksi halaman awal (Favorit, Laporan
     /// Privasi, Daftar Bacaan, Terakhir Dikunjungi, Sering
@@ -1506,6 +1508,22 @@ final class BrowserSession: ObservableObject {
     func reopenClosedTab() {
         guard let last = closedTabs.popLast(), !last.urlString.isEmpty, let url = URL(string: last.urlString) else { return }
         newTab(url: url)
+    }
+
+    /// Pindah ke tab browser berikutnya/sebelumnya (gestur geser pill,
+    /// Cmd+Option+Panah di Catalyst). Melingkar: dari tab terakhir
+    /// kembali ke pertama, dan sebaliknya — geser berulang tidak
+    /// pernah mentok di ujung.
+    func selectNextTab() {
+        guard tabs.count > 1, let idx = tabs.firstIndex(where: { $0.id == selectedID }) else { return }
+        selectedID = tabs[(idx + 1) % tabs.count].id
+        saveTabs()
+    }
+
+    func selectPreviousTab() {
+        guard tabs.count > 1, let idx = tabs.firstIndex(where: { $0.id == selectedID }) else { return }
+        selectedID = tabs[(idx - 1 + tabs.count) % tabs.count].id
+        saveTabs()
     }
 
     /// Replace a tab with a fresh start-page tab (new identity, so the old
@@ -6977,6 +6995,12 @@ struct BrowserView: View {
     }
 
     /// Keyboard shortcuts kept from the old overflow Menu (Cmd+T/R/L/F/D/W/]/P and zoom).
+    /// Diperluas v1.2.0+1: perintah menu bar macOS (Cmd+N/J/,/1…5/Shift+B)
+    /// dibawa ke sini supaya keyboard iPad/iPhone dapat akses cepat yang
+    /// sama — tombol ini hanya hidup di floatingNavBar iPhone/iPad, jadi
+    /// di Catalyst tidak ada dobel dengan MJRCommands. Cmd+Option+Panah
+    /// pindah tab browser (Chrome-style; Cmd+1…5 sudah dipakai pindah
+    /// tab app, jadi nomor tidak dipakai buat tab browser).
     private var menuKeyboardShortcuts: some View {
         VStack {
             Button { session.newTab() } label: { EmptyView() }.keyboardShortcut("t", modifiers: .command)
@@ -6996,6 +7020,25 @@ struct BrowserView: View {
             Button { if session.selectedTab?.showsStartPage != true { session.printCurrentPage() } } label: { EmptyView() }.keyboardShortcut("p", modifiers: .command)
             Button { session.reopenClosedTab() } label: { EmptyView() }.keyboardShortcut("t", modifiers: [.command, .shift])
             Button { if session.selectedTab?.showsStartPage != true { showingDevTools = true } } label: { EmptyView() }.keyboardShortcut("i", modifiers: [.command, .option])
+            Button { session.selectNextTab() } label: { EmptyView() }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            Button { session.selectPreviousTab() } label: { EmptyView() }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            // Perintah menu bar macOS, dikirim lewat NotificationCenter
+            // seperti MJRCommands — observer-nya di ContentView /
+            // BrowserView aktif juga di iOS (di sana notifikasi ini
+            // tidak pernah dikirim, sampai tombol ini mengirimnya).
+            Button { NotificationCenter.default.post(name: .mjrNewDownload, object: nil) } label: { EmptyView() }.keyboardShortcut("n", modifiers: .command)
+            Button { NotificationCenter.default.post(name: .mjrSelectTab, object: nil, userInfo: ["tab": "downloads"]) } label: { EmptyView() }.keyboardShortcut("j", modifiers: .command)
+            Button { NotificationCenter.default.post(name: .mjrOpenSettings, object: nil) } label: { EmptyView() }.keyboardShortcut(",", modifiers: .command)
+            Button { NotificationCenter.default.post(name: .mjrSelectTab, object: nil, userInfo: ["tab": "downloads"]) } label: { EmptyView() }.keyboardShortcut("1", modifiers: .command)
+            Button { NotificationCenter.default.post(name: .mjrSelectTab, object: nil, userInfo: ["tab": "browser"]) } label: { EmptyView() }.keyboardShortcut("2", modifiers: .command)
+            Button { NotificationCenter.default.post(name: .mjrSelectTab, object: nil, userInfo: ["tab": "ai"]) } label: { EmptyView() }.keyboardShortcut("3", modifiers: .command)
+            Button { NotificationCenter.default.post(name: .mjrSelectTab, object: nil, userInfo: ["tab": "files"]) } label: { EmptyView() }.keyboardShortcut("4", modifiers: .command)
+            Button { NotificationCenter.default.post(name: .mjrSelectTab, object: nil, userInfo: ["tab": "tools"]) } label: { EmptyView() }.keyboardShortcut("5", modifiers: .command)
+            // Di iOS tidak ada efek tampak (sidebar Mac hanya dirender
+            // di layout Mac); di Catalyst tombol ini tidak ada karena
+            // floatingNavBar hanya dipakai layout iPhone/iPad — yang
+            // jalan di sana perintah menu bar MJRCommands.
+            Button { NotificationCenter.default.post(name: .mjrToggleSidebar, object: nil) } label: { EmptyView() }.keyboardShortcut("b", modifiers: [.command, .shift])
         }
         .opacity(0)
     }
@@ -7812,6 +7855,29 @@ struct BrowserView: View {
                 addressDraft = collapsedAddressText(for: newValue)
             }
         }
+        // Geser pill kiri/kanan = pindah tab browser (v1.2.0+1):
+        // simultaneous, jadi tap/long-press di dalam pill (fokus
+        // alamat, long-press reload = hard reload, tombol-tombol)
+        // tetap jalan. Guard isEditingAddress: seret kursor di dalam
+        // kolom alamat yang sedang diedit tidak boleh pindah tab.
+        .simultaneousGesture(pillTabSwipeGesture)
+    }
+
+    /// Swipe horizontal di pill alamat: geser kiri = tab berikutnya,
+    /// geser kanan = tab sebelumnya (melengkapi geser tepi WebKit yang
+    /// back/forward di dalam satu tab). Threshold: >60pt dan dominan
+    /// horizontal, supaya sapuan vertikal halaman dan gerakan kecil
+    /// tidak ikut terpicu. Bisa dimatikan di Settings → Browser →
+    /// Gestur (gesturePillTabSwipe).
+    private var pillTabSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 30)
+            .onEnded { value in
+                guard store.browserSettings.gesturePillTabSwipe, !isEditingAddress else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) > 60, abs(dx) > abs(dy) * 2 else { return }
+                if dx < 0 { session.selectNextTab() } else { session.selectPreviousTab() }
+            }
     }
 
     private func commitAddress() {
@@ -11003,12 +11069,6 @@ struct AdBlockPanelView: View {
                     Toggle("Deteksi alamat", isOn: binding(\.detectAddresses))
                     Toggle("Web Inspector", isOn: binding(\.webInspector))
                     Toggle("Tanpa redirect", isOn: binding(\.noRedirects))
-                }
-                Section("Gestur") {
-                    Toggle("Tombol DevTools", isOn: binding(\.showDevToolsButton))
-                    Toggle("Geser tepi back/forward", isOn: binding(\.gestureEdgeSwipe))
-                    Toggle("Tarik reload", isOn: binding(\.gesturePullRefresh))
-                    Toggle("Hard reload", isOn: binding(\.gestureHardReload))
                 }
                 Section("Situs ini") {
                     editorRow(title: "Freeze timer", detail: countDetail(store.browserSettings.freezeTimerHosts.count, "situs")) { editor = .freeze }
