@@ -53,7 +53,7 @@ Three workflows run on every push to `main` (and on manual dispatch), under a co
 
 - `.github/workflows/build-ipa.yml` — job `build-ipa` on `macos-15`: selects the latest Xcode, installs XcodeGen, generates the project, compile-checks the `MJRBrowserMac` target, archives the `MJRBrowser` scheme, packages the unsigned IPA, uploads the `mjrbrowser-ios-unsigned-ipa` artifact (30 days), and publishes the release.
 - `.github/workflows/build-mac.yml` — jobs `build-mac-arm64` (`macos-15`) and `build-mac-intel` (`macos-15-intel`) archive the `MJRBrowserMac` scheme with `ARCHS` pinned, then job `merge-dmg` downloads both archives, merges the Universal app, packages the DMG, uploads the `mjrbrowser-macos-dmg` artifact (30 days), and publishes the release.
-- `.github/workflows/build-native-mac.yml` — jobs `build-native-arm64` (`macos-15`) and `build-native-intel` (`macos-15-intel`) build the `MJRBrowserNative` scheme (AppKit + CEF), then job `package-dmgs` wraps each arch's app into its own DMG (lzma/ULMO, per-arch: arm64 ~313 MB, Intel ~364 MB) and uploads the two `mjrbrowser-macos-native-*-dmg` artifacts (30 days), and publishes the release (both per-arch DMGs are uploaded to the versioned and `latest` releases).
+- `.github/workflows/build-native-mac.yml` — jobs `build-native-arm64` (`macos-15`) and `build-native-intel` (`macos-15-intel`) build the `MJRBrowserNative` scheme (AppKit + CEF), then job `package-dmgs` wraps each arch's app into its own DMG (lzma/ULMO, per-arch: arm64 ~333 MB, Intel ~385 MB) and uploads the two `mjrbrowser-macos-native-*-dmg` artifacts (30 days), and publishes the release (both per-arch DMGs are uploaded to the versioned and `latest` releases).
 
 A run queued for ~15 minutes without a macOS runner is cancelled by GitHub (job conclusion `cancelled`, run conclusion `failure`, no steps); re-trigger it from the Actions page.
 
@@ -65,10 +65,10 @@ Every green push to `main` publishes two releases (never just `latest`):
 - `latest` — prerelease, rolling build from `main`, same artifacts, body pointing at the versioned release.
 
 All published releases are on the [releases page](https://github.com/bangmujer/mjr-browser-ios-macos/releases).
-Each versioned release from v1.1.9 to v1.1.21 has its own page with the
+Each versioned release from v1.1.9 to v1.2.0 has its own page with the
 changelog for that version; v1.1.22 was never published (superseded by
 v1.2.0) and versions before v1.1.9 have no GitHub release page.
-v1.2.0 publishes automatically when its CI goes green.
+v1.2.0 is published with all four files, including both native DMGs.
 
 ### Release-body template (automatic)
 
