@@ -519,6 +519,7 @@ enum NativeAIClient {
     /// the page context as the system prompt. Returns the streaming
     /// task so the caller can stop it (the sheet's Stop button).
     @discardableResult
+    @MainActor
     static func askChat(provider: AIProvider, model: String, apiKey: String, endpoint: String = "",
                         attachment: AIAttachment? = nil,
                         messages: [(role: String, text: String)],
@@ -536,6 +537,7 @@ enum NativeAIClient {
     /// Image generation for the ChatGPT provider only: the OpenAI
     /// Images API. Other providers cannot generate images from this
     /// app, and the Balitech gateway rejects image content outright.
+    @MainActor
     static func generateImage(prompt: String, model: String, size: String, apiKey: String,
                               onDone: @escaping (Data?, String?) -> Void) -> Task<Void, Never> {
         // Task @MainActor: onDone bukan @Sendable (closure view yang
@@ -735,6 +737,7 @@ enum NativeAIClient {
     }
 
     @discardableResult
+    @MainActor
     private static func stream(request: URLRequest, provider: AIProvider,
                                onToken: @escaping (String) -> Void,
                                onDone: @escaping (String?) -> Void,
