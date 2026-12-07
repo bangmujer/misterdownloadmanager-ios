@@ -538,7 +538,11 @@ enum NativeAIClient {
     /// app, and the Balitech gateway rejects image content outright.
     static func generateImage(prompt: String, model: String, size: String, apiKey: String,
                               onDone: @escaping (Data?, String?) -> Void) -> Task<Void, Never> {
-        Task {
+        // Task @MainActor: onDone bukan @Sendable (closure view yang
+        // menyentuh @State) — Task biasa menolak menangkapnya di Swift 6.
+        // Closure @MainActor itu sendiri Sendable, jadi ini legal; kerja
+        // jaringan tetap suspend di await, tidak memblokir MainActor.
+        Task { @MainActor in
             var request = URLRequest(url: URL(string: "https://api.openai.com/v1/images/generations")!)
             request.httpMethod = "POST"
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -735,7 +739,10 @@ enum NativeAIClient {
                                onToken: @escaping (String) -> Void,
                                onDone: @escaping (String?) -> Void,
                                onUsage: ((AIUsage) -> Void)? = nil) -> Task<Void, Never> {
-        Task {
+        // Task @MainActor — alasan sama seperti generateImage: onToken /
+        // onDone / onUsage bukan @Sendable (closure view + pendingUsage
+        // yang dipakai bersama), tapi closure @MainActor itu Sendable.
+        Task { @MainActor in
             // Token usage accumulates from the usage chunks (the final
             // chunk for OpenAI/Gemini, start+delta events for Claude)
             // and is delivered just before onDone, even for a stopped
