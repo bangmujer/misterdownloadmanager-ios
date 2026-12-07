@@ -723,7 +723,7 @@ enum NativeForensics {
 
 // MARK: - Session state + recording control
 
-extension BrowserSession {
+extension NativeForensics {
     static let forensicEventCap = 500
 
 
@@ -799,7 +799,9 @@ final class NativeForensicsStore {
         }
     }
 
-    static var downloadsDirectory: URL { NativeForensics.downloadsDirectory }
+    // nonisolated: hanya menghitung path ~/Downloads, tidak menyentuh
+    // state store — dipakai dari static func nonisolated (export HTML/JSON).
+    nonisolated static var downloadsDirectory: URL { NativeForensics.downloadsDirectory }
 
     /// `DevToolsRouter.stringDict` (iOS) — ubah dict JS jadi [String: String].
     static func stringDict(_ value: Any?) -> [String: String] {
