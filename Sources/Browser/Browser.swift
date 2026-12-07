@@ -1283,11 +1283,17 @@ final class BrowserSession: ObservableObject {
     // Latest settings, kept in sync by applyRulesAndScripts, for delegate
     // callbacks that do not receive the view's settings value.
     var latestSettings = BrowserSettings()
-    // Bottom scroll padding for every web view, so the last row of a page
-    // can scroll fully above the floating navbar + tab bar while the page
-    // itself still paints to the physical bottom edge (visible through the
-    // translucent chrome). Set from the browser view's GeometryReader:
-    // real bottom safe-area inset + navbar lift + navbar height.
+    // Scroll-indicator bottom padding for every web view (the scroll
+    // bar track ends above the floating navbar). The CONTENT clearance
+    // that used to live here as a bottom contentInset moved into the
+    // page itself (body padding-bottom, set by the bottom-bar lift
+    // script): a bottom contentInset lets the page scroll past the
+    // content-based scroll limit, but WebKit's sticky range ends at
+    // that limit — a sticky header froze mid-page on the inspection
+    // site (Dec 2026: stuck only to scrollY 211 = contentHeight -
+    // viewportHeight, Safari without the inset was fine). Set from
+    // the browser view's GeometryReader: real bottom safe-area inset
+    // + navbar lift + navbar height.
     var bottomScrollInset: CGFloat = 120 {
         didSet { applyScrollInsets() }
     }
@@ -1311,9 +1317,16 @@ final class BrowserSession: ObservableObject {
             // reset the bottom inset to zero on every safe-area update and
             // the final rows would hide behind the navbar again. Own the
             // insets instead; the top still follows the real safe area.
+            // The bottom contentInset is the SAFE AREA ONLY: a larger
+            // bottom inset extends scrolling past the content, but
+            // WebKit ends the sticky range at the content-based scroll
+            // limit, so sticky headers froze mid-page (inspection site,
+            // Dec 2026). The chrome clearance for the last rows now
+            // lives in the page as body padding (lift script), which
+            // extends the content itself, so sticky keeps working.
             let top = webView.safeAreaInsets.top
             webView.scrollView.contentInsetAdjustmentBehavior = .never
-            webView.scrollView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottomScrollInset, right: 0)
+            webView.scrollView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: webView.safeAreaInsets.bottom, right: 0)
             webView.scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottomScrollInset, right: 0)
             // Fixed/sticky bottom bars ignore the scroll inset, so push
             // the same height to the lift script (bottomBarLiftScript).
@@ -2678,6 +2691,7 @@ final class BrowserSession: ObservableObject {
   var DRAWER_PAD = 'data-mjr-drawer-pad';
   var DRAWER_PAD_TARGET = 'data-mjr-pad-target';
   var ORIG_PAD_BOTTOM = 'data-mjr-orig-pad-bottom';
+  var BODY_PAD_ATTR = 'data-mjr-orig-body-pad';
   var SHEET_STRETCHED = 'data-mjr-sheet';
   var GLASS_STYLE_ID = 'mjr-glass-dialog';
   var lastScrollAt = 0;
@@ -3541,11 +3555,51 @@ final class BrowserSession: ObservableObject {
     el.setAttribute(RELEASE_VOTES, String(v));
     return false;
   }
+  // v1.2.4: the floating pill's clearance as body padding-bottom.
+  // The native scroll view no longer carries a bottom contentInset
+  // (it truncated WebKit's sticky range: a sticky header stuck only
+  // to the content-based scroll limit while the inset let the page
+  // scroll past it — inspection header froze at scrollY 211). The
+  // clearance that lets the last row scroll above the pill lives
+  // here instead, on every site: body padding extends the content
+  // itself, so the sticky range grows with it. The value mirrors
+  // liftEff with no dead tail, so page content ends 24px above the
+  // pill top, the same margin the lifted bars get. Gated on the
+  // planted pill top: with no pill (Mac, or the pill sitting below
+  // the page area) the padding stays at the page's own value. The
+  // page's original padding is saved once (attribute, like the
+  // drawer pad) and every pass recomputes from it, so re-asserts
+  // never accumulate and SPA rewrites are healed on the next pass.
+  function applyBodyPad(z) {
+    try {
+      var body = document.body;
+      if (!body) return;
+      if (!(z > 0)) z = 1;
+      var pillTop = window.__mjrPillTop;
+      var eff = 0;
+      if (typeof pillTop === 'number' && pillTop > 0) {
+        eff = Math.max(0, (window.innerHeight - (pillTop / z)) + 24);
+      }
+      var origAttr = body.getAttribute(BODY_PAD_ATTR);
+      var orig = 0;
+      if (origAttr === null) {
+        var csb = window.getComputedStyle(body);
+        orig = parseFloat(csb.paddingBottom) || 0;
+        body.setAttribute(BODY_PAD_ATTR, String(orig));
+      } else {
+        orig = parseFloat(origAttr) || 0;
+      }
+      var want = orig + eff;
+      var cur = parseFloat(body.style.paddingBottom) || 0;
+      if (Math.abs(cur - want) > 0.5) body.style.paddingBottom = want + 'px';
+    } catch (e) {}
+  }
   function apply() {
     installGlassDialogStyle();
     var px = window.__mjrChromeBottom || 0;
     var z = zoom();
     var vh = window.innerHeight;
+    applyBodyPad(z);
     // Keep connected, visible bars lifted without re-validating their
     // rects: re-validation disagrees with the lifted position under
     // zoom and flickers. Hidden/removed bars are restored.

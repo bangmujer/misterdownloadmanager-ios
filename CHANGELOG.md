@@ -24,6 +24,12 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.4] - 2026-12-08
+
+### Fixed
+
+- Sticky headers no longer freeze mid-page (Bodhi 2026-12-08): a bottom `contentInset` on the scroll view let pages scroll past the content-based scroll limit, but WebKit ends the sticky range at that limit — the inspection site's sticky header stuck only to scrollY 211 (contentHeight − viewportHeight) and then froze, while Safari (no manual inset) was fine. The chrome clearance now lives in the page as `body` padding-bottom, set by the bottom-bar lift script on every site (same margin the lifted bars get, gated on the planted pill top, original padding saved and restored), and the scroll view's bottom contentInset is the safe area only. Scroll-indicator insets are unchanged. Diagnosed with the temporary [STICKY] userscript: header, ancestors, and zoom were all clean; only the scroll geometry limited the range.
+
 ## [1.2.3] - 2026-12-07
 
 ### Added
