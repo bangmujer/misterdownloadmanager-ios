@@ -24,6 +24,16 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.9] - 2026-12-08
+
+### Fixed
+
+- Reload yang kadang mati total (Bodhi 2026-12-08): navigasi yang menggantung selamat dari `reload()` apa adanya, sehingga satu-satunya jalan pulang adalah kill app atau tutup tab. `reload()`/`hardReload()` kini memanggil `stopLoading()` dulu supaya retry mulai dari keadaan bersih di tab yang sama; cabang URL-juga-diulang kini mencoba bentuk percent-encoded kalau `URL(string:)` menolak string URL tab. `webViewWebContentProcessDidTerminate` kini memuat ulang URL tab yang sedang tampil saat proses web-nya diambil alih sistem (jetsam), jadi halaman yang mendadak kosong kembali sendiri tanpa kill app/tutup tab. Tidak ada jalur keputusan navigasi yang ditemukan menelan reload biasa (blokir host iklan, HTTPS-Only, no-redirect, dan tangkap unduhan tidak menyentuh reload normal).
+
+### Added
+
+- Salin Link di menu tekan-lama kartu tab (Tab Overview): selain Buka tab/grup/Tutup tab, kini ada "Salin Link" untuk URL tab itu (disembunyikan kalau tab belum punya URL). Pola yang sama dengan menu tekan-lama pil alamat.
+
 ## [1.2.8] - 2026-12-08
 
 ### Fixed

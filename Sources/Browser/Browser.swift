@@ -1681,19 +1681,30 @@ final class BrowserSession: ObservableObject {
         // re-shows it with the fresh code). Leaving it up hides the
         // loading state and makes Reload look dead.
         clearLoadError(for: selectedID)
+        // A hung provisional navigation survives reload() untouched,
+        // so a stuck page can only be fixed by killing the app or
+        // closing the tab. Cancel the in-flight load first so the
+        // retry starts from a clean slate, in place.
+        webView.stopLoading()
         // After a provisional failure the web view never committed a
         // navigation, so reload() is a no-op and the error sheet just
         // sits there — the -1,005 report on Vidio. Re-issue the tab's
-        // URL instead.
+        // URL instead. A URL string that URL(string:) rejects
+        // (spaces, unencoded characters) used to make this branch a
+        // silent no-op too — retry percent-encoded before giving up.
         if webView.url != nil {
             webView.reload()
-        } else if let tab = selectedTab, !tab.urlString.isEmpty, let url = URL(string: tab.urlString) {
+        } else if let tab = selectedTab, !tab.urlString.isEmpty,
+                  let url = URL(string: tab.urlString)
+                      ?? tab.urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)) {
             webView.load(URLRequest(url: url))
         }
     }
     func hardReload() {
         guard let webView = webViews[selectedID] else { return }
         clearLoadError(for: selectedID)
+        // Same hung-navigation reset as reload(): cancel first.
+        webView.stopLoading()
         if webView.url != nil {
             webView.reloadFromOrigin()
         } else if let tab = selectedTab, !tab.urlString.isEmpty, let url = URL(string: tab.urlString) {
@@ -5893,6 +5904,24 @@ struct BrowserWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             session.clearPending(for: tabID)
             session.recordLoadError(for: tabID, error: error)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // The page's process was reclaimed (jetsam on a heavy
+            // page): the view goes blank and stays blank until a new
+            // navigation, which previously left killing the app or
+            // closing the tab as the only way back. Re-issue the
+            // tab's URL in place when it is the visible tab, so the
+            // page comes back with a plain reload afterwards.
+            guard session.selectedID == tabID else { return }
+            session.clearLoadError(for: tabID)
+            if webView.url != nil {
+                webView.reload()
+            } else if let tab = session.tabs.first(where: { $0.id == tabID }),
+                      !tab.urlString.isEmpty,
+                      let url = URL(string: tab.urlString) {
+                webView.load(URLRequest(url: url))
+            }
         }
 
         // File URLs (same extension set as download capture below), used
@@ -10627,6 +10656,11 @@ struct TabCardView: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button { onSelect() } label: { Label("Buka tab", systemImage: "arrow.up.forward.app") }
+            if let url = URL(string: tab.urlString), url.scheme != nil {
+                Button { UIPasteboard.general.url = url } label: {
+                    Label("Salin Link", systemImage: "link")
+                }
+            }
             if !session.groups.isEmpty {
                 Menu("Tambah ke grup") {
                     ForEach(session.groups) { g in
