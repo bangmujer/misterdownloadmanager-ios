@@ -24,6 +24,12 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.5] - 2026-12-08
+
+### Fixed
+
+- Sticky headers, lanjutan (Bodhi 2026-12-08): perbaikan v1.2.4 tidak aktif di perangkat — log [STICKY] v1.3 menunjukkan `pillTop=0` (native tidak pernah menanam posisi pil) dan `bodyPadComputed=0px`, sehingga padding bawah body selalu 0 dan header tetap lepas di batas lama. `applyBodyPad` kini memakai fallback rumus `liftEff` (`chromeBottom + 38`) kalau pill top tidak valid, dengan margin 24px yang sama di atas pil. Baris BODY-PAD harus menunjukkan padding sekitar 158px dan header tetap nempel melewati scrollY 211.
+
 ## [1.2.4] - 2026-12-08
 
 ### Fixed

@@ -3579,6 +3579,14 @@ final class BrowserSession: ObservableObject {
       var eff = 0;
       if (typeof pillTop === 'number' && pillTop > 0) {
         eff = Math.max(0, (window.innerHeight - (pillTop / z)) + 24);
+      } else {
+        // v1.2.5: pill top tidak pernah ditanam native di perangkat
+        // (BODY-PAD di log: pillTop=0, chromeBottom=120) sehingga
+        // cabang di atas selalu 0 dan padding tidak pernah ditambah.
+        // Fallback = rumus liftEff: chromeBottom + 38, margin 24px
+        // yang sama di atas pil (pillTop = vh - px - 14).
+        var cb = window.__mjrChromeBottom || 0;
+        eff = Math.max(0, cb + 38);
       }
       var origAttr = body.getAttribute(BODY_PAD_ATTR);
       var orig = 0;
