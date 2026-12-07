@@ -2234,7 +2234,7 @@ struct AskAIView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
+                .mjrGlassCapsule()
                 .overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
             }
             if turns.isEmpty {
@@ -2254,7 +2254,7 @@ struct AskAIView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .mjrGlassDisc()
                 Text(label)
                     .font(.caption2)
                     .foregroundStyle(.secondary)

@@ -320,7 +320,7 @@ struct AIChatView: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .mjrGlassCapsule()
                     .overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
@@ -967,7 +967,7 @@ struct AIChatView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .mjrGlassDisc()
                 Text(label)
                     .font(.caption2)
                     .foregroundStyle(.secondary)

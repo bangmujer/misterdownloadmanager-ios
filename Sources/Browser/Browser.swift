@@ -6576,7 +6576,7 @@ struct BrowserView: View {
                 HStack(spacing: 0) {
                     macSidebar
                         .frame(width: MacDesign.sidebarWidth)
-                        .background(.ultraThinMaterial)
+                        .mjrGlassPanel()
                     Color.black.opacity(0.2)
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -6728,7 +6728,7 @@ struct BrowserView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
+        .mjrGlassCapsule()
         .shadow(color: .black.opacity(0.25), radius: 12, x: 0, y: 4)
     }
 
@@ -6914,7 +6914,7 @@ struct BrowserView: View {
             }
         }
         .padding(12)
-        .background(.ultraThinMaterial)
+        .mjrGlassPanel()
     }
 
     private func macSidebarAppButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
@@ -7359,7 +7359,7 @@ struct BrowserView: View {
                             Image(systemName: "film")
                                 .font(.body.weight(.semibold))
                                 .frame(width: 44, height: 44)
-                                .background(.ultraThinMaterial, in: Circle())
+                                .mjrGlassDisc()
                             Text("\(session.detectedMedia.count)")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(.white)
@@ -7377,7 +7377,7 @@ struct BrowserView: View {
                         Image(systemName: "chevron.left.forwardslash.chevron.right")
                             .font(.body.weight(.semibold))
                             .frame(width: 44, height: 44)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .mjrGlassDisc()
                     }
                     .foregroundStyle(.primary)
             }
@@ -7532,7 +7532,7 @@ struct BrowserView: View {
             if let notice = capturedNotice {
                 Text(notice)
                     .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .mjrGlassCapsule()
                     .padding(.top, 8)
                     .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { capturedNotice = nil } }
             }
@@ -7789,7 +7789,7 @@ struct BrowserView: View {
                     Text("\(session.tabs.count)")
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .mjrGlassCapsule()
                         .offset(x: 4, y: -4)
                 }
             }
@@ -7806,8 +7806,10 @@ struct BrowserView: View {
             .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
+        // ZStack berlabuh bawah: padding bawah MENGANGKAT pil — 2pt
+        // artinya pil turun dekat tab bar (18pt di v1.2.10/11 keliru menaikkan).
         .padding(.horizontal, 12)
-        .padding(.bottom, 18)
+        .padding(.bottom, 2)
         .animation(.spring(response: 0.5, dampingFraction: 0.9, blendDuration: 0), value: session.chromeCollapsed)
         // Sheets + keyboard shortcuts live on the HStack (not on the
         // menu button) so they survive the collapse: unmounting the
@@ -8339,7 +8341,7 @@ struct BrowserView: View {
                 .foregroundStyle(.primary)
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .mjrGlassCard(cornerRadius: 14)
         .padding(.horizontal, 12)
         .task(id: findQuery) {
             guard !findQuery.isEmpty else { findCount = 0; return }
@@ -8516,7 +8518,7 @@ struct BrowserView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .mjrGlassCard(cornerRadius: 14)
         .padding(.horizontal, 12)
     }
 
@@ -8539,7 +8541,7 @@ struct BrowserView: View {
                 .buttonStyle(.plain)
         }
         .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .mjrGlassCard(cornerRadius: 14)
         .padding(.horizontal, 12)
     }
 
@@ -8620,7 +8622,7 @@ struct BrowserView: View {
             }
         }
         .padding(20)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .mjrGlassCard(cornerRadius: 24)
         .shadow(color: .black.opacity(0.15), radius: 20, y: 8)
         .padding(.horizontal, 12)
     }
@@ -8767,7 +8769,7 @@ struct BrowserView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .padding(20)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .mjrGlassCard(cornerRadius: 20)
                 .shadow(color: .black.opacity(0.15), radius: 20, y: 8)
                 .frame(maxWidth: 560)
                 .padding(.horizontal, 12)
@@ -8985,7 +8987,6 @@ struct StartPageView: View {
     private var favoriteIconSize: CGFloat { MacSupport.isMac ? 40 : 54 }
     private var favoriteIconPadding: CGFloat { MacSupport.isMac ? 6 : 9 }
     private var favoriteColumnCount: Int { MacSupport.isMac ? 6 : 4 }
-    private var favoriteTileFill: AnyShapeStyle { MacSupport.isMac ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.mjrSurface) }
 
     /// Seksi Favorit halaman awal (grid + tombol Lihat Semua /
     /// Lebih Sedikit v1.0.33), dipindah utuh dari body.
@@ -9007,7 +9008,7 @@ struct StartPageView: View {
                                         FaviconView(host: URL(string: mark.urlString)?.host ?? "", size: favoriteIconSize)
                                             .padding(favoriteIconPadding)
                                             .frame(width: favoriteTileSize, height: favoriteTileSize)
-                                            .background(favoriteTileFill, in: RoundedRectangle(cornerRadius: 18))
+                                            .mjrGlassCard(cornerRadius: 18)
                                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.mjrBorder, lineWidth: 1))
                                         if editingFavorites {
                                             Image(systemName: "xmark.circle.fill")
@@ -9234,7 +9235,7 @@ struct StartPageView: View {
                     if i < cards.count - 1 { Divider().padding(.leading, 52) }
                 }
             }
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .mjrGlassCard(cornerRadius: 16)
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
         }
         .padding(.horizontal, 20)
@@ -9267,7 +9268,7 @@ struct StartPageView: View {
                     if i < Self.recommendedSites.count - 1 { Divider().padding(.leading, 52) }
                 }
             }
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .mjrGlassCard(cornerRadius: 16)
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
         }
         .padding(.horizontal, 20)
@@ -9391,7 +9392,7 @@ struct StartPageView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .mjrGlassCapsule()
                         .padding(.horizontal, 20)
                 }
                 // Search + hint as ONE joined card (the mockup): the
@@ -9447,7 +9448,7 @@ struct StartPageView: View {
                 Button("Edit") { showingCustomizeStartPage = true }
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 22).padding(.vertical, 9)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .mjrGlassCapsule()
                     .overlay(Capsule().stroke(Color.mjrBorder, lineWidth: 1))
                     .buttonStyle(.plain)
                     .frame(maxWidth: .infinity)
@@ -10436,7 +10437,7 @@ struct TabOverviewView: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(.ultraThinMaterial, in: Capsule())
+            .mjrGlassCapsule()
             Menu {
                 Button { showingNewGroup = true } label: { Label("Buat grup baru", systemImage: "folder.badge.plus") }
                 Button(role: .destructive) {
@@ -10448,13 +10449,13 @@ struct TabOverviewView: View {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
                     .frame(width: 38, height: 38)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .mjrGlassDisc()
             }
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
                     .frame(width: 38, height: 38)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .mjrGlassDisc()
             }
         }
         .padding(.horizontal, 16)
@@ -10599,7 +10600,7 @@ struct TabOverviewView: View {
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: Capsule())
+        .mjrGlassCapsule()
         .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
         .padding(.horizontal, 16).padding(.bottom, 12)
     }
@@ -10700,7 +10701,7 @@ struct TabCardView: View {
                         Image(systemName: "xmark")
                             .font(.caption2.weight(.bold))
                             .frame(width: 24, height: 24)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .mjrGlassDisc()
                     }
                     .padding(6)
                 }

@@ -128,7 +128,7 @@ struct MJRCard<Content: View>: View {
     var body: some View {
         content
             .padding(MJRSpacing.card)
-            .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: MJRRadius.card))
+            .mjrGlassCard(cornerRadius: MJRRadius.card)
             .overlay(RoundedRectangle(cornerRadius: MJRRadius.card).stroke(Color.mjrBorder, lineWidth: 1))
             .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
     }
@@ -149,7 +149,7 @@ struct MJRStatCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: MJRRadius.card))
+        .mjrGlassCard(cornerRadius: MJRRadius.card)
         .overlay(RoundedRectangle(cornerRadius: MJRRadius.card).stroke(Color.mjrBorder, lineWidth: 1))
     }
 }
@@ -476,7 +476,7 @@ struct MJRToolCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: MJRRadius.card))
+            .mjrGlassCard(cornerRadius: MJRRadius.card)
             .overlay(RoundedRectangle(cornerRadius: MJRRadius.card).stroke(Color.mjrBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
@@ -505,7 +505,7 @@ struct MJRFileCard: View {
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.mjrMuted)
         }
         .padding(12)
-        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 16))
+        .mjrGlassCard(cornerRadius: 16)
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
     }
 }
@@ -535,7 +535,7 @@ struct MJRActivityCard: View {
             }
         }
         .padding(12)
-        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 16))
+        .mjrGlassCard(cornerRadius: 16)
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.mjrBorder, lineWidth: 1))
     }
 }
@@ -609,6 +609,37 @@ extension View {
             self
                 .background(.ultraThinMaterial, in: Circle())
                 .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        }
+    }
+
+    /// Kaca Liquid Glass untuk kartu/panel bersudut: glassEffect asli di
+    /// iOS 26+, material tipis + garis sorot + bayangan di iOS lama.
+    /// Dipakai semua kartu permukaan (MJRCard dkk.) dan bilah — JANGAN
+    /// untuk latar layar penuh, isi List yang panjang, atau chip/pil
+    /// penanda status (kontras pilihan harus tetap solid).
+    @ViewBuilder
+    func mjrGlassCard(cornerRadius: CGFloat) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+        } else {
+            self
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        }
+    }
+
+    /// Kaca Liquid Glass untuk panel persegi (sidebar/panel Mac, bilah
+    /// pemutar): pola yang sama dengan mjrGlassCard, bentuk Rectangle.
+    @ViewBuilder
+    func mjrGlassPanel() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: Rectangle())
+        } else {
+            self
+                .background(.ultraThinMaterial)
+                .overlay(Rectangle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         }
     }

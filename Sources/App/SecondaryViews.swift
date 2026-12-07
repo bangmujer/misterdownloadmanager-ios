@@ -536,7 +536,7 @@ struct SettingsView: View {
                             .foregroundStyle(Color.mjrMuted)
                     }
                     .padding(14)
-                    .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .mjrGlassCard(cornerRadius: 20)
                     .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
@@ -559,7 +559,7 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                            .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+                            .mjrGlassCard(cornerRadius: 20)
                             .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
                         }
                     }
@@ -1098,7 +1098,7 @@ struct WQDirView: View {
                     Button("Batal", role: .cancel) { browser.moveItems = nil }
                 }
                 .padding()
-                .background(.thinMaterial)
+                .mjrGlassPanel()
             }
         }
     }
@@ -1130,7 +1130,7 @@ struct WQDirView: View {
             }
         }
         .padding(16)
-        .background(Color.mjrSurface, in: RoundedRectangle(cornerRadius: 20))
+        .mjrGlassCard(cornerRadius: 20)
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.mjrBorder, lineWidth: 1))
         .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
     }

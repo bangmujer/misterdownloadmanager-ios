@@ -148,7 +148,7 @@ struct ContentView: View {
                                     .multilineTextAlignment(.center)
                             }
                             .padding(24)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                            .mjrGlassCard(cornerRadius: 20)
                             .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.mjrBorder, lineWidth: 1))
                         }
                     }
@@ -473,7 +473,7 @@ struct ContentView: View {
                 Button { store.pendingClipboardURL = nil } label: { Image(systemName: "xmark") }
             }
             .padding(8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .mjrGlassCard(cornerRadius: 12)
             .padding()
             .shadow(radius: 4)
         }
@@ -924,7 +924,7 @@ private struct MacDownloadRowCard: ViewModifier {
     func body(content: Content) -> some View {
         if MacSupport.isMac {
             content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .mjrGlassCard(cornerRadius: 14)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)

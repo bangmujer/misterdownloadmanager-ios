@@ -324,7 +324,7 @@ struct MiniPlayerView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(.ultraThinMaterial)
+                .mjrGlassPanel()
                 GeometryReader { geo in
                     Rectangle()
                         .fill(Color.primary)

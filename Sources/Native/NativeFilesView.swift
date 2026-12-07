@@ -478,7 +478,7 @@ struct NativeDirView: View {
                     Button("Batal", role: .cancel) { browser.moveItems = nil }
                 }
                 .padding()
-                .background(.thinMaterial)
+                .mjrGlassPanel()
             }
         }
     }

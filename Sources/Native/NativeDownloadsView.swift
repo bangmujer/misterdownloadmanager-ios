@@ -207,7 +207,7 @@ struct NativeDownloadsView: View {
                     .multilineTextAlignment(.center)
             }
             .padding(24)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+            .mjrGlassCard(cornerRadius: 20)
             .padding()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

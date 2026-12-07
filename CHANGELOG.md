@@ -24,6 +24,16 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.12] - 2026-12-08
+
+### Fixed
+
+- Posisi floating navbar diperbaiki: kini benar-benar turun mendekat tab bar (padding bawah 2pt). Perubahan v1.2.10/11 keliru menaikkan pil karena ZStack berlabuh bawah — padding bawah justru mengangkat.
+
+### Changed
+
+- Liquid Glass sampai ke akar: semua permukaan material (35 situs) + kartu bersama (MJRCard, MJRStatCard, MJRToolCard, MJRFileCard, MJRActivityCard, kartu detail) kini memakai kaca asli iOS 26+ (helper mjrGlassCard/mjrGlassPanel baru; fallback material + sorot + bayangan di iOS lama). Tab bar bawah adalah TabView sistem — di iOS 26 sudah kaca bawaan Apple, tidak ada override yang meredupkannya. Yang sengaja tetap solid: latar layar penuh, isi List, dan chip/pil penanda status (kontras pilihan harus tetap terbaca).
+
 ## [1.2.11] - 2026-12-08
 
 ### Fixed
