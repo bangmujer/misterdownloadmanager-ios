@@ -362,11 +362,18 @@ extension BrowserSession {
     func clearCookies(completion: (() -> Void)? = nil) {
         guard let webView = webViews[selectedID] else { completion?(); return }
         let store = webView.configuration.websiteDataStore
-        store.fetchDataRecords(ofTypes: [WKWebsiteDataTypeCookies]) { records in
-            store.removeData(ofTypes: [WKWebsiteDataTypeCookies], for: records) {
-                DispatchQueue.main.async { completion?() }
-            }
+        // v1.2.10: satu panggilan + timeout — rantai fetch-then-remove
+        // bisa menggantung bila fetch tidak pernah selesai.
+        var finished = false
+        let done: () -> Void = {
+            guard !finished else { return }
+            finished = true
+            DispatchQueue.main.async { completion?() }
         }
+        store.removeData(ofTypes: [WKWebsiteDataTypeCookies], modifiedSince: Date.distantPast) {
+            DispatchQueue.main.async { done() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { done() }
     }
 
     func deleteCookie(_ cookie: HTTPCookie, completion: (() -> Void)? = nil) {
@@ -384,11 +391,17 @@ extension BrowserSession {
         guard let webView = webViews[selectedID] else { completion?(); return }
         let store = webView.configuration.websiteDataStore
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        store.fetchDataRecords(ofTypes: types) { records in
-            store.removeData(ofTypes: types, for: records) {
-                DispatchQueue.main.async { completion?() }
-            }
+        // v1.2.10: satu panggilan + timeout, seperti clearCookies.
+        var finished = false
+        let done: () -> Void = {
+            guard !finished else { return }
+            finished = true
+            DispatchQueue.main.async { completion?() }
         }
+        store.removeData(ofTypes: types, modifiedSince: Date.distantPast) {
+            DispatchQueue.main.async { done() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { done() }
     }
 }
 

@@ -6368,6 +6368,7 @@ struct BrowserView: View {
     @State private var bottomSafeInset: CGFloat = 0
     @State private var webViewFrame: CGRect = .zero
     @State private var navBarFrame: CGRect = .zero
+    @Namespace private var pillMorphNamespace
     @State private var showingAdBlock = false
     @State private var showingSiteInfo = false
     @State private var showingCookies = false
@@ -7348,7 +7349,7 @@ struct BrowserView: View {
         // safe-area inset, so the searchbar stays above the tab bar
         // while the page still paints to the physical bottom edge.
         .padding(.bottom, bottomSafeInset + 6)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82, blendDuration: 0), value: session.chromeCollapsed)
+        .animation(.spring(response: 0.5, dampingFraction: 0.9, blendDuration: 0), value: session.chromeCollapsed)
         }
     }
 
@@ -7714,22 +7715,23 @@ struct BrowserView: View {
                 Image(systemName: "chevron.left")
                     .font(.body.weight(.semibold))
                     .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background { Circle().fill(.clear).mjrGlassDisc() }
             }
             .foregroundStyle(.primary)
             .disabled(session.selectedTab?.canGoBack != true)
             .opacity(session.selectedTab?.canGoBack == true ? 1 : 0.4)
-            .transition(.scale(scale: 0.6).combined(with: .opacity))
+            .transition(.scale(scale: 0.85).combined(with: .opacity))
             .onLongPressGesture { showingBackHistory = true }
 
             addressPill
+                .matchedGeometryEffect(id: "chromePill", in: pillMorphNamespace)
 
             Button { showingOverview = true } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "square.on.square")
                         .font(.body)
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .background { Circle().fill(.clear).mjrGlassDisc() }
                     Text("\(session.tabs.count)")
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 5).padding(.vertical, 1)
@@ -7738,21 +7740,21 @@ struct BrowserView: View {
                 }
             }
             .foregroundStyle(.primary)
-            .transition(.scale(scale: 0.6).combined(with: .opacity))
+            .transition(.scale(scale: 0.85).combined(with: .opacity))
 
             Button { showingMenuSheet = true } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
                     .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background { Circle().fill(.clear).mjrGlassDisc() }
             }
             .foregroundStyle(.primary)
-            .transition(.scale(scale: 0.6).combined(with: .opacity))
+            .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, 10)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82, blendDuration: 0), value: session.chromeCollapsed)
+        .padding(.bottom, 18)
+        .animation(.spring(response: 0.5, dampingFraction: 0.9, blendDuration: 0), value: session.chromeCollapsed)
         // Sheets + keyboard shortcuts live on the HStack (not on the
         // menu button) so they survive the collapse: unmounting the
         // button would dismiss an open sheet and drop the shortcuts.
@@ -7786,7 +7788,8 @@ struct BrowserView: View {
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background { Capsule().fill(.clear).mjrGlassCapsule() }
+        .matchedGeometryEffect(id: "chromePill", in: pillMorphNamespace)
         }
         .buttonStyle(.plain)
         .transition(.scale(scale: 0.8).combined(with: .opacity))
@@ -8006,7 +8009,7 @@ struct BrowserView: View {
         .padding(.horizontal, 14).padding(.vertical, 11)
         .background {
             ZStack {
-                Capsule().fill(.ultraThinMaterial)
+                Capsule().fill(.clear).mjrGlassCapsule()
                 // Page-load progress lives INSIDE the pill: an accent
                 // fill sweeping left to right behind the address text,
                 // replacing the old 2.5pt line under the pill.
@@ -10080,10 +10083,22 @@ struct ClearDataView: View {
         result = "Menghapus…"
         let dataStore = WKWebsiteDataStore.default()
         let typeSet = Set(types)
-        dataStore.fetchDataRecords(ofTypes: typeSet) { records in
-            dataStore.removeData(ofTypes: typeSet, for: records) {
-                DispatchQueue.main.async { result = "Selesai: data yang dipilih sudah dihapus." }
-            }
+        // Satu panggilan removeData (v1.2.10): rantai fetch-then-remove
+        // menggantung selamanya bila fetchDataRecords tidak pernah
+        // memanggil completion — semua tipe kena (Cache, Cookie, data
+        // situs), bukan satu tipe saja, dibuktikan bisect 2026-12-08.
+        // Timeout 8 detik memastikan sheet tidak pernah macet lagi.
+        var finished = false
+        let finish: (String) -> Void = { message in
+            guard !finished else { return }
+            finished = true
+            result = message
+        }
+        dataStore.removeData(ofTypes: typeSet, modifiedSince: Date.distantPast) {
+            DispatchQueue.main.async { finish("Selesai: data yang dipilih sudah dihapus.") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            finish("Penghapusan tidak merespons dalam 8 detik — tutup sheet ini dan periksa apakah datanya sudah terhapus.")
         }
     }
 }

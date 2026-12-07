@@ -585,7 +585,7 @@ extension DownloadCategory {
 extension View {
     /// Pil kaca Liquid Glass ala iOS 26: glassEffect asli di iOS 26+,
     /// material tipis + garis sorot + bayangan di iOS lama. Dipakai
-    /// dock seleksi Unduhan; jangan pakai warna solid di atasnya.
+    /// dock seleksi Unduhan dan pil alamat browser; jangan pakai warna solid di atasnya.
     @ViewBuilder
     func mjrGlassCapsule() -> some View {
         if #available(iOS 26.0, *) {
@@ -594,6 +594,21 @@ extension View {
             self
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        }
+    }
+
+    /// Cakram kaca Liquid Glass ala iOS 26: glassEffect asli di iOS 26+,
+    /// material tipis + garis sorot + bayangan di iOS lama. Dipakai
+    /// tombol bundar floating navbar browser.
+    @ViewBuilder
+    func mjrGlassDisc() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: Circle())
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         }
     }

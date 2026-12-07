@@ -24,6 +24,16 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.10] - 2026-12-08
+
+### Fixed
+
+- Hapus Data Penjelajahan tidak lagi menggantung di "Menghapus…": penghapusan kini satu panggilan `removeData` + timeout 8 detik (semua tipe — Cache, Cookie, data situs — kena hang yang sama, dibuktikan bisect 2026-12-08; bukan satu tipe saja). Perbaikan yang sama di DevTools (Hapus cookie / Hapus semua data situs).
+
+### Changed
+
+- Floating navbar browser diturunkan 8pt agar tidak mepet konten halaman (geometri lift mengikuti frame terukur, jadi hitungan lift ikut menyesuaikan sendiri). Kaca Liquid Glass asli (iOS 26+) kini dipakai pil alamat, pil kecil, dan tombol bundar — fallback material + garis sorot + bayangan di iOS lama. Transisi pil kecil ke besar kini morph halus ala Safari (matched geometry) dengan spring yang lebih lembut; transisi tombol diperhalus.
+
 ## [1.2.9] - 2026-12-08
 
 ### Fixed
