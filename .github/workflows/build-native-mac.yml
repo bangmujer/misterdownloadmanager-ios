@@ -1,4 +1,4 @@
-name: "MJR Browser macOS Native DMG v1.2.0 — Full rename"
+name: "MJR Browser macOS Native DMG"
 
 on:
   workflow_dispatch:
