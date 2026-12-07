@@ -263,8 +263,7 @@ struct NativeDirView: View {
     let dir: URL
     let root: URL
     @ObservedObject var browser: NativeFileBrowserState
-    @Environment(\.editMode) private var editMode
-    private var isEditing: Bool { editMode?.wrappedValue == .active }
+    @State private var isEditing = false
     @State private var kindFilter: NativeKindFilter?
 
     private enum NativeKindFilter {
@@ -420,7 +419,7 @@ struct NativeDirView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    withAnimation { editMode?.wrappedValue = isEditing ? .inactive : .active }
+                    withAnimation { isEditing.toggle() }
                 } label: {
                     Text(isEditing ? "Selesai" : "Edit")
                         .font(.subheadline).fontWeight(.medium)

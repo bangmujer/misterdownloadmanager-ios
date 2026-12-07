@@ -84,6 +84,12 @@ final class NativeTabManager {
     static func makePageConfiguration() -> CefPage.Configuration {
         var configuration = CefPage.Configuration()
         configuration.userScripts = NativeUserScripts.shared.scriptsForNewTab()
+        // Filter kosmetik (css-display-none Ghostery): selector iklan yang
+        // relevan dengan host halaman disuntik sebagai stylesheet.
+        configuration.userScripts += NativeCosmeticFilter.shared.scriptsForNewTab()
+        // Rekam Forensik: bridge JS->native + hook script (lihat
+        // NativeForensics.install).
+        NativeForensics.install(into: &configuration)
         configuration.contextMenu.customize { menu, target in
             // Item Inspect bawaan Chromium dihapus (judulnya ikut locale
             // sistem) lalu diganti satu item "Periksa elemen" — supaya
@@ -102,6 +108,9 @@ final class NativeTabManager {
     /// select: false.
     @discardableResult
     func newTab(url: URL? = nil, select: Bool = true) -> NativeTab {
+        // Daftarkan manager supaya filter kosmetik yang selesai dimuat
+        // belakangan bisa menyuntik ke tab yang sudah terbuka.
+        NativeCosmeticFilter.shared.register(manager: self)
         let tab = NativeTab(url: url ?? Self.homeURL, configuration: Self.makePageConfiguration(), delegate: delegate)
         tabs.append(tab)
         if select { selectedID = tab.id }

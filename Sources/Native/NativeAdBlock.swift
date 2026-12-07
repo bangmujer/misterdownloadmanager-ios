@@ -1,9 +1,10 @@
 import CefSwiftUI
 import Foundation
 
-// AdBlock native (slice 3): aturan Ghostery (WebKit content-blocker JSON,
-// sama seperti app iOS — 7 file ghostery-rules-N.json) diterjemahkan ke
-// CefRequestFilter di profil CEF default.
+// AdBlock native (slice 3; aturan tanpa host v1.1): aturan Ghostery
+// (WebKit content-blocker JSON, sama seperti app iOS — 7 file
+// ghostery-rules-N.json) diterjemahkan ke CefRequestFilter di profil CEF
+// default.
 //
 // Cara kerja:
 //  1. Saat app start, 7 file JSON (~16 MB, ~135 ribu aturan) dibaca di
@@ -19,12 +20,20 @@ import Foundation
 //  4. Regex dikompilasi malas (lazy) per pola saat pertama dipakai dan
 //     di-cache di aktor IO — hanya host yang benar-benar dikunjungi yang
 //     membayar biaya kompilasi, bukan 135 ribu aturan di depan.
+//  5. Aturan tanpa host (v1.1): diindeks substring — tiap pola diambil
+//     literal run-nya, lalu satu gram-4 terlangka per run (lihat
+//     literalRuns). Tiap request, decide menggeser jendela 4 huruf di URL
+//     (lowercase); gram yang ada di indeks menarik kandidat, lalu regex
+//     penuh + kondisi aturan yang memutuskan — sama seperti bucket host.
+//     Aturan yang tidak punya gram (2 buah di data saat ini) dievaluasi
+//     langsung di tiap request (scan-list; matches() menolak cepat lewat
+//     resource-type/load-type/if-domain sebelum sampai regex).
 //
-// Cakupan jujur v1: ~81% aturan block/ignore punya host literal dan
-// terindeks; aturan tanpa host (~19%, umumnya pola parameter tracking
-// seperti `.*&rb=&uuid=.*`) dan aturan css-display-none (kosmetik, bukan
-// pemblokiran jaringan) dilewati — dicatat di status + laporan sebagai
-// sisa. Tidak ada over-blocking: indeks host hanya pra-filter; keputusan
+// Cakupan jujur v1.1: SEMUA aturan block/ignore (111.590) tercakup —
+// 109.132 terindeks per host, 2.456 terindeks substring, 2 di scan-list.
+// Yang masih dilewati hanya aturan css-display-none (22.967, kosmetik,
+// bukan pemblokiran jaringan — bagian agent kosmetik). Tidak ada
+// over-blocking: indeks host maupun substring hanya pra-filter; keputusan
 // akhir selalu dari regex + kondisi aturan yang lengkap.
 //
 // @Observable (bukan ObservableObject): view memegang shared sebagai
@@ -36,7 +45,7 @@ final class NativeAdBlock {
     enum State {
         case idle
         case loading
-        case ready(rules: Int, hosts: Int, skipped: Int)
+        case ready(rules: Int, hosts: Int, hostless: Int, skipped: Int)
         case failed(String)
     }
 
@@ -56,8 +65,8 @@ final class NativeAdBlock {
         switch state {
         case .idle: return "AdBlock belum dimuat"
         case .loading: return "Memuat aturan AdBlock…"
-        case .ready(let rules, let hosts, let skipped):
-            return "AdBlock: \(rules) aturan, \(hosts) host" + (skipped > 0 ? " (\(skipped) aturan dilewati)" : "")
+        case .ready(let rules, let hosts, let hostless, let skipped):
+            return "AdBlock: \(rules) aturan, \(hosts) host, \(hostless) tanpa host" + (skipped > 0 ? " (\(skipped) aturan dilewati)" : "")
         case .failed(let message): return "AdBlock gagal dimuat: \(message)"
         }
     }
@@ -79,12 +88,12 @@ final class NativeAdBlock {
 
     private func finishLoading(_ result: LoadResult) async {
         switch result {
-        case .success(let index, let stats):
+        case .success(let index, let hostlessIndex, let hostlessRules, let hostlessScan, let stats):
             // Serahkan indeks ke aktor IO dulu (await — supaya filter yang
             // dipasang sesudahnya langsung melihat indeks yang lengkap),
             // baru pasang filter ke profil.
-            await NativeAdBlockFilter.install(index: index)
-            state = .ready(rules: stats.rules, hosts: stats.hosts, skipped: stats.skipped)
+            await NativeAdBlockFilter.install(index: index, hostlessIndex: hostlessIndex, hostlessRules: hostlessRules, hostlessScan: hostlessScan)
+            state = .ready(rules: stats.rules, hosts: stats.hosts, hostless: stats.hostless, skipped: stats.skipped)
             applyFilter()
         case .failure(let message):
             state = .failed(message)
@@ -104,11 +113,18 @@ final class NativeAdBlock {
     private struct LoadStats {
         var rules: Int
         var hosts: Int
+        var hostless: Int
         var skipped: Int
     }
 
     private enum LoadResult: Sendable {
-        case success(index: [String: [NativeAdBlockRule]], stats: LoadStats)
+        case success(
+            index: [String: [NativeAdBlockRule]],
+            hostlessIndex: [String: [Int]],
+            hostlessRules: [NativeAdBlockRule],
+            hostlessScan: [NativeAdBlockRule],
+            stats: LoadStats
+        )
         case failure(String)
     }
 
@@ -141,6 +157,7 @@ final class NativeAdBlock {
     // state @MainActor — hasilnya diserahkan lewat finishLoading.
     nonisolated private static func loadRulesFromBundle() -> LoadResult {
         var index: [String: [NativeAdBlockRule]] = [:]
+        var hostlessParsed: [NativeAdBlockRule] = []
         var rules = 0
         var skipped = 0
         var filesLoaded = 0
@@ -158,10 +175,6 @@ final class NativeAdBlock {
                     skipped += 1
                     continue
                 }
-                guard let hostKey = Self.hostKey(from: rule.trigger.urlFilter) else {
-                    skipped += 1
-                    continue
-                }
                 guard let parsed = NativeAdBlockRule(
                     urlFilter: rule.trigger.urlFilter,
                     resourceTypeNames: rule.trigger.resourceType,
@@ -172,19 +185,33 @@ final class NativeAdBlock {
                     skipped += 1
                     continue
                 }
-                index[hostKey, default: []].append(parsed)
-                rules += 1
+                if let hostKey = Self.hostKey(from: rule.trigger.urlFilter) {
+                    index[hostKey, default: []].append(parsed)
+                    rules += 1
+                } else {
+                    // Tanpa host literal: jangan dilewati (v1.1) — kumpulkan
+                    // untuk indeks substring di bawah.
+                    hostlessParsed.append(parsed)
+                }
             }
         }
         guard filesLoaded > 0 else {
             return .failure("file ghostery-rules-*.json tidak ada di bundle")
         }
-        return .success(index: index, stats: LoadStats(rules: rules, hosts: index.count, skipped: skipped))
+        let (hostlessIndex, hostlessRules, hostlessScan) = Self.buildHostlessIndex(from: hostlessParsed)
+        rules += hostlessRules.count + hostlessScan.count
+        return .success(
+            index: index,
+            hostlessIndex: hostlessIndex,
+            hostlessRules: hostlessRules,
+            hostlessScan: hostlessScan,
+            stats: LoadStats(rules: rules, hosts: index.count, hostless: hostlessRules.count, skipped: skipped))
     }
 
     /// Host literal terpanjang di url-filter regex WebKit — host ditulis
     /// sebagai `doubleclick\.net` di regex. Dipakai sebagai kunci indeks;
-    /// kalau tidak ada (pola parameter tracking dsb.), aturan dilewati.
+    /// kalau tidak ada (pola parameter tracking dsb.), aturan masuk indeks
+    /// substring v1.1 (buildHostlessIndex), bukan dilewati.
     /// nonisolated: dipakai dari loadRulesFromBundle (background).
     nonisolated static func hostKey(from urlFilter: String) -> String? {
         let pattern = #"([a-z0-9][a-z0-9\-]*\\\.)+[a-z]{2,}"#
@@ -197,6 +224,217 @@ final class NativeAdBlock {
             if best == nil || host.count > best!.count { best = host }
         }
         return best
+    }
+
+    // MARK: - Indeks substring aturan tanpa host (v1.1)
+
+    /// Literal run dari pola url-filter: deretan karakter yang PASTI muncul
+    /// di URL kalau regex cocok (case-insensitive). Dipakai untuk indeks
+    /// substring aturan tanpa host.
+    ///
+    /// Konservatif — false positive boleh (regex penuh yang memutuskan),
+    /// false negative tidak: karakter literal yang di-escape masuk run;
+    /// escape kelas memutus run; character class `[...]` dilewati utuh;
+    /// grup `(...)` memutus run tapi isinya tetap dipindai (tiap cabang
+    /// alternasi menyumbang gram sendiri — kalau regex cocok lewat satu
+    /// cabang, gram cabang itu ada di URL); lookahead/lookbehind
+    /// (`(?=` `(?!` `(?<=` `(?<!`) dan grup flag (`(?i)`) dilewati utuh
+    /// karena isinya bukan substring yang dikonsumsi; kuantifier `{n,m}`
+    /// dilewati; `*`/`?`/`{0...}` di akhir run membuat karakter terakhirnya
+    /// opsional — dibuang dari run. nonisolated: dipakai dari
+    /// loadRulesFromBundle (background).
+    nonisolated static func literalRuns(from urlFilter: String) -> [String] {
+        let chars = Array(urlFilter.lowercased())
+        var runs: [String] = []
+        var run: [Character] = []
+        var i = 0
+        func flush() {
+            if !run.isEmpty {
+                runs.append(String(run))
+                run.removeAll(keepingCapacity: true)
+            }
+        }
+        while i < chars.count {
+            let c = chars[i]
+            if c == "\\" {
+                if i + 1 < chars.count {
+                    // Escape yang literal (`\.` `\/` `\?` ...) masuk run;
+                    // escape kelas (`\d` `\w` `\s` `\b` ...) memutus run.
+                    if ".\\/()[]{}*+?^$|-,=&%#;:<>'\"!_~ ".contains(chars[i + 1]) {
+                        run.append(chars[i + 1])
+                        i += 2
+                        continue
+                    } else {
+                        flush()
+                        i += 2
+                        continue
+                    }
+                }
+                flush()
+                i += 1
+                continue
+            }
+            if c == "[" {
+                flush()
+                i += 1
+                if i < chars.count && chars[i] == "^" { i += 1 }
+                if i < chars.count && chars[i] == "]" { i += 1 }
+                while i < chars.count && chars[i] != "]" {
+                    if chars[i] == "\\" { i += 2 } else { i += 1 }
+                }
+                i += 1
+                continue
+            }
+            if c == "(" {
+                flush()
+                if i + 1 < chars.count && chars[i + 1] == "?" {
+                    let third = i + 2 < chars.count ? chars[i + 2] : nil
+                    let fourth = i + 3 < chars.count ? chars[i + 3] : nil
+                    if third == "=" || third == "!" || (third == "<" && (fourth == "=" || fourth == "!")) {
+                        // Lookahead/lookbehind: lewati grup berimbang.
+                        var depth = 1
+                        var j = i + 1
+                        while j < chars.count && depth > 0 {
+                            if chars[j] == "\\" { j += 2; continue }
+                            if chars[j] == "(" { depth += 1 }
+                            else if chars[j] == ")" { depth -= 1 }
+                            j += 1
+                        }
+                        i = j
+                        continue
+                    }
+                    // Grup flag saja, mis. (?i) (?-i): lewati sampai ')'.
+                    var j = i + 2
+                    var isFlagOnly = true
+                    while j < chars.count && chars[j] != ")" {
+                        if !(chars[j].isLetter || chars[j] == "-") { isFlagOnly = false; break }
+                        j += 1
+                    }
+                    if isFlagOnly && j < chars.count {
+                        i = j + 1
+                        continue
+                    }
+                    // (?: (?P< ... : breaker biasa, isi tetap dipindai.
+                    i += 1
+                    continue
+                }
+                i += 1
+                continue
+            }
+            if c == "{" {
+                // Kuantifier {n} {n,} {n,m}: lewati; kalau bukan
+                // kuantifier, '{' literal (ICU memperlakukannya begitu).
+                var j = i + 1
+                var minText = ""
+                while j < chars.count && chars[j].isNumber { minText.append(chars[j]); j += 1 }
+                var hasComma = false
+                if j < chars.count && chars[j] == "," { hasComma = true; j += 1 }
+                var maxText = ""
+                while j < chars.count && chars[j].isNumber { maxText.append(chars[j]); j += 1 }
+                if j < chars.count && chars[j] == "}" && (!minText.isEmpty || !maxText.isEmpty) {
+                    // {0...} dan {,m} membolehkan nol — karakter terakhir
+                    // run jadi opsional.
+                    if (minText == "0" || (minText.isEmpty && hasComma)) && !run.isEmpty {
+                        run.removeLast()
+                    }
+                    flush()
+                    i = j + 1
+                    continue
+                }
+                run.append(c)
+                i += 1
+                continue
+            }
+            if c == "." || c == "*" || c == "+" || c == "?" || c == "|" || c == ")" || c == " " || c == "^" || c == "$" {
+                if (c == "*" || c == "?") && !run.isEmpty {
+                    run.removeLast()
+                }
+                flush()
+                i += 1
+                continue
+            }
+            run.append(c)
+            i += 1
+        }
+        flush()
+        return runs
+    }
+
+    /// Semua gram-4 (substring 4 huruf) dari satu literal run.
+    nonisolated private static func fourGrams(of run: String) -> [String] {
+        guard run.count >= 4 else { return [] }
+        var grams: [String] = []
+        grams.reserveCapacity(run.count - 3)
+        var start = run.startIndex
+        while true {
+            guard let end = run.index(start, offsetBy: 4, limitedBy: run.endIndex) else { break }
+            grams.append(String(run[start..<end]))
+            if end == run.endIndex { break }
+            start = run.index(after: start)
+        }
+        return grams
+    }
+
+    /// Gram terlangka dalam satu run (frekuensi global; seri dimenangkan
+    /// gram yang muncul paling awal). Gram langka = paling sedikit kandidat
+    /// palsu saat decide.
+    nonisolated private static func rarestGram(of run: String, frequency: [String: Int]) -> String? {
+        var best: String?
+        var bestFrequency = Int.max
+        for gram in fourGrams(of: run) {
+            let count = frequency[gram, default: 0]
+            if count < bestFrequency {
+                best = gram
+                bestFrequency = count
+            }
+        }
+        return best
+    }
+
+    /// Bangun indeks substring dari aturan tanpa host. Dua pass: (1) hitung
+    /// frekuensi tiap gram-4 di semua aturan; (2) tiap aturan didaftarkan
+    /// di bawah satu gram terlangka PER RUN (satu run = satu cabang
+    /// alternasi — kalau regex cocok lewat cabang itu, gramnya ada di URL).
+    /// Aturan yang tidak punya gram (tidak ada run >= 4 huruf) masuk
+    /// scan-list — dievaluasi langsung di tiap request. Kembalian: indeks
+    /// (gram -> posisi aturan), daftar aturan terindeks, scan-list.
+    nonisolated private static func buildHostlessIndex(from parsed: [NativeAdBlockRule])
+        -> (index: [String: [Int]], rules: [NativeAdBlockRule], scan: [NativeAdBlockRule])
+    {
+        var runsPerRule: [[String]] = []
+        runsPerRule.reserveCapacity(parsed.count)
+        var gramFrequency: [String: Int] = [:]
+        for rule in parsed {
+            let runs = Self.literalRuns(from: rule.urlFilter)
+            runsPerRule.append(runs)
+            var seenInRule = Set<String>()
+            for run in runs {
+                for gram in Self.fourGrams(of: run) where seenInRule.insert(gram).inserted {
+                    gramFrequency[gram, default: 0] += 1
+                }
+            }
+        }
+        var index: [String: [Int]] = [:]
+        var rules: [NativeAdBlockRule] = []
+        var scan: [NativeAdBlockRule] = []
+        for i in parsed.indices {
+            var chosen = Set<String>()
+            for run in runsPerRule[i] {
+                if let gram = Self.rarestGram(of: run, frequency: gramFrequency) {
+                    chosen.insert(gram)
+                }
+            }
+            if chosen.isEmpty {
+                scan.append(parsed[i])
+                continue
+            }
+            let position = rules.count
+            rules.append(parsed[i])
+            for gram in chosen {
+                index[gram, default: []].append(position)
+            }
+        }
+        return (index: index, rules: rules, scan: scan)
     }
 }
 
@@ -283,9 +521,17 @@ struct NativeAdBlockRule: Sendable {
 enum NativeAdBlockFilter {
     @CefIOActor static var index: [String: [NativeAdBlockRule]] = [:]
     @CefIOActor static var regexCache: [String: NSRegularExpression] = [:]
+    /// Indeks substring aturan tanpa host (v1.1): gram-4 -> posisi aturan
+    /// di hostlessRules. Scan-list: aturan tanpa gram, dievaluasi langsung.
+    @CefIOActor static var hostlessIndex: [String: [Int]] = [:]
+    @CefIOActor static var hostlessRules: [NativeAdBlockRule] = []
+    @CefIOActor static var hostlessScan: [NativeAdBlockRule] = []
 
-    @CefIOActor static func install(index: [String: [NativeAdBlockRule]]) {
+    @CefIOActor static func install(index: [String: [NativeAdBlockRule]], hostlessIndex: [String: [Int]], hostlessRules: [NativeAdBlockRule], hostlessScan: [NativeAdBlockRule]) {
         self.index = index
+        self.hostlessIndex = hostlessIndex
+        self.hostlessRules = hostlessRules
+        self.hostlessScan = hostlessScan
     }
 
     static func makeFilter() -> CefRequestFilter {
@@ -296,7 +542,9 @@ enum NativeAdBlockFilter {
 
     /// Keputusan per request. Ignore yang cocok menang atas block
     /// (semantik WebKit ignore-previous-rules): karena itu semua bucket
-    /// suffix dicek dulu sebelum memutuskan block.
+    /// suffix dicek dulu sebelum memutuskan block. Aturan tanpa host ikut
+    /// dinilai dengan cara yang sama (gram substring + scan-list) — ignore
+    /// hostless yang cocok juga menang atas block.
     @CefIOActor static func decide(_ request: CefResourceRequest) -> CefResourceRequestAction {
         guard let url = request.url, let host = url.host()?.lowercased(), !host.isEmpty else { return .allow }
         let urlString = url.absoluteString
@@ -311,6 +559,31 @@ enum NativeAdBlockFilter {
                 }
             }
             labels.removeFirst()
+        }
+        // Aturan tanpa host (v1.1): geser jendela 4 huruf di URL
+        // (lowercase). Tiap gram yang ada di indeks menarik kandidat; regex
+        // penuh + kondisi aturan yang memutuskan — sama seperti bucket host.
+        let lowerChars = Array(urlString.lowercased())
+        if lowerChars.count >= 4 {
+            var seen = Set<Int>()
+            for start in 0...(lowerChars.count - 4) {
+                let gram = String(lowerChars[start..<(start + 4)])
+                guard let positions = hostlessIndex[gram] else { continue }
+                for position in positions where seen.insert(position).inserted {
+                    let rule = hostlessRules[position]
+                    if rule.matches(request: request, urlString: urlString) {
+                        if rule.isIgnore { return .allow }
+                        sawBlock = true
+                    }
+                }
+            }
+        }
+        // Aturan tanpa gram (cuma 2 buah di data saat ini) dievaluasi
+        // langsung; matches() menolak cepat lewat resource-type/load-type/
+        // if-domain sebelum sampai regex.
+        for rule in hostlessScan where rule.matches(request: request, urlString: urlString) {
+            if rule.isIgnore { return .allow }
+            sawBlock = true
         }
         return sawBlock ? .block : .allow
     }

@@ -30,6 +30,9 @@ struct MJRNativeApp: CefSwiftApp {
         // AdBlock (slice 3): muat aturan Ghostery di background, pasang ke
         // profil CEF begitu siap — tab yang sudah terbuka ikut terblokir.
         NativeAdBlock.shared.startLoading()
+        // Filter kosmetik (lanjutan slice 3): aturan css-display-none
+        // Ghostery — dimuat di background bersama AdBlock.
+        NativeCosmeticFilter.shared.startLoading()
     }
 
     var body: some Scene {

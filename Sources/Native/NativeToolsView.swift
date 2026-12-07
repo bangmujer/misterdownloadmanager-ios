@@ -9,7 +9,7 @@ import SwiftUI
 // maupun NativeLog — mereka tidak memberi makan viewer ini sampai ada
 // slice yang merutekan log mereka ke sini (lihat laporan slice 4).
 
-final class NativeLogStore: ObservableObject {
+final class NativeLogStore: ObservableObject, @unchecked Sendable {
     static let shared = NativeLogStore()
     @Published private(set) var lines: [String] = []
     private let lock = NSLock()
@@ -332,7 +332,7 @@ struct NativeDiagnosticLogView: View {
                 .foregroundStyle(.secondary)
                 .padding()
             if log.lines.isEmpty {
-                NativeEmptyState(icon: "list.bullet.rectangle", title: "Belum ada log",
+                NativeEmptyState(title: "Belum ada log", systemImage: "list.bullet.rectangle",
                     subtitle: "Jalankan dulu sesuatu di My Files, AI, atau Tools, lalu kembali ke sini.")
             } else {
                 List {

@@ -70,7 +70,8 @@ func wqFolderSize(_ url: URL) async -> Int64 {
     var total: Int64 = 0
     let fm = FileManager.default
     guard let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey], options: [.skipsHiddenFiles]) else { return 0 }
-    for case let file as URL in enumerator {
+    while let next = enumerator.nextObject() {
+        guard let file = next as? URL else { continue }
         if Task.isCancelled { break }
         total += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
     }
@@ -81,7 +82,8 @@ func wqSearch(in root: URL, matching query: String, limit: Int = 500) async -> [
     var hits: [URL] = []
     let fm = FileManager.default
     guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return [] }
-    for case let file as URL in enumerator {
+    while let next = enumerator.nextObject() {
+        guard let file = next as? URL else { continue }
         if Task.isCancelled || hits.count >= limit { break }
         if file.lastPathComponent.localizedCaseInsensitiveContains(query) { hits.append(file) }
     }
@@ -92,7 +94,8 @@ func wqLargestFiles(in root: URL, limit: Int = 100) async -> [(url: URL, size: I
     var all: [(URL, Int64)] = []
     let fm = FileManager.default
     guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey], options: [.skipsHiddenFiles]) else { return [] }
-    for case let file as URL in enumerator {
+    while let next = enumerator.nextObject() {
+        guard let file = next as? URL else { continue }
         if Task.isCancelled { break }
         let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
         if values?.isDirectory == true { continue }
