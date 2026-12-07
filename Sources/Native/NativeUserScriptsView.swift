@@ -42,6 +42,15 @@ struct NativeUserScriptsView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                Section("Auto Normal Inspeksi") {
+                    Toggle("Isi otomatis inspeksi", isOn: Binding(
+                        get: { store.autoNormalEnabled },
+                        set: { store.autoNormalEnabled = $0; store.applyToTabs(tabs) }))
+                    Text("Memilih opsi Normal, mengisi angka rutin, dan menampilkan pilihan 24/25 untuk suhu ruangan - hanya di halaman inspeksi (10.128.4.218). Sama seperti di iOS.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Script Saya") {
                     if store.entries.isEmpty {
                         Text("Belum ada script. Impor file .user.js atau .js.")

@@ -24,6 +24,13 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.2] - 2026-12-07
+
+### Added
+
+- Mac native - Auto Normal Inspeksi bawaan (Bodhi 2026-12-07): the same E&I inspection automation (Auto Normal v5) as iOS, built into the native Mac app and on by default, host-scoped to 10.128.4.218 via CefUserScript matching, with an on/off toggle in the Userscripts sheet. Same behaviour as iOS: auto-selects Normal, auto-fills routine numbers, inline 24/25 chooser for room temperature.
+- Catalyst - Auto Normal Inspeksi already included since v1.2.1: the Catalyst target shares the same Sources glob as iOS, so the v1.2.1 builtin is in the Catalyst build with no extra code (verified from project.yml; on-device test still owed).
+
 ## [1.2.1] - 2026-12-07
 
 ### Added
