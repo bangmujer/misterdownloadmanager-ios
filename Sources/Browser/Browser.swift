@@ -4854,6 +4854,48 @@ final class BrowserSession: ObservableObject {
         var t = textOf(el);
         return t.indexOf('Putar di dalam App') !== -1 || t.indexOf('Unduh TeraBox') !== -1 || t.indexOf('Download TeraBox') !== -1 || t.indexOf('Buka App') !== -1 || t.indexOf('Lihat di TeraBox') !== -1 || t.indexOf('Buka di Aplikasi') !== -1 || t.indexOf('Lihat di Aplikasi') !== -1 || t.indexOf('Open in App') !== -1 || t.indexOf('Open in the App') !== -1 || t.indexOf('Get the App') !== -1 || t.indexOf('Download the App') !== -1 || t.indexOf('Download Our App') !== -1 || t.indexOf('Install the App') !== -1 || t.indexOf('Install Our App') !== -1 || t.indexOf('Unduh Aplikasi') !== -1 || t.indexOf('Download Aplikasi') !== -1 || t.indexOf('Install Aplikasi') !== -1 || t.indexOf('Lanjutkan di Aplikasi') !== -1 || t.indexOf('Continue in the App') !== -1 || t.indexOf('Buka Aplikasi') !== -1;
       }
+      // v1.2.29: JANGAN paksa kontrol native ke video yang halamannya
+      // sudah menggambar kontrolnya sendiri (YouTube dkk). WebKit
+      // menggambar kontrol native (play/scrubber/waktu) DI ATAS kontrol
+      // kustom halaman begitu `controls = true` — hasilnya kontrol dobel:
+      // dua scrubber + dua penanda waktu di player yang sama (bukti
+      // screenshot YouTube 2026-12-09). Aturan umum, tanpa cek host:
+      // wadah bernama player/control (atau saudara video bernama begitu)
+      // yang berisi tombol terlihat = UI kustom -> kontrol native
+      // dimatikan (dan dicabut kalau sudah terlanjur dipasang sweep
+      // sebelumnya, supaya sembuh tanpa reload). Video polos tanpa UI
+      // kustom tetap diberi kontrol native seperti semula.
+      function containerHasPlayerUI(el) {
+        var cn = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+        var id = (el.id || '').toLowerCase();
+        var marker = cn.indexOf('player') >= 0 || id.indexOf('player') >= 0 ||
+          cn.indexOf('ytp-') >= 0 || cn.indexOf('vjs-') >= 0 || cn.indexOf('control') >= 0;
+        if (!marker) return false;
+        var btns = el.querySelectorAll('button, [role="button"]');
+        for (var i = 0; i < btns.length && i < 20; i++) {
+          try { var cs = window.getComputedStyle(btns[i]); if (cs.display !== 'none' && cs.visibility !== 'hidden') return true; } catch (e2) {}
+        }
+        return false;
+      }
+      function hasCustomPlayerUI(v) {
+        try {
+          var depth = 0, node = v.parentElement;
+          while (node && depth < 5) {
+            if (containerHasPlayerUI(node)) return true;
+            if (node === document.body) break;
+            node = node.parentElement; depth++;
+          }
+          var p = v.parentElement;
+          if (p) {
+            var kids = p.children;
+            for (var k = 0; k < kids.length; k++) {
+              if (kids[k] === v) continue;
+              if (containerHasPlayerUI(kids[k])) return true;
+            }
+          }
+        } catch (e3) {}
+        return false;
+      }
       function sweepNags() {
         try {
           var cands = document.querySelectorAll('div, section, button, a');
@@ -4904,7 +4946,10 @@ final class BrowserSession: ObservableObject {
             hideEl(be);
           }
           var videos = document.querySelectorAll('video:not([data-mjr-tb="1"])');
-          for (var v = 0; v < videos.length; v++) { videos[v].controls = true; }
+          for (var v = 0; v < videos.length; v++) {
+            if (hasCustomPlayerUI(videos[v])) { videos[v].controls = false; videos[v].removeAttribute('controls'); }
+            else { videos[v].controls = true; }
+          }
         } catch (e) {}
       }
       function hmacHex(key, msg) {

@@ -1,3 +1,7 @@
+## [1.2.29] - 2026-12-09
+
+- Kontrol player dobel di YouTube diperbaiki: sapuan pembersih di script Terabox (jalan di semua situs) tidak lagi memaksa kontrol native ke video yang halamannya sudah punya kontrol sendiri — kontrol native WebKit menumpuk di atas kontrol kustom halaman (dua scrubber + dua penanda waktu). Aturan umum tanpa cek host: wadah bernama player/control yang berisi tombol terlihat dianggap UI kustom, kontrol native dimatikan/dicabut (sembuh tanpa reload); video polos tanpa UI kustom tetap mendapat kontrol native.
+
 ## [1.2.28] - 2026-12-09
 
 - Tab bar bawah iPhone kini kaca bening kustom (`mjrGlassCapsule`, `.clear` di iOS 26+) supaya serasi dengan pil chrome, menggantikan TabView sistem yang kacanya tidak bisa dipaksa bening. Kelima tab tetap terpasang (state tiap tab, termasuk WebView browser, tidak hancur saat pindah tab); inset konten tetap lewat safeAreaInset. Efek morph/gelembung seleksi TabView sistem hilang — itu taruhan yang disetujui. Perilaku drawer `fixDrawerTop` v1.2.27 tidak berubah.
