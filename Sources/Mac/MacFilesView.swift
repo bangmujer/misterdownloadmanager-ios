@@ -55,6 +55,7 @@ struct MacFilesView: View {
         }
         .quickLookPreview($browser.previewURL)
         .sheet(item: $browser.sheet) { sheet in
+            Group {
             switch sheet {
             case .info(let u): WQGetInfoView(url: u)
             case .text(let u): WQTextEditorView(url: u)
@@ -65,6 +66,9 @@ struct MacFilesView: View {
             case .search(let dir, let q): WQSearchResultsView(root: dir, query: q)
             case .largest(let dir): WQLargestFilesView(root: dir)
             }
+            }
+            .mjrSheetGlass()
+            .scrollContentBackground(.hidden)
         }
         .alert("Ubah nama", isPresented: Binding(get: { browser.renameTarget != nil }, set: { if !$0 { browser.renameTarget = nil } })) {
             TextField("Nama baru", text: $browser.renameText)

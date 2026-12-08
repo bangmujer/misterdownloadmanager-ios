@@ -613,6 +613,71 @@ extension View {
         }
     }
 
+    /// Kaca Liquid Glass untuk kartu/panel bersudut: glassEffect asli di
+    /// iOS 26+, material tipis + garis sorot + bayangan di iOS lama.
+    /// Dipakai semua kartu permukaan (MJRCard dkk.) dan bilah — JANGAN
+    /// untuk latar layar penuh, isi List yang panjang, atau chip/pil
+    /// penanda status (kontras pilihan harus tetap solid).
+    @ViewBuilder
+    func mjrGlassCard(cornerRadius: CGFloat) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+        } else {
+            self
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        }
+    }
+
+    /// Kaca Liquid Glass untuk panel persegi (sidebar/panel Mac, bilah
+    /// pemutar): pola yang sama dengan mjrGlassCard, bentuk Rectangle.
+    @ViewBuilder
+    func mjrGlassPanel() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: Rectangle())
+        } else {
+            self
+                .background(.ultraThinMaterial)
+                .overlay(Rectangle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        }
+    }
+
+    /// Kaca Liquid Glass untuk latar sheet: kaca asli di iOS 26+,
+    /// material tipis di iOS lama. Dipakai SEMUA sheet aplikasi (menu,
+    /// Pengaturan, DevTools, Riwayat, Bookmark, dll.) supaya latar sheet
+    /// membiaskan tampilan di belakangnya, bukan slab susu bawaan sistem.
+    /// Bentuk Rectangle: pembulatan sudut mengikuti bentuk sheet sistem
+    /// sendiri. Isi List/Form tetap memakai latar sel bawaannya supaya
+    /// teks panjang tetap terbaca — yang berkaca adalah latar sheet-nya.
+    /// Kaca .regular (bukan .clear) supaya label tetap terbaca di atas
+    /// halaman web apa pun.
+    @ViewBuilder
+    func mjrSheetGlass() -> some View {
+        if #available(iOS 26.0, *) {
+            self
+                .presentationBackground(.clear)
+                .background {
+                    Rectangle()
+                        .fill(.clear)
+                        .glassEffect(.regular, in: Rectangle())
+                        .ignoresSafeArea()
+                }
+        } else if #available(iOS 16.4, *) {
+            self
+                .presentationBackground(.clear)
+                .background {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .ignoresSafeArea()
+                }
+        } else {
+            self
+                .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
+        }
+    }
+
     /// Cakram kaca merah untuk aksi destruktif (tombol Hapus di dock):
     /// kaca bernuansa merah di iOS 26+, cakram merah solid di iOS lama.
     @ViewBuilder

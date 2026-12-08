@@ -130,6 +130,8 @@ struct MacToolsView: View {
                 }
                 .sheet(item: $sheet) { s in
                     sheetView(s)
+                        .mjrSheetGlass()
+                        .scrollContentBackground(.hidden)
                 }
             }
         }

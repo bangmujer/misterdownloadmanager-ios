@@ -80,10 +80,10 @@ struct PasswordsView: View {
             }
         }
         .sheet(isPresented: $showingAdd) {
-            NavigationStack { PasswordEditView(login: nil) }
+            NavigationStack { PasswordEditView(login: nil) .mjrSheetGlass().scrollContentBackground(.hidden) }
         }
         .sheet(item: $editing) { login in
-            NavigationStack { PasswordEditView(login: login) }
+            NavigationStack { PasswordEditView(login: login) .mjrSheetGlass().scrollContentBackground(.hidden) }
         }
     }
 }
@@ -179,7 +179,7 @@ struct PasswordDetailView: View {
             Text("Login untuk \(current.host) akan dihapus dari perangkat ini.")
         }
         .sheet(isPresented: $showingEdit) {
-            NavigationStack { PasswordEditView(login: current) }
+            NavigationStack { PasswordEditView(login: current) .mjrSheetGlass().scrollContentBackground(.hidden) }
         }
     }
 

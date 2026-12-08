@@ -400,7 +400,7 @@ struct SettingsView: View {
             // Pushed slices always show the bar (back button), even
             // when the hub hid it in sheet mode.
             .toolbar(.visible, for: .navigationBar)
-            .sheet(isPresented: $showingFileSharing) { FileSharingView() }
+            .sheet(isPresented: $showingFileSharing) { FileSharingView().mjrSheetGlass().scrollContentBackground(.hidden) }
     }
 
     // MARK: - Redesigned hub (focus == nil, v1.0.3)
@@ -781,6 +781,7 @@ struct DownloadedFilesView: View {
         }
         .quickLookPreview($browser.previewURL)
         .sheet(item: $browser.sheet) { sheet in
+            Group {
             switch sheet {
             case .info(let u): WQGetInfoView(url: u)
             case .text(let u): WQTextEditorView(url: u)
@@ -791,6 +792,9 @@ struct DownloadedFilesView: View {
             case .search(let dir, let q): WQSearchResultsView(root: dir, query: q)
             case .largest(let dir): WQLargestFilesView(root: dir)
             }
+            }
+            .mjrSheetGlass()
+            .scrollContentBackground(.hidden)
         }
         .alert("Ubah nama", isPresented: Binding(get: { browser.renameTarget != nil }, set: { if !$0 { browser.renameTarget = nil } })) {
             TextField("Nama baru", text: $browser.renameText)

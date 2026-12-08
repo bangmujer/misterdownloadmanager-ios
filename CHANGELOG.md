@@ -1,3 +1,8 @@
+## [1.2.22] - 2026-12-08
+
+### Changed
+- Liquid Glass iOS asli kini di semua sheet aplikasi: helper baru mjrSheetGlass (glassEffect .regular di iOS 26+, material tipis di iOS lama, latar presentasi transparan) dipakai menu bawah, Pengaturan, DevTools, Riwayat, Bookmark, unduhan, AI, Perkakas, forensik, dan semua sheet lain — latar sheet kini membiaskan tampilan di belakangnya, bukan slab susu bawaan sistem. Isi List/Form tetap memakai latar sel bawaannya supaya teks panjang tetap terbaca; kaca .regular (bukan .clear) supaya label tetap terbaca di atas halaman web apa pun. Isi halaman web sendiri tidak diubah; alert/dialog sistem, share sheet, dan pemutar video tetap bawaan sistem.
+
 ## [1.2.21] - 2026-12-08
 
 ### Fixed

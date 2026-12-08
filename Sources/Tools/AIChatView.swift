@@ -334,12 +334,16 @@ struct AIChatView: View {
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingSettings) {
                 AIChatSettingsView(provider: $provider, model: $model, endpoint: $endpoint, apiKey: $apiKey, keySaved: $keySaved)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingModelPicker) {
                 ModelPickerSheet(provider: $provider, model: $model, endpoint: $endpoint, apiKey: $apiKey, keySaved: $keySaved) {
                     openSettingsAfterPicker = true
                     showingModelPicker = false
                 }
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
@@ -353,9 +357,13 @@ struct AIChatView: View {
                 ImageGenerationView(provider: provider, apiKey: apiKey) { data, prompt in
                     addGeneratedImage(data, prompt: prompt)
                 }
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
             }
             .sheet(item: $libraryProject) { project in
                 ProjectLibraryView(project: project, chatStore: chatStore)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: Binding(get: { exportShareText != nil }, set: { if !$0 { exportShareText = nil } })) {
                 if let exportShareText {
@@ -935,6 +943,8 @@ struct AIChatView: View {
         .sheet(item: $usageMessage) { msg in
             if let usage = msg.usage {
                 MessageUsageView(modelName: msg.modelName, usage: usage)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
         }
         .contextMenu {

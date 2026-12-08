@@ -153,10 +153,10 @@ struct ContentView: View {
                         }
                     }
                 }
-                .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset) }
-                .sheet(isPresented: $showingGrabber) { VideoGrabberView() }
-                .sheet(isPresented: $showingTorrent) { TorrentAddView() }
-                .sheet(isPresented: $showingSettings) { SettingsView(showsDoneButton: true) }
+                .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset).mjrSheetGlass().scrollContentBackground(.hidden) }
+                .sheet(isPresented: $showingGrabber) { VideoGrabberView().mjrSheetGlass().scrollContentBackground(.hidden) }
+                .sheet(isPresented: $showingTorrent) { TorrentAddView().mjrSheetGlass().scrollContentBackground(.hidden) }
+                .sheet(isPresented: $showingSettings) { SettingsView(showsDoneButton: true).mjrSheetGlass().scrollContentBackground(.hidden) }
                 .alert("Hapus download?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
                     Button("Hapus + file", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id, deleteFile: true) } }
                     Button("Hapus dari daftar", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id) } }
@@ -183,10 +183,10 @@ struct ContentView: View {
                         .navigationDestination(for: UUID.self) { id in
                             if let item = store.item(id) { DownloadDetailView(item: item) }
                         }
-                        .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset) }
-                        .sheet(isPresented: $showingGrabber) { VideoGrabberView() }
-                        .sheet(isPresented: $showingTorrent) { TorrentAddView() }
-                        .sheet(isPresented: $showingSettings) { SettingsView(showsDoneButton: true) }
+                        .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset).mjrSheetGlass().scrollContentBackground(.hidden) }
+                        .sheet(isPresented: $showingGrabber) { VideoGrabberView().mjrSheetGlass().scrollContentBackground(.hidden) }
+                        .sheet(isPresented: $showingTorrent) { TorrentAddView().mjrSheetGlass().scrollContentBackground(.hidden) }
+                        .sheet(isPresented: $showingSettings) { SettingsView(showsDoneButton: true).mjrSheetGlass().scrollContentBackground(.hidden) }
                         .alert("Hapus download?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
                             Button("Hapus + file", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id, deleteFile: true) } }
                             Button("Hapus dari daftar", role: .destructive) { if let it = confirmDelete { store.remove(id: it.id) } }
@@ -841,6 +841,8 @@ struct DownloadDetailView: View {
                     }
                 }
             }
+            .mjrSheetGlass()
+            .scrollContentBackground(.hidden)
             .presentationDetents([.medium])
         }
     }

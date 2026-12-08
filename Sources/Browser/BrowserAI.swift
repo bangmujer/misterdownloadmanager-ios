@@ -2096,6 +2096,8 @@ struct AskAIView: View {
         .sheet(item: $usageTurn) { turn in
             if let usage = turn.usage {
                 MessageUsageView(modelName: turn.modelName, usage: usage)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
         }
     }

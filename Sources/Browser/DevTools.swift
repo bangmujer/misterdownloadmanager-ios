@@ -802,7 +802,7 @@ struct DevToolsView: View {
             }
             .listStyle(.plain)
         }
-        .sheet(item: $selectedEntry) { entry in NetworkDetailView(entry: entry) }
+        .sheet(item: $selectedEntry) { entry in NetworkDetailView(entry: entry).mjrSheetGlass().scrollContentBackground(.hidden) }
         .sheet(isPresented: $showHarShare) {
             if let url = harURL { ShareLink(item: url) { Label("Bagikan file HAR", systemImage: "square.and.arrow.up") }.presentationDetents([.medium]) }
         }

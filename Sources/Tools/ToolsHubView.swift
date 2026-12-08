@@ -121,13 +121,13 @@ struct ToolsHubView: View {
                 }
             }
         }
-        .sheet(isPresented: $showingGrabber) { VideoGrabberView() }
-        .sheet(isPresented: $showingTorrent) { TorrentAddView() }
-        .sheet(isPresented: $showingAdBlock) { AdBlockPanelView() }
-        .sheet(isPresented: $showingFileSharing) { FileSharingView() }
-        .sheet(isPresented: $showingTerabox) { TeraboxView() }
-        .sheet(isPresented: $showingYouTube) { YouTubeView() }
-        .sheet(isPresented: $showingMega) { MegaView() }
+        .sheet(isPresented: $showingGrabber) { VideoGrabberView().mjrSheetGlass().scrollContentBackground(.hidden) }
+        .sheet(isPresented: $showingTorrent) { TorrentAddView().mjrSheetGlass().scrollContentBackground(.hidden) }
+        .sheet(isPresented: $showingAdBlock) { AdBlockPanelView().mjrSheetGlass().scrollContentBackground(.hidden) }
+        .sheet(isPresented: $showingFileSharing) { FileSharingView().mjrSheetGlass().scrollContentBackground(.hidden) }
+        .sheet(isPresented: $showingTerabox) { TeraboxView().mjrSheetGlass().scrollContentBackground(.hidden) }
+        .sheet(isPresented: $showingYouTube) { YouTubeView().mjrSheetGlass().scrollContentBackground(.hidden) }
+        .sheet(isPresented: $showingMega) { MegaView().mjrSheetGlass().scrollContentBackground(.hidden) }
     }
 
     // MARK: - Search + categories

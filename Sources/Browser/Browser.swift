@@ -7930,6 +7930,8 @@ struct BrowserView: View {
         }
         .sheet(isPresented: $showingAdBlock) {
             AdBlockPanelView()
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showingPasswords) {
@@ -7943,6 +7945,8 @@ struct BrowserView: View {
                 })
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Selesai") { showingPasswords = false } } }
             }
+            .mjrSheetGlass()
+            .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingAutofillPicker) {
             if let offer = session.autofillOffer {
@@ -7965,30 +7969,46 @@ struct BrowserView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Batal") { showingAutofillPicker = false } } }
                 }
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
             }
         }
         .sheet(isPresented: $showingCookies) {
             CookiesView(dataStore: cookieStore, host: currentCleanHost)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingSiteConfig) {
             SiteConfigView(host: currentCleanHost)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingMedia) {
             DetectedMediaView(session: session, pageURL: session.selectedTab?.urlString ?? "")
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingSourceDownload) {
             if let downloader = session.sourceDownload {
                 SourceDownloadSheet(downloader: downloader)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
         }
         .sheet(isPresented: $showingForensics) {
             ForensicsView(session: session)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingCaptureAll) {
             CaptureAllView(session: session, pageURL: session.selectedTab?.urlString ?? "")
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingViewSource) {
             ViewSourceView(session: session)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingSessionExport) {
             if let url = sessionExportURL { ShareLink(item: url) { Label("Bagikan sesi", systemImage: "square.and.arrow.up") }.presentationDetents([.medium]) }
@@ -7998,6 +8018,8 @@ struct BrowserView: View {
         }
         .sheet(isPresented: $showingTerabox) {
             TeraboxView(initialLink: teraboxPrefillURL)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .fullScreenCover(isPresented: $showingOverview) {
             TabOverviewView(session: session, onAskAI: {
@@ -8010,39 +8032,59 @@ struct BrowserView: View {
                 AskAIView(pageTitle: ctx.title, pageURL: ctx.url, pageText: ctx.text) { url in
                     session.newTab(url: url)
                 }
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
             }
         }
         .sheet(isPresented: $showingDevTools) {
             DevToolsView(session: session)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
                 .presentationDetents([.fraction(0.65), .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingHistory) {
             HistoryView(session: session)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingBackHistory) {
             BackForwardHistoryView(session: session, forward: false)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingForwardHistory) {
             BackForwardHistoryView(session: session, forward: true)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingBookmarks) {
             BookmarksView(session: session)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingClearData) {
             ClearDataView()
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingReader) {
             ReaderView(title: readerTitle, articleHTML: readerHTML)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingTranslate) {
             TranslateView { lang, name in
                 showingTranslate = false
                 openTranslate(lang: lang, name: name)
             }
+            .mjrSheetGlass()
+            .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $showingReadingList) {
             ReadingListView(session: session)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
     }
 
@@ -8123,11 +8165,16 @@ struct BrowserView: View {
         // button would dismiss an open sheet and drop the shortcuts.
         .sheet(isPresented: $showingMenuSheet) {
             menuSheet
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
                 .presentationDetents([.height(240)])
                 .presentationDragIndicator(.hidden)
         }
         .sheet(isPresented: $showingSettingsSheet) {
             SettingsView(showsDoneButton: true)
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
         }
         .background(menuKeyboardShortcuts)
         // Measure the navbar only (not the DevTools row or cards above

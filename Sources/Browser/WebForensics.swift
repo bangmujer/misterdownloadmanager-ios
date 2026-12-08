@@ -3341,58 +3341,90 @@ struct ForensicsView: View {
                 List(allReqScriptURLs, id: \.self) { u in
                     ShareLink("Bagikan " + u.lastPathComponent, item: u)
                 }
+                .mjrSheetGlass()
+                .scrollContentBackground(.hidden)
                 .presentationDetents([.medium])
             }
             .sheet(isPresented: $showDiff) {
-                if let d = diff { ForensicDiffView(diff: d) }
+                if let d = diff { ForensicDiffView(diff: d).mjrSheetGlass().scrollContentBackground(.hidden) }
             }
             .sheet(item: $replayEvent) { event in
                 ReplayView(event: event)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingIntercept) {
                 InterceptRulesView(session: session)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingCallGraph) {
                 CallGraphView(events: hostEvents)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingDrmTimeline) {
                 DrmTimelineView(allEvents: session.forensicEvents.values.flatMap { $0 }, activeHost: activeHost)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingThirdParty) {
                 ThirdPartyCookiesView(hostEvents: hostEvents, pageHost: activeHost)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingCompare) {
                 CompareRecordingsView(allEvents: session.forensicEvents)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingSeqReplay) {
                 SequentialReplayView(hostEvents: hostEvents)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingStats) {
                 RecordingStatsView(allEvents: session.forensicEvents)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingSecrets) {
                 SecretScanView(findings: secretFindings)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingTrackerMap) {
                 TrackerMapView(hostEvents: hostEvents, pageHost: activeHost)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingFingerprint) {
                 FingerprintView(hostEvents: hostEvents, session: session)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingDomDiff) {
                 DomDiffView(hostEvents: hostEvents)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingSinkScan) {
                 SinkScanView(findings: sinkFindings)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(isPresented: $showingDrmScan) {
                 DrmScanView(result: drmScan, eme: emeScan, swEme: swEmeScan)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .sheet(item: $waterfallEvent) { event in
-                if let p = event.perf { WaterfallView(snapshot: p) }
+                if let p = event.perf { WaterfallView(snapshot: p).mjrSheetGlass().scrollContentBackground(.hidden) }
             }
             .sheet(item: $session.pendingBreakpoint) { event in
                 BreakpointSheet(event: event, session: session)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
             .onAppear { session.loadInterceptRules() }
         }
@@ -4918,6 +4950,8 @@ private struct InterceptRulesView: View {
             }
             .sheet(item: $editingRule) { rule in
                 AddInterceptRuleView(session: session, rule: rule)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
             }
         }
     }
