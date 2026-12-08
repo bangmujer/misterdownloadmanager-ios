@@ -3145,6 +3145,158 @@ final class BrowserSession: ObservableObject {
     el.removeAttribute(DRAWER_PAD);
     el.removeAttribute(RELEASE_VOTES);
   }
+  // v1.2.15: panel konten yang di-scroll di dalam halaman, bukan di
+  // window — kasus playlist YouTube: daftar item bergulir di dalam
+  // div.engagement-panel-content-wrapper setinggi 246px (y 389..635),
+  // sementara window.scrollY tetap 0 dan body position:fixed. Ujung
+  // bawah kotak scroll itu berhenti DI ATAS pil, jadi item baru
+  // menyembul dari atas pil, bukan mengalir dari balik navbar bawah.
+  // Perbaikannya: ujung bawah kotak scroll (dan ancestor yang
+  // memotongnya) diperpanjang sampai tepi bawah viewport, dengan
+  // padding-bottom di dalam seperti padDrawer supaya item terakhir
+  // tetap bisa naik sampai bersih dari pil. Scrim zona bawah
+  // (ytw-scrim) tidak disentuh: log perangkat membuktikan latarnya
+  // sudah transparan. Dialog/sheet/modal tidak
+  // pernah disentuh: dicek di tiap ancestor. Semua nilai asli
+  // disimpan di atribut dan dikembalikan saat panel menutup.
+  var PANEL_EXT = 'data-mjr-panel-ext';
+  var PANEL_ORIG_H = 'data-mjr-orig-height';
+  var PANEL_ORIG_MAXH = 'data-mjr-orig-maxheight';
+  var PANEL_ORIG_BOTTOM = 'data-mjr-orig-pbottom';
+  var PANEL_ORIG_PAD = 'data-mjr-orig-ppad';
+  var extendedPanels = [];
+  function isPanelDialog(el) {
+    var node = el;
+    while (node && node !== document.documentElement) {
+      if (node instanceof HTMLElement) {
+        if (isDialogOrNotice(node)) return true;
+        var role = (node.getAttribute('role') || '').toLowerCase();
+        if (role === 'dialog' || role === 'alertdialog') return true;
+        if (node.getAttribute('aria-modal') === 'true') return true;
+        if (node.hasAttribute(LIFT_KIND_DIALOG) || node.hasAttribute(LIFT_KIND_SHEET)) return true;
+      }
+      node = parentOf(node);
+    }
+    return false;
+  }
+  function isPanelScroller(el, px, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el === document.body || el === document.documentElement) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') return false;
+    if (el.scrollHeight <= el.clientHeight + 50) return false;
+    var vh = window.innerHeight;
+    var r = cssRect(el, z);
+    if (r.height < 120 || r.width < 40) return false;
+    if (r.top >= vh * 0.75) return false;
+    if (r.bottom <= vh - px - 120) return false;
+    if (r.bottom >= vh - 4) return false;
+    if (isPanelDialog(el)) return false;
+    return true;
+  }
+  function stillPanelScroller(el, px, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el === document.body || el === document.documentElement) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') return false;
+    if (el.scrollHeight <= el.clientHeight + 50) return false;
+    if (isPanelDialog(el)) return false;
+    return true;
+  }
+  function savePanelOriginals(el) {
+    if (el.hasAttribute(PANEL_ORIG_H)) return;
+    el.setAttribute(PANEL_ORIG_H, el.style.height || '');
+    el.setAttribute(PANEL_ORIG_MAXH, el.style.maxHeight || '');
+    el.setAttribute(PANEL_ORIG_BOTTOM, el.style.bottom || '');
+    el.setAttribute(PANEL_ORIG_PAD, el.style.paddingBottom || '');
+  }
+  function extendOne(el, vh, top, px) {
+    savePanelOriginals(el);
+    var cs = window.getComputedStyle(el);
+    var pos = cs.position;
+    if (pos === 'fixed' || pos === 'absolute') el.style.bottom = '0px';
+    el.style.height = Math.max(0, vh - top) + 'px';
+    el.style.maxHeight = 'none';
+    el.style.paddingBottom = Math.max(0, px + 24) + 'px';
+    el.setAttribute(PANEL_EXT, '1');
+  }
+  function extendPanelScroller(el, px, z) {
+    var vh = window.innerHeight;
+    var r = cssRect(el, z);
+    extendOne(el, vh, r.top, px);
+    var node = parentOf(el);
+    var hops = 0;
+    while (node && node !== document.body && node !== document.documentElement && hops < 4) {
+      if (!(node instanceof HTMLElement)) break;
+      if (isPanelDialog(node)) break;
+      var cs = window.getComputedStyle(node);
+      if (cs.display === 'none' || cs.visibility === 'hidden') break;
+      var nr = cssRect(node, z);
+      if (nr.bottom >= vh - 4) break;
+      var clips = (cs.overflowY === 'hidden' || cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'clip' ||
+        cs.overflowX === 'hidden' || cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'clip');
+      if (clips) extendOne(node, vh, nr.top, px);
+      node = parentOf(node);
+      hops++;
+    }
+  }
+  function restorePanelOne(el) {
+    if (!el.hasAttribute(PANEL_ORIG_H)) return;
+    el.style.height = el.getAttribute(PANEL_ORIG_H) || '';
+    el.style.maxHeight = el.getAttribute(PANEL_ORIG_MAXH) || '';
+    el.style.bottom = el.getAttribute(PANEL_ORIG_BOTTOM) || '';
+    el.style.paddingBottom = el.getAttribute(PANEL_ORIG_PAD) || '';
+    el.removeAttribute(PANEL_ORIG_H);
+    el.removeAttribute(PANEL_ORIG_MAXH);
+    el.removeAttribute(PANEL_ORIG_BOTTOM);
+    el.removeAttribute(PANEL_ORIG_PAD);
+    el.removeAttribute(PANEL_EXT);
+    el.removeAttribute(RELEASE_VOTES);
+  }
+  function restorePanelScroller(el) {
+    restorePanelOne(el);
+    var node = parentOf(el);
+    var hops = 0;
+    while (node && node !== document.body && node !== document.documentElement && hops < 4) {
+      if (!(node instanceof HTMLElement)) break;
+      if (node.hasAttribute(PANEL_EXT)) restorePanelOne(node);
+      node = parentOf(node);
+      hops++;
+    }
+  }
+  function findPanelScrollers(px, z) {
+    var out = [];
+    function consider(el) {
+      if (!el || out.indexOf(el) !== -1) return;
+      if (isPanelScroller(el, px, z)) out.push(el);
+    }
+    var seeds = [];
+    try { seeds = document.querySelectorAll('.engagement-panel-content-wrapper, ytm-engagement-panel'); } catch (e) {}
+    for (var i = 0; i < seeds.length; i++) {
+      consider(seeds[i]);
+      var node = parentOf(seeds[i]);
+      var hops = 0;
+      while (node && node !== document.documentElement && hops < 6) {
+        consider(node);
+        node = parentOf(node);
+        hops++;
+      }
+    }
+    var panels = [];
+    try { panels = document.querySelectorAll('ytm-playlist-panel-renderer, ytm-playlist-panel-entry-point, ytm-miniplayer'); } catch (e2) {}
+    for (var j = 0; j < panels.length; j++) {
+      var n2 = parentOf(panels[j]);
+      var h2 = 0;
+      while (n2 && n2 !== document.documentElement && h2 < 6) {
+        consider(n2);
+        n2 = parentOf(n2);
+        h2++;
+      }
+    }
+    return out;
+  }
   function drawerFromHit(el, px, z) {
     var node = el;
     var found = null;
@@ -3759,6 +3911,30 @@ final class BrowserSession: ObservableObject {
       else { keptDrawers.push(pd); }
     }
     paddedDrawers = keptDrawers;
+    // v1.2.15: panel konten inner-scroll (playlist YouTube) — lihat
+    // extendPanelScroller di atas. Dipertahankan + ditegaskan ulang
+    // tiap pass seperti drawer; dilepas setelah 2 pass tidak cocok.
+    // Panel tidak menggerakkan clearance tombol (seperti sheet).
+    var keptPanels = [];
+    for (var pi = 0; pi < extendedPanels.length; pi++) {
+      var prevPanel = extendedPanels[pi];
+      var ppcs = window.getComputedStyle(prevPanel);
+      if (prevPanel.isConnected && ppcs.display !== 'none' && ppcs.visibility !== 'hidden' && stillPanelScroller(prevPanel, px, z)) {
+        extendPanelScroller(prevPanel, px, z); prevPanel.removeAttribute(RELEASE_VOTES); keptPanels.push(prevPanel);
+      }
+      else if (voteToRelease(prevPanel)) { restorePanelScroller(prevPanel); log('unextend panel ' + describe(prevPanel)); }
+      else { keptPanels.push(prevPanel); }
+    }
+    var panelCandidates = findPanelScrollers(px, z);
+    for (var qi = 0; qi < panelCandidates.length; qi++) {
+      var cand = panelCandidates[qi];
+      if (keptPanels.indexOf(cand) === -1 && extendedPanels.indexOf(cand) === -1) {
+        extendedPanels.push(cand); keptPanels.push(cand);
+        extendPanelScroller(cand, px, z);
+        log('extendPanel ' + describe(cand) + ' px=' + px + ' z=' + z.toFixed(3));
+      }
+    }
+    extendedPanels = keptPanels;
     var w = window.innerWidth;
     var xs = [w * 0.1, w * 0.5, w * 0.9];
     var ys = [vh - 2, vh - 30, vh - 60, vh - 90];

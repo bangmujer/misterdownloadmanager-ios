@@ -137,7 +137,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
-        MARKETING_VERSION: "1.2.14"
+        MARKETING_VERSION: "1.2.15"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
@@ -242,7 +242,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
-        MARKETING_VERSION: "1.2.14"
+        MARKETING_VERSION: "1.2.15"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.10"
@@ -280,14 +280,6 @@ targets:
       - path: Sources/Tools/WQFileTools.swift
       - path: Sources/Tools/AIChatSessions.swift
       - path: Sources/Tools/AIUsage.swift
-      # MJRGlass (v1.2.13): modifier kaca bersama mjrGlassCard/
-      # mjrGlassPanel — file SwiftUI murni di Sources/App, jadi target
-      # iOS/Catalyst otomatis ikut (Sources/**); target native butuh
-      # path eksplisit karena sources-nya didaftar satu-satu. Tanpa ini
-      # native gagal: "some View has no member 'mjrGlassCard'" (run #124).
-      # JANGAN dihapus: commit 0aaaed2 menghapusnya dan native run #131/#132
-      # gagal lagi dengan error yang sama persis (v1.2.14).
-      - path: Sources/App/MJRGlass.swift
     resources:
       # AdBlock (slice 3): aturan Ghostery yang sama seperti app iOS
       # (WKContentRuleList di sana) — dibaca NativeAdBlock saat start.
@@ -326,7 +318,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser Native"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser.native
-        MARKETING_VERSION: "1.2.14"
+        MARKETING_VERSION: "1.2.15"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         MACOSX_DEPLOYMENT_TARGET: "14.0"

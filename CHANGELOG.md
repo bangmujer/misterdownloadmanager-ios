@@ -24,6 +24,12 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.15] - 2026-12-08
+
+### Fixed
+
+- YouTube playlist content now flows up from the bottom navbar: the playlist's inner scroll container (which scrolls inside the page while window.scrollY stays 0) is extended to the viewport bottom edge with inner bottom padding — so new items emerge from behind the bottom tab bar instead of popping in above the browser pill. The covered-bar restore (hole fix), pill position, small/large pill states, and PiP pill are unchanged; originals are saved and restored when the panel closes.
+
 ## [1.2.14] - 2026-12-08
 
 ### Fixed
