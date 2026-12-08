@@ -2702,6 +2702,8 @@ final class BrowserSession: ObservableObject {
   var DRAWER_PAD = 'data-mjr-drawer-pad';
   var DRAWER_PAD_TARGET = 'data-mjr-pad-target';
   var ORIG_PAD_BOTTOM = 'data-mjr-orig-pad-bottom';
+  var ORIG_MARGIN_TOP = 'data-mjr-orig-margin-top';
+  var TOP_SHIFT = 'data-mjr-top-shift';
   var BODY_PAD_ATTR = 'data-mjr-orig-body-pad';
   var SHEET_STRETCHED = 'data-mjr-sheet';
   var COVERED = 'data-mjr-covered';
@@ -3142,8 +3144,38 @@ final class BrowserSession: ObservableObject {
       t.removeAttribute(ORIG_PAD_BOTTOM);
       t.removeAttribute(DRAWER_PAD_TARGET);
     }
+    if (el.hasAttribute(ORIG_MARGIN_TOP)) {
+      el.style.marginTop = el.getAttribute(ORIG_MARGIN_TOP) || '';
+      el.removeAttribute(ORIG_MARGIN_TOP);
+      el.removeAttribute(TOP_SHIFT);
+    }
     el.removeAttribute(DRAWER_PAD);
     el.removeAttribute(RELEASE_VOTES);
+  }
+  // v1.2.27: panel drawer yang puncaknya melewati tepi atas viewport
+  // (kasus dialog sidebar GitHub: backdrop fixed-nya lebih pendek dari
+  // viewport — 563px dari 793px — lalu dialog setinggi viewport
+  // dipusatkan di dalamnya, sehingga top-nya -115 dan baris atas
+  // terpotong). Koreksi umum, bukan per-situs: geser panel ke bawah
+  // lewat margin-top sampai top-nya 0, ditegaskan ulang tiap pass
+  // seperti padDrawer, dipulihkan saat panel dilepas. Shift yang
+  // sudah diterapkan dikurangkan dulu supaya tidak menumpuk.
+  function fixDrawerTop(el, z) {
+    var r = cssRect(el, z);
+    var applied = parseFloat(el.getAttribute(TOP_SHIFT) || '0') || 0;
+    var naturalTop = r.top - applied;
+    var need = naturalTop < -2 ? Math.round(-naturalTop) : 0;
+    if (need === applied) return need;
+    if (!el.hasAttribute(ORIG_MARGIN_TOP)) el.setAttribute(ORIG_MARGIN_TOP, el.style.marginTop || '');
+    var orig = parseFloat(el.getAttribute(ORIG_MARGIN_TOP) || '0') || 0;
+    if (need > 0) {
+      el.style.marginTop = (orig + need) + 'px';
+      el.setAttribute(TOP_SHIFT, String(need));
+    } else {
+      el.style.marginTop = el.getAttribute(ORIG_MARGIN_TOP) || '';
+      el.removeAttribute(TOP_SHIFT);
+    }
+    return need;
   }
   // v1.2.15: panel konten yang di-scroll di dalam halaman, bukan di
   // window — kasus playlist YouTube: daftar item bergulir di dalam
@@ -3987,7 +4019,7 @@ final class BrowserSession: ObservableObject {
       var pd = paddedDrawers[d];
       var dcs = window.getComputedStyle(pd);
       if (pd.isConnected && dcs.display !== 'none' && dcs.visibility !== 'hidden' && (isDrawerPanelGeometry(pd, z) || isDockedSheet(pd, z))) {
-        padDrawer(pd, px, z); stretchDockedSheet(pd); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
+        padDrawer(pd, px, z); stretchDockedSheet(pd); fixDrawerTop(pd, z); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
       }
       else if (voteToRelease(pd)) { restoreDrawerPad(pd); log('unpad drawer ' + describe(pd)); }
       else { keptDrawers.push(pd); }
@@ -4031,9 +4063,9 @@ final class BrowserSession: ObservableObject {
         var bar = barFromHit(hit, px, z);
         if (bar && lifted.indexOf(bar) === -1) { var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (!sheet && !dialog && liftSpotCovered(bar, px, z)) { log('covered skip ' + describe(bar)); } else { lifted.push(bar); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); if (sheet) bar.setAttribute(LIFT_KIND_SHEET, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); } }
         var drawer = drawerFromHit(hit, px, z);
-        if (drawer && paddedDrawers.indexOf(drawer) === -1) { paddedDrawers.push(drawer); var padAmt = padDrawer(drawer, px, z); log('padDrawer ' + describe(drawer) + ' px=' + px + ' pad=' + padAmt); }
+        if (drawer && paddedDrawers.indexOf(drawer) === -1) { paddedDrawers.push(drawer); var padAmt = padDrawer(drawer, px, z); var topShift = fixDrawerTop(drawer, z); log('padDrawer ' + describe(drawer) + ' px=' + px + ' pad=' + padAmt + ' topShift=' + topShift); }
         var sheet = sheetFromHit(hit, px, z);
-        if (sheet && paddedDrawers.indexOf(sheet) === -1) { var padAmt2 = padDrawer(sheet, px, z); if (padAmt2 > 0) { stretchDockedSheet(sheet); paddedDrawers.push(sheet); log('padSheet ' + describe(sheet) + ' px=' + px + ' pad=' + padAmt2); } }
+        if (sheet && paddedDrawers.indexOf(sheet) === -1) { var padAmt2 = padDrawer(sheet, px, z); if (padAmt2 > 0) { stretchDockedSheet(sheet); fixDrawerTop(sheet, z); paddedDrawers.push(sheet); log('padSheet ' + describe(sheet) + ' px=' + px + ' pad=' + padAmt2); } }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');

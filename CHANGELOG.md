@@ -1,3 +1,7 @@
+## [1.2.27] - 2026-12-09
+
+- Perbaikan posisi drawer/dialog GitHub: panel drawer yang puncaknya melewati tepi atas viewport (dialog sidebar releases GitHub dipusatkan di dalam backdrop yang lebih pendek dari viewport, top -115px) kini digeser turun lewat margin-top sampai puncaknya 0. Koreksi umum di jalur drawer lift script (`fixDrawerTop`), ditegaskan tiap pass dan dipulihkan saat panel dilepas; padding bawah drawer tidak berubah.
+
 ## [1.2.26] - 2026-12-09
 
 ### Fixed
