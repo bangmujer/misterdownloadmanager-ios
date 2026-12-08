@@ -1,3 +1,8 @@
+## [1.2.23] - 2026-12-08
+
+### Fixed
+- Build v1.2.22 gagal kompilasi (ambiguous use): definisi mjrGlassCard/mjrGlassPanel ganda — salinan di DesignSystem.swift yang sudah dipindah ke MJRGlass.swift lewat web editor (commit 34407393) ikut ter-push lagi dari checkout lokal yang belum sinkron. Perbaikan: hapus kedua salinan dari DesignSystem.swift; satu-satunya definisi kini di MJRGlass.swift (milik semua target iOS/Catalyst, guard iOS 26/macOS 26), dan file MJRGlass.swift ikut tersinkron ke checkout lokal. Helper mjrSheetGlass tetap di DesignSystem.swift. Target Mac native tidak kena (memakai salinan sendiri di NativeDesign.swift, tidak meng-compile kedua file itu).
+
 ## [1.2.22] - 2026-12-08
 
 ### Changed
