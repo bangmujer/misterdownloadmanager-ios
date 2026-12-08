@@ -2704,6 +2704,7 @@ final class BrowserSession: ObservableObject {
   var ORIG_PAD_BOTTOM = 'data-mjr-orig-pad-bottom';
   var BODY_PAD_ATTR = 'data-mjr-orig-body-pad';
   var SHEET_STRETCHED = 'data-mjr-sheet';
+  var COVERED = 'data-mjr-covered';
   var GLASS_STYLE_ID = 'mjr-glass-dialog';
   var lastScrollAt = 0;
   var lastPostedClearance = null;
@@ -3367,6 +3368,7 @@ final class BrowserSession: ObservableObject {
     el.removeAttribute(ORIG_BOTTOM);
     el.removeAttribute(ORIG_TRANSFORM);
     el.removeAttribute('data-mjr-bg-cleared');
+    el.removeAttribute(COVERED);
     el.removeAttribute(APPLIED_TRANSFORM_ATTR);
     el.removeAttribute('data-mjr-moved');
     var cleared = el.querySelectorAll('[' + ORIG_BG + ']');
@@ -3647,6 +3649,57 @@ final class BrowserSession: ObservableObject {
       if (Math.abs(cur - want) > 0.5) body.style.paddingBottom = want + 'px';
     } catch (e) {}
   }
+  // Bar yang posisi terangkatnya tertutup panel/lembar opak (mis.
+  // panel playlist YouTube menutupi tempat pil kaca bar) jangan
+  // diangkat: lift + clear background hanya meninggalkan tapak
+  // transparan yang kelihatan bolong, sementara pilnya sendiri
+  // tersembunyi di balik panel. Bar dikembalikan utuh (latar opak +
+  // posisi asal) selama tertutup; begitu panel tertutup, bar
+  // diangkat lagi seperti biasa. Hanya untuk bar biasa, bukan
+  // dialog/sheet (mereka tidak pernah di-clear).
+  function pointCovered(x, y, el, z) {
+    var hit = null;
+    try { hit = document.elementFromPoint(x, y); } catch (e) {}
+    if (!hit) return false;
+    var vw = window.innerWidth;
+    var node = hit;
+    for (var d = 0; d < 6 && node; d++) {
+      if (node === el || (el.contains && el.contains(node))) return false;
+      var cs = null;
+      try { cs = window.getComputedStyle(node); } catch (e2) {}
+      if (cs) {
+        var w = node.getBoundingClientRect().width / z;
+        if (w >= vw * 0.4 && bgAlpha(cs) >= 0.85) return true;
+        var cn = (typeof node.className === 'string') ? node.className : '';
+        if (w >= vw * 0.4 && (cn.indexOf('panel') >= 0 || cn.indexOf('sheet') >= 0 || cn.indexOf('entrypoint') >= 0 || cn.indexOf('entry-point') >= 0)) {
+          var bi = '';
+          try { bi = cs.backgroundImage || ''; } catch (e3) {}
+          if (bgAlpha(cs) > 0 || (bi !== '' && bi !== 'none')) return true;
+        }
+      }
+      node = node.parentElement;
+    }
+    return false;
+  }
+  function liftSpotCovered(el, px, z) {
+    var raw = el.getBoundingClientRect();
+    var r0 = { top: raw.top / z, bottom: raw.bottom / z, left: raw.left / z, right: raw.right / z, height: raw.height / z, width: raw.width / z };
+    var cb = visibleContentBottom(el, z);
+    var dead = cb > -Infinity ? Math.max(0, r0.bottom - cb) : 0;
+    var eff = liftEff(px, dead, z);
+    if (eff <= 0) return false;
+    var top = r0.top - eff;
+    var bottom = r0.bottom - eff;
+    if (bottom <= 0 || top >= window.innerHeight) return false;
+    var midY = Math.max(0, Math.min(window.innerHeight - 1, (top + bottom) / 2));
+    var xs = [r0.left + r0.width * 0.5, r0.left + r0.width * 0.25, r0.left + r0.width * 0.75];
+    var covered = 0;
+    for (var i = 0; i < xs.length; i++) {
+      var x = Math.max(0, Math.min(window.innerWidth - 1, xs[i]));
+      if (pointCovered(x, midY, el, z)) covered++;
+    }
+    return covered >= 2;
+  }
   function apply() {
     installGlassDialogStyle();
     var px = window.__mjrChromeBottom || 0;
@@ -3677,7 +3730,11 @@ final class BrowserSession: ObservableObject {
         var sheet = isBottomSheet(prev, px, z);
         var dlg = !sheet && prev.hasAttribute(LIFT_KIND_DIALOG) && isOccludedDialog(prev, px, z);
         if (sheet || dlg) { liftSheet(prev, px, z); if (sheet) prev.setAttribute(LIFT_KIND_SHEET, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
-        else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) { lift(prev, px, z); prev.removeAttribute(LIFT_KIND_SHEET); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) {
+          var barOnly = isBottomBar(prev, px, 70, z) && !isOccludedDialog(prev, px, z);
+          if (barOnly && liftSpotCovered(prev, px, z)) { restore(prev); prev.setAttribute(COVERED, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+          else { prev.removeAttribute(COVERED); lift(prev, px, z); prev.removeAttribute(LIFT_KIND_SHEET); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        }
         else if (voteToRelease(prev)) { restore(prev); log('release ' + describe(prev)); }
         else { kept.push(prev); }
       }
@@ -3711,7 +3768,7 @@ final class BrowserSession: ObservableObject {
         if (!hit) continue;
         hit = deepestAtPoint(hit, xs[k], ys[a]);
         var bar = barFromHit(hit, px, z);
-        if (bar && lifted.indexOf(bar) === -1) { lifted.push(bar); var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); if (sheet) bar.setAttribute(LIFT_KIND_SHEET, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); }
+        if (bar && lifted.indexOf(bar) === -1) { var dialog = isOccludedDialog(bar, px, z); var sheet = !dialog && isBottomSheet(bar, px, z); if (!sheet && !dialog && liftSpotCovered(bar, px, z)) { log('covered skip ' + describe(bar)); } else { lifted.push(bar); if (dialog) bar.setAttribute(LIFT_KIND_DIALOG, '1'); if (sheet) bar.setAttribute(LIFT_KIND_SHEET, '1'); var eff = (sheet || dialog) ? liftSheet(bar, px, z) : lift(bar, px, z); log((dialog ? 'liftDialog ' : (sheet ? 'liftSheet ' : 'lift ')) + describe(bar) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3)); } }
         var drawer = drawerFromHit(hit, px, z);
         if (drawer && paddedDrawers.indexOf(drawer) === -1) { paddedDrawers.push(drawer); var padAmt = padDrawer(drawer, px, z); log('padDrawer ' + describe(drawer) + ' px=' + px + ' pad=' + padAmt); }
         var sheet = sheetFromHit(hit, px, z);
@@ -3734,7 +3791,7 @@ final class BrowserSession: ObservableObject {
     var pillTop = (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) ? (window.__mjrPillTop / z) : (vh - px + 20);
     for (var m = 0; m < lifted.length; m++) {
       var topEl = lifted[m];
-      if (topEl.hasAttribute(LIFT_KIND_DIALOG) || topEl.hasAttribute(LIFT_KIND_SHEET)) continue;
+      if (topEl.hasAttribute(LIFT_KIND_DIALOG) || topEl.hasAttribute(LIFT_KIND_SHEET) || topEl.hasAttribute(COVERED)) continue;
       // Only bars actually sitting at the bottom drive the buttons:
       // a stale or detached node reports a zero rect whose top
       // parks the buttons near the top of the screen, and an absurd

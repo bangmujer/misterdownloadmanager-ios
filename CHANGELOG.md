@@ -28,9 +28,7 @@
 
 ### Fixed
 
-- Build Mac native gagal di v1.2.12 (run #124, kedua arch, exit code 65) — diperbaiki:
-  - `mjrGlassCard` tidak dikenal target native: helper kaca itu tinggal di `DesignSystem.swift` yang `import UIKit` sehingga tidak bisa masuk target macOS. Kedua helper bersama (`mjrGlassCard`/`mjrGlassPanel`) dipindah ke file SwiftUI murni baru `Sources/App/MJRGlass.swift` yang didaftarkan eksplisit di `project.yml` untuk target native; guard ketersediaan kini menyebut `macOS 26.0` juga, jadi di macOS 14/15 fallback-nya material tipis.
-  - `NativeFilesView`: compiler Swift 6 tidak bisa type-check ternary + interpolasi di dalam `Text(...)` kepala dalam waktu wajar — teks kepala dipindah ke properti `headerText` sendiri.
+- Bottom bar left a see-through hole when its lifted spot was covered by an opaque panel (YouTube playlist entry-point/panel): the lift script now restores a bar (opaque background + original position) while its lifted position is covered by an opaque element, and lifts it again once the panel closes. Dialogs/sheets unchanged; the floating-pill look elsewhere is unchanged.
 
 ## [1.2.12] - 2026-12-08
 
