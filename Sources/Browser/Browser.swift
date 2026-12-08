@@ -3235,7 +3235,20 @@ final class BrowserSession: ObservableObject {
       var curH = el.clientHeight;
       if (el.__mjrPanelH !== curH) {
         el.__mjrPanelH = curH;
+        el.__mjrPanelStable = 0;
         el.dispatchEvent(new Event('scroll'));
+      } else {
+        el.__mjrPanelStable = (el.__mjrPanelStable || 0) + 1;
+        if (el.__mjrPanelStable >= 2 && el.__mjrNudgedH !== curH) {
+          el.__mjrNudgedH = curH;
+          var st0 = el.scrollTop;
+          var maxSt = el.scrollHeight - el.clientHeight;
+          if (maxSt > 0) {
+            var d = st0 < maxSt ? 1 : -1;
+            el.scrollTop = st0 + d;
+            requestAnimationFrame(function () { try { el.scrollTop = st0; } catch (eNudgeBack) {} });
+          }
+        }
       }
     } catch (eNudge) {}
     var full = r.bottom >= vh - 4;

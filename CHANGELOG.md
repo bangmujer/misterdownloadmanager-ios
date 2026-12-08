@@ -1,3 +1,8 @@
+## [1.2.18] - 2026-12-08
+
+### Fixed
+- Panel playlist YouTube: area putih kosong di bawah baris terakhir saat panel diam. Penyebabnya daftar virtual YouTube hanya melukis baris di dalam jendela scroller-nya dan jendela itu baru diperbarui saat ada event scroll asli; event scroll sintetis v1.2.17 diabaikan. Kini begitu tinggi scroller stabil di nilai baru, posisi scroll digeser 1px lalu dikembalikan di frame berikutnya (geseran tepercaya, bersih, sekali per ukuran) sehingga daftar melukis ulang baris sampai bawah layar. Tidak ada perubahan pil, morph, atau PiP.
+
 ## [1.2.17] - 2026-12-08
 
 ### Fixed
