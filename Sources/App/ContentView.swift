@@ -138,9 +138,6 @@ struct ContentView: View {
         .sheet(isPresented: $player.showFullPlayer) { FullPlayerView() }
     }
 
-    /// One source for the five root views, shared by the iPhone tab bar
-    /// and the iPad sidebar detail column.
-    @ViewBuilder
     /// Bar tab kaca bening (v1.2.28): kapsul yang sama dengan pil
     /// chrome (mjrGlassCapsule — .clear di iOS 26+), lima tombol
     /// ikon+label seperti tabItem sistem. Literal labelnya sama persis
@@ -178,6 +175,9 @@ struct ContentView: View {
         .accessibilityLabel(Text(title))
     }
 
+    /// One source for the five root views, shared by the iPhone tab bar
+    /// and the iPad sidebar detail column.
+    @ViewBuilder
     private func detailView(for tab: AppTab) -> some View {
         switch tab {
         case .downloads:

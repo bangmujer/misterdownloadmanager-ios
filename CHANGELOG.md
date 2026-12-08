@@ -1,3 +1,7 @@
+## [1.2.30] - 2026-12-09
+
+- Perbaikan build v1.2.28/v1.2.29 yang gagal compile: sisipan helper tab bar kaca bening di v1.2.28 tanpa sengaja memisahkan atribut `@ViewBuilder` dari `detailView` (atributnya tertinggal di atas helper baru), sehingga cabang switch/if di `detailView` tidak bisa disatukan tipenya ("branches have mismatching types"). Atribut + komentar dokumentasi dikembalikan ke `detailView`; tidak ada perubahan perilaku dari v1.2.29 (perbaikan kontrol player dobel dan tab bar kaca bening tetap).
+
 ## [1.2.29] - 2026-12-09
 
 - Kontrol player dobel di YouTube diperbaiki: sapuan pembersih di script Terabox (jalan di semua situs) tidak lagi memaksa kontrol native ke video yang halamannya sudah punya kontrol sendiri — kontrol native WebKit menumpuk di atas kontrol kustom halaman (dua scrubber + dua penanda waktu). Aturan umum tanpa cek host: wadah bernama player/control yang berisi tombol terlihat dianggap UI kustom, kontrol native dimatikan/dicabut (sembuh tanpa reload); video polos tanpa UI kustom tetap mendapat kontrol native.
