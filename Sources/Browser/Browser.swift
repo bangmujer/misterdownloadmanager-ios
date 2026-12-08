@@ -8420,7 +8420,7 @@ struct BrowserView: View {
                     }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
+        .padding(.horizontal, 14).padding(.vertical, 3)
         .background {
             ZStack {
                 Capsule().fill(.clear).mjrGlassCapsule()

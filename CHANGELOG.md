@@ -1,3 +1,8 @@
+## [1.2.24] - 2026-12-08
+
+### Fixed
+- Pil alamat terlalu tinggi: padding vertikal 11pt + tombol reload/stop 44pt (area ketuk v1.2.21) membuat pil setinggi ~66pt. Padding vertikal kini 3pt, pil jadi ~50pt — area ketuk 44pt tombol reload/stop tetap dipertahankan, pil kecil (collapsed) tidak diubah.
+
 ## [1.2.23] - 2026-12-08
 
 ### Fixed
