@@ -3217,20 +3217,33 @@ final class BrowserSession: ObservableObject {
     el.setAttribute(PANEL_ORIG_BOTTOM, el.style.bottom || '');
     el.setAttribute(PANEL_ORIG_PAD, el.style.paddingBottom || '');
   }
-  function extendOne(el, vh, top, px) {
+  function extendOne(el, vh, top, px, withPad) {
     savePanelOriginals(el);
     var cs = window.getComputedStyle(el);
     var pos = cs.position;
     if (pos === 'fixed' || pos === 'absolute') el.style.bottom = '0px';
     el.style.height = Math.max(0, vh - top) + 'px';
     el.style.maxHeight = 'none';
-    el.style.paddingBottom = Math.max(0, px + 24) + 'px';
+    if (withPad !== false) el.style.paddingBottom = Math.max(0, px + 24) + 'px';
     el.setAttribute(PANEL_EXT, '1');
   }
   function extendPanelScroller(el, px, z) {
     var vh = window.innerHeight;
     var r = cssRect(el, z);
     extendOne(el, vh, r.top, px);
+    try {
+      var curH = el.clientHeight;
+      if (el.__mjrPanelH !== curH) {
+        el.__mjrPanelH = curH;
+        el.dispatchEvent(new Event('scroll'));
+      }
+    } catch (eNudge) {}
+    var full = r.bottom >= vh - 4;
+    if (full) {
+      var prevSheet = el.__mjrSheetBox;
+      if (prevSheet && prevSheet.isConnected && prevSheet.hasAttribute(PANEL_EXT)) restorePanelOne(prevSheet);
+      el.__mjrSheetBox = null;
+    }
     var node = parentOf(el);
     var hops = 0;
     while (node && node !== document.body && node !== document.documentElement && hops < 4) {
@@ -3239,10 +3252,16 @@ final class BrowserSession: ObservableObject {
       var cs = window.getComputedStyle(node);
       if (cs.display === 'none' || cs.visibility === 'hidden') break;
       var nr = cssRect(node, z);
-      if (nr.bottom >= vh - 4) break;
+      var npos = cs.position;
       var clips = (cs.overflowY === 'hidden' || cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'clip' ||
         cs.overflowX === 'hidden' || cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'clip');
+      var isSheetBox = !clips && (npos === 'fixed' || npos === 'absolute') && nr.bottom > vh * 0.5;
+      if (!isSheetBox && nr.bottom >= vh - 4) break;
       if (clips) extendOne(node, vh, nr.top, px);
+      else if (isSheetBox) {
+        if (full) { if (node.hasAttribute(PANEL_EXT)) restorePanelOne(node); }
+        else { extendOne(node, vh, nr.top, px, false); el.__mjrSheetBox = node; }
+      }
       node = parentOf(node);
       hops++;
     }
@@ -3262,6 +3281,7 @@ final class BrowserSession: ObservableObject {
   }
   function restorePanelScroller(el) {
     restorePanelOne(el);
+    el.__mjrSheetBox = null;
     var node = parentOf(el);
     var hops = 0;
     while (node && node !== document.body && node !== document.documentElement && hops < 4) {

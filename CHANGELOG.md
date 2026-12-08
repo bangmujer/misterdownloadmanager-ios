@@ -1,3 +1,8 @@
+## [1.2.17] - 2026-12-08
+
+### Fixed
+- Panel playlist YouTube setengah: kotak sheet-nya sendiri (`ytm-engagement-panel`) kini ikut memanjang sampai bawah layar HANYA saat setengah, sehingga background panel berlanjut sampai navbar dan item tidak lagi melayang di atas konten halaman yang teredup; saat panel penuh, kotak sheet di-restore agar geometri fullscreen milik YouTube tidak diganggu. Daftar virtual yang telat melukis baris setelah tinggi scroller berubah kini dipancing ulang lewat event scroll. Tidak ada perubahan pil, morph, atau PiP.
+
 ## [1.2.16] - 2026-12-08
 
 ### Fixed
