@@ -128,8 +128,30 @@ jobs:
             broken=$(find "$APP" -type l ! -exec test -e {} \; -print)
             [ -z "$broken" ] || { echo "error: broken symlinks in $APP:"; echo "$broken" >&2; exit 1; }
           done
-          hdiutil create -volname "MJR Browser Native arm64" -srcfolder build/dmg-arm64 -ov -format ULMO build/MJRBrowser-Native-arm64.dmg
-          hdiutil create -volname "MJR Browser Native Intel" -srcfolder build/dmg-intel -ov -format ULMO build/MJRBrowser-Native-intel.dmg
+          # NOTE (v1.2.13 follow-up): hdiutil create failed twice with
+          # "Resource busy" on a transient runner glitch (Native run #109
+          # and #130) — both times a manual re-run of package-dmgs fixed
+          # it. Retry each DMG creation up to 3 times with a 30 s pause,
+          # removing any partial .dmg first so -ov never sees a
+          # half-written file. A real failure still fails the step after
+          # 3 attempts (exit 1), so publish never runs on a bad DMG.
+          create_dmg() {
+            local volname="$1" srcfolder="$2" output="$3" attempt=1
+            while [ "$attempt" -le 3 ]; do
+              rm -f "$output"
+              if hdiutil create -volname "$volname" -srcfolder "$srcfolder" -ov -format ULMO "$output"; then
+                return 0
+              fi
+              echo "warning: hdiutil create failed for $output (attempt $attempt/3)" >&2
+              attempt=$((attempt + 1))
+              [ "$attempt" -le 3 ] && sleep 30
+            done
+            rm -f "$output"
+            echo "error: hdiutil create failed 3 times for $output" >&2
+            return 1
+          }
+          create_dmg "MJR Browser Native arm64" build/dmg-arm64 build/MJRBrowser-Native-arm64.dmg
+          create_dmg "MJR Browser Native Intel" build/dmg-intel build/MJRBrowser-Native-intel.dmg
           echo "--- DMGs ---"
           ls -lh build/*.dmg
       - name: Upload arm64 DMG
