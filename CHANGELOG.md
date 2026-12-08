@@ -1,3 +1,8 @@
+## [1.2.20] - 2026-12-08
+
+### Added
+- Auto Normal v7: item Terminal kabel PLC (PLC接线端子, kartu ke-7) kini ikut terisi otomatis 27 °C pada kolom bacaannya, gabung dengan aturan Auto Normal yang sudah ada (lampu 0, frekuensi 50, suhu terminal kabel 27). Hanya mengisi kolom yang masih kosong; salinan builtin lama di-refresh lewat seed v16 supaya instalasi upgrade ikut dapat v7. Tidak ada perubahan perilaku lain.
+
 ## [1.2.19] - 2026-12-08
 
 ### Fixed

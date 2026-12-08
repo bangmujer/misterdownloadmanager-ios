@@ -1,6 +1,6 @@
 // AutoNormalScript.swift
 //
-// Sumber JS di bawah ini PERSIS Auto-Normal-v6.js (yang sudah lolos
+// Sumber JS di bawah ini PERSIS Auto-Normal-v7.js (yang sudah lolos
 // `node --check`), dibungkus raw string Swift #"""..."""# supaya backslash
 // regex JS tidak perlu di-escape ulang. Jangan edit JS di sini langsung -
 // edit berkas .js-nya, cek node, lalu regenerate literal ini.
@@ -12,7 +12,7 @@ import Foundation
 
 extension BrowserExtension {
 
-    /// Otomatisasi form inspeksi E&I (Auto Normal v6): memilih opsi
+    /// Otomatisasi form inspeksi E&I (Auto Normal v7): memilih opsi
     /// Normal, mengisi angka rutin, dan menampilkan pilihan 24/25
     /// untuk suhu ruangan serta pilihan 0-8 untuk jumlah filter
     /// kapasitor yang aktif. Hanya berjalan di host 10.128.4.218
@@ -20,32 +20,32 @@ extension BrowserExtension {
     static func autoNormalSource() -> String {
         return #"""
         // ==UserScript==
-        // @name         Auto Normal Otomatis - E&I v6
+        // @name         Auto Normal Otomatis - E&I v7
         // @namespace    http://tampermonkey.net/
-        // @version      6.0
-        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri.
+        // @version      7.0
+        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri.
         // @match        *://10.128.4.218/*
         // @match        http://10.128.4.218:5000/inspection/*
         // @noframes
         // @grant        none
         // @run-at       document-end
         // ==/UserScript==
-
+        
         (function () {
             'use strict';
-
+        
             // Cegah pasang ganda kalau mesin mengevaluasi script dua kali di dokumen yang sama.
-            if (window.__autoNormalV6) return;
-            window.__autoNormalV6 = true;
-
+            if (window.__autoNormalV7) return;
+            window.__autoNormalV7 = true;
+        
             function norm(s) {
                 return (s || '').replace(/\s+/g, '').toLowerCase();
             }
-
+        
             // ------------------------------------------------------------------
             // Bagian 1: opsi Normal (dari v3/v4/v5, tidak berubah perilakunya)
             // ------------------------------------------------------------------
-
+        
             // Jeda pendinginan per opsi: halaman menyimpan draft + me-render ulang
             // secara async setelah satu klik. Selama jeda ini opsi yang sama tidak
             // diklik lagi, supaya tidak ada render ulang liar di tengah proses lain
@@ -53,12 +53,12 @@ extension BrowserExtension {
             // terpilih dikenali lewat class "selected" dan tidak pernah diklik lagi.
             var COOL_MS = 2500;
             var cooling = new Map(); // kunci stabil "itemId:optionId" -> waktu klik terakhir
-
+        
             function isNormalLabel(el) {
                 var t = norm(el.textContent);
                 return t === 'normal' || t === '正常' || t === '正常normal';
             }
-
+        
             function isVisible(el) {
                 try {
                     var cs = window.getComputedStyle(el);
@@ -67,7 +67,7 @@ extension BrowserExtension {
                     return r.width > 0 && r.height > 0;
                 } catch (e) { return false; }
             }
-
+        
             function isSelected(button) {
                 // Template halaman: tombol terpilih membawa class "selected normal"
                 // atau "selected abnormal". Cek atribut ARIA juga untuk jaga-jaga.
@@ -78,14 +78,14 @@ extension BrowserExtension {
                 }
                 return false;
             }
-
+        
             function itemKey(button) {
                 var card = button.closest ? button.closest('[data-item]') : null;
                 var itemId = card && card.dataset ? card.dataset.item : '';
                 var optId = button.dataset ? button.dataset.option : '';
                 return itemId + ':' + optId;
             }
-
+        
             function tryClick(button) {
                 if (!button || button.disabled) return;
                 if (typeof button.isConnected === 'boolean' && !button.isConnected) return;
@@ -101,7 +101,7 @@ extension BrowserExtension {
                 // mouseup + click kiriman) di v2 memicu handler halaman dua kali.
                 try { button.click(); } catch (e) {}
             }
-
+        
             // ------------------------------------------------------------------
             // Bagian 2: isi angka rutin + pilihan (baru di v4; pilihan suhu di v5,
             // pilihan jumlah filter kapasitor di v6)
@@ -136,16 +136,21 @@ extension BrowserExtension {
                 { value: '27', titleGroups: [['电缆桩头温度'], ['suhuterminal', 'kabel']], fieldKeys: ['电缆桩头温度', 'terminal'] },
                 // Terminasi kabel (varian kolom angka) -> 27; kalau itemnya bertipe
                 // opsi, bagian 1 sudah memilihkan Normal.
-                { value: '27', titleGroups: [['电缆头'], ['terminasikabel']], fieldKeys: ['电缆头', 'terminasi'] }
+                { value: '27', titleGroups: [['电缆头'], ['terminasikabel']], fieldKeys: ['电缆头', 'terminasi'] },
+                // Terminal kabel PLC (suhu maksimum terukur, harus <60°C) -> 27 °C.
+                // Judul "PLC接线端子 Terminal kabel PLC"; label kolomnya 读数.
+                // Diletakkan terakhir supaya aturan yang lebih dulu (suhu terminal
+                // sambungan kabel, terminasi kabel) tetap menang untuk judulnya.
+                { value: '27', titleGroups: [['plc接线端子'], ['terminalkabelplc']], fieldKeys: ['读数'] }
             ];
-
+        
             // Sekali diisi dalam satu sesi halaman, tidak diisi ulang — supaya kalau
             // pengguna menghapus/mengubah nilainya, script tidak melawannya.
             var filledKeys = new Set();
             // Kolom pilihan yang sudah ditutup tanpa memilih — tidak ditanya lagi sesi ini.
             var declinedKeys = new Set();
             var CHOOSER_CLASS = 'auto-normal-chooser';
-
+        
             function matchRule(titleNorm) {
                 for (var i = 0; i < FILL_RULES.length; i++) {
                     var rule = FILL_RULES[i];
@@ -160,26 +165,26 @@ extension BrowserExtension {
                 }
                 return null;
             }
-
+        
             function fieldMatches(labelNorm, rule) {
                 for (var j = 0; j < rule.fieldKeys.length; j++) {
                     if (labelNorm.indexOf(rule.fieldKeys[j]) !== -1) return true;
                 }
                 return false;
             }
-
+        
             function cardTitle(card) {
                 var h3 = card.querySelector ? card.querySelector('h3') : null;
                 var text = h3 ? h3.textContent : (card.textContent || '').slice(0, 200);
                 return norm(text);
             }
-
+        
             function fillKey(input, card) {
                 var itemId = card && card.dataset ? card.dataset.item : '';
                 var fieldId = input.dataset ? input.dataset.numeric : '';
                 return itemId + ':' + fieldId;
             }
-
+        
             function tryFill(input, card, value) {
                 if (!input || input.disabled || input.readOnly) return;
                 if (typeof input.isConnected === 'boolean' && !input.isConnected) return;
@@ -197,19 +202,19 @@ extension BrowserExtension {
                 try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
                 try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
             }
-
+        
             function removeChooser(card) {
                 if (!card || !card.querySelector) return;
                 var row = card.querySelector('.' + CHOOSER_CLASS);
                 if (row && row.parentNode) row.parentNode.removeChild(row);
             }
-
+        
             function ensureChooser(card, input, rule) {
                 var key = fillKey(input, card);
                 if (filledKeys.has(key) || declinedKeys.has(key)) { removeChooser(card); return; }
                 if (String(input.value || '').trim() !== '') { removeChooser(card); return; }
                 if (card.querySelector('.' + CHOOSER_CLASS)) return;
-
+        
                 var row = document.createElement('div');
                 row.className = CHOOSER_CLASS;
                 row.setAttribute('data-chooser-for', key);
@@ -220,7 +225,7 @@ extension BrowserExtension {
                 label.textContent = rule.choiceLabel || 'Pilih:';
                 label.style.cssText = 'color:#666;';
                 row.appendChild(label);
-
+        
                 rule.choices.forEach(function (choice) {
                     var b = document.createElement('button');
                     b.type = 'button';
@@ -234,7 +239,7 @@ extension BrowserExtension {
                     });
                     row.appendChild(b);
                 });
-
+        
                 var x = document.createElement('button');
                 x.type = 'button';
                 x.textContent = '✕';
@@ -247,7 +252,7 @@ extension BrowserExtension {
                     removeChooser(card);
                 });
                 row.appendChild(x);
-
+        
                 // Sisipkan tepat di bawah baris kolom angkanya, di dalam kartu —
                 // jadi ikut tergulir bersama kartu dan tidak menutupi pil browser.
                 var numericRow = input.closest ? input.closest('.numeric-row') : null;
@@ -257,22 +262,22 @@ extension BrowserExtension {
                     card.appendChild(row);
                 }
             }
-
+        
             function processCard(card) {
                 var i;
                 var btns = card.querySelectorAll('.option-button');
                 for (i = 0; i < btns.length; i++) tryClick(btns[i]);
-
+        
                 // Kalau pengguna mengetik manual di kartu ini, pindai ulang supaya
                 // baris pilihan yang sudah tidak relevan langsung hilang.
                 if (card.dataset && !card.dataset.autoNormalBound) {
                     card.dataset.autoNormalBound = '1';
                     card.addEventListener('input', function () { processCard(card); }, true);
                 }
-
+        
                 var rule = matchRule(cardTitle(card));
                 if (!rule) { removeChooser(card); return; }
-
+        
                 // Cari kolom angka target: label cocok dulu; kalau tidak ada yang
                 // cocok dan kartu hanya punya satu kolom angka, pakai kolom itu.
                 // PENGECUALIAN: aturan pilihan (choices) WAJIB cocok label — tanpa
@@ -293,7 +298,7 @@ extension BrowserExtension {
                     if (inputs.length === 1) target = inputs[0];
                 }
                 if (!target) { removeChooser(card); return; }
-
+        
                 if (rule.choices) {
                     if (!labelMatched) { removeChooser(card); return; }
                     ensureChooser(card, target, rule);
@@ -302,11 +307,11 @@ extension BrowserExtension {
                     tryFill(target, card, rule.value);
                 }
             }
-
+        
             // ------------------------------------------------------------------
             // Pemindaian: MutationObserver saja, tanpa sapu berkala
             // ------------------------------------------------------------------
-
+        
             function scanNode(node) {
                 if (!node || node.nodeType !== 1) return;
                 var card = null;
@@ -327,7 +332,7 @@ extension BrowserExtension {
                     for (var i = 0; i < btns.length; i++) tryClick(btns[i]);
                 }
             }
-
+        
             function scan(root) {
                 if (!root) return;
                 // Bersihkan entri pendinginan yang sudah kedaluwarsa, sesekali saja.
@@ -348,7 +353,7 @@ extension BrowserExtension {
                     for (var j = 0; j < all.length; j++) processCard(all[j]);
                 }
             }
-
+        
             function start() {
                 scan(document);
                 if (window.MutationObserver && document.documentElement) {
@@ -373,17 +378,17 @@ extension BrowserExtension {
                     mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
                 }
             }
-
+        
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', start);
             } else {
                 start();
             }
-
+        
             // Indikator aktif
             window.addEventListener('DOMContentLoaded', function () {
                 var badge = document.createElement('div');
-                badge.textContent = 'Auto Normal v6 aktif';
+                badge.textContent = 'Auto Normal v7 aktif';
                 badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(52,199,89,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
                 document.body.appendChild(badge);
                 setTimeout(function () { badge.remove(); }, 3000);
