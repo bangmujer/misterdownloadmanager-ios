@@ -1,3 +1,9 @@
+## [1.2.21] - 2026-12-08
+
+### Fixed
+- Panel playlist YouTube fullscreen kini dilepas ke YouTube sendiri (terdeteksi dari kelas is-fullscreen + scroller di atas viewport) supaya header, tombol X, dan handle kembali terlihat dan panel bisa ditutup; extension aktif lagi saat panel kembali setengah. Panel yang sedang digeser/dianimasikan tidak lagi ditulis ulang tiap pass, jadi pembukaan panel kecil lebih mulus.
+- Tombol reload/stop di pil alamat kini punya area ketuk 44pt, supaya tidak lagi susah ditekan atau salah kena kolom alamat.
+
 ## [1.2.20] - 2026-12-08
 
 ### Added

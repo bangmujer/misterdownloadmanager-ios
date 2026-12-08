@@ -3184,6 +3184,27 @@ final class BrowserSession: ObservableObject {
     }
     return false;
   }
+  // v1.2.21: panel fullscreen YouTube (kelas is-fullscreen di renderer)
+  // harus dimiliki YouTube sendiri — extension dilepas supaya header/X/
+  // handle kembali terlihat dan panel bisa ditutup. Kelas saja tidak
+  // cukup (bisa menempel saat animasi kembali): minta juga scroller
+  // mulai di atas viewport (setengah: top ~389).
+  function panelIsFullscreen(el, z) {
+    var node = el;
+    var hops = 0;
+    while (node && node !== document.body && node !== document.documentElement && hops < 6) {
+      if (node instanceof HTMLElement) {
+        var cls = node.className;
+        if (typeof cls === 'string' && (' ' + cls + ' ').indexOf(' is-fullscreen ') !== -1) {
+          var r0 = cssRect(el, z);
+          return r0.top <= 4;
+        }
+      }
+      node = parentOf(node);
+      hops++;
+    }
+    return false;
+  }
   function isPanelScroller(el, px, z) {
     if (!(el instanceof HTMLElement)) return false;
     if (el === document.body || el === document.documentElement) return false;
@@ -3197,6 +3218,7 @@ final class BrowserSession: ObservableObject {
     if (r.top >= vh * 0.75) return false;
     if (r.bottom <= vh - px - 120) return false;
     if (r.bottom >= vh - 4) return false;
+    if (panelIsFullscreen(el, z)) return false;
     if (isPanelDialog(el)) return false;
     return true;
   }
@@ -3230,6 +3252,16 @@ final class BrowserSession: ObservableObject {
   function extendPanelScroller(el, px, z) {
     var vh = window.innerHeight;
     var r = cssRect(el, z);
+    // v1.2.21: panel sedang digeser/dianimasikan (top berubah antar-pass)
+    // — jangan tulis style dulu; biarkan animasi YouTube selesai, lalu
+    // terapkan sekali saat diam. Menulis tiap pass di tengah animasi
+    // membuat panel kecil tersendat saat dibuka.
+    var lastTop = el.__mjrLastTop;
+    if (typeof lastTop === 'number' && Math.abs(r.top - lastTop) > 2) {
+      el.__mjrLastTop = r.top;
+      return;
+    }
+    el.__mjrLastTop = r.top;
     extendOne(el, vh, r.top, px);
     try {
       var curH = el.clientHeight;
@@ -3295,6 +3327,7 @@ final class BrowserSession: ObservableObject {
   function restorePanelScroller(el) {
     restorePanelOne(el);
     el.__mjrSheetBox = null;
+    el.__mjrLastTop = undefined;
     var node = parentOf(el);
     var hops = 0;
     while (node && node !== document.body && node !== document.documentElement && hops < 4) {
@@ -3957,7 +3990,10 @@ final class BrowserSession: ObservableObject {
     for (var pi = 0; pi < extendedPanels.length; pi++) {
       var prevPanel = extendedPanels[pi];
       var ppcs = window.getComputedStyle(prevPanel);
-      if (prevPanel.isConnected && ppcs.display !== 'none' && ppcs.visibility !== 'hidden' && stillPanelScroller(prevPanel, px, z)) {
+      if (prevPanel.isConnected && ppcs.display !== 'none' && ppcs.visibility !== 'hidden' && panelIsFullscreen(prevPanel, z)) {
+        restorePanelScroller(prevPanel); log('unextend fullscreen panel ' + describe(prevPanel));
+      }
+      else if (prevPanel.isConnected && ppcs.display !== 'none' && ppcs.visibility !== 'hidden' && stillPanelScroller(prevPanel, px, z)) {
         extendPanelScroller(prevPanel, px, z); prevPanel.removeAttribute(RELEASE_VOTES); keptPanels.push(prevPanel);
       }
       else if (voteToRelease(prevPanel)) { restorePanelScroller(prevPanel); log('unextend panel ' + describe(prevPanel)); }
@@ -8323,9 +8359,13 @@ struct BrowserView: View {
             .submitLabel(.go)
             if session.selectedTab?.isLoading == true {
                 Button { session.stop() } label: { Image(systemName: "xmark") }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
                     .foregroundStyle(.primary)
             } else {
                 Button { session.reload() } label: { Image(systemName: "arrow.clockwise") }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
                     .foregroundStyle(.primary)
                     .onLongPressGesture {
                         // Reynard-style hard reload (long-press reload).
