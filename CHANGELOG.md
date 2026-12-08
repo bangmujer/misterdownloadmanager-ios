@@ -1,3 +1,7 @@
+## [1.2.31] - 2026-12-09
+
+- Perbaikan crash saat aplikasi dibuka di v1.2.30: kelima tab yang dimuat sekaligus dalam satu ZStack membentuk tipe generik gabungan yang terlalu dalam, sehingga resolusi metadata Swift di thread utama meluap melewati stack guard pada render pertama (EXC_BAD_ACCESS di log crash perangkat). Setiap halaman tab kini dibungkus `AnyView` supaya tipe ZStack tetap dangkal; tab bar kaca bening dan semua tab tetap terpasang (state tiap tab dipertahankan), tidak ada perubahan perilaku lain.
+
 ## [1.2.30] - 2026-12-09
 
 - Perbaikan build v1.2.28/v1.2.29 yang gagal compile: sisipan helper tab bar kaca bening di v1.2.28 tanpa sengaja memisahkan atribut `@ViewBuilder` dari `detailView` (atributnya tertinggal di atas helper baru), sehingga cabang switch/if di `detailView` tidak bisa disatukan tipenya ("branches have mismatching types"). Atribut + komentar dokumentasi dikembalikan ke `detailView`; tidak ada perubahan perilaku dari v1.2.29 (perbaikan kontrol player dobel dan tab bar kaca bening tetap).
