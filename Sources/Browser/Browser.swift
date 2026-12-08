@@ -3891,6 +3891,17 @@ final class BrowserSession: ObservableObject {
       var cs = null;
       try { cs = window.getComputedStyle(node); } catch (e2) {}
       if (cs) {
+        // v1.2.26: penutup HANYA lapisan overlay (fixed/absolute/sticky).
+        // Konten halaman biasa (static/relative) yang kebetulan menempati
+        // titik terangkat BUKAN penutup: bar justru harus mengambang di
+        // atasnya. Tanpa gate ini, halaman yang wadah kontennya berlatar
+        // opak (mis. MyTelkomsel Basic) selalu mem-veto lift lewat cabang
+        // opaque di bawah — navbar + footer tidak pernah terangkat, kecuali
+        // di posisi scroll tertentu yang probe-nya lolos. Panel/sheet/
+        // dialog sungguhan semuanya fixed, jadi perilaku v1.2.13 untuk
+        // panel playlist YouTube tetap utuh.
+        var cpos = cs.position;
+        if (cpos !== 'fixed' && cpos !== 'absolute' && cpos !== 'sticky') { node = node.parentElement; continue; }
         var w = node.getBoundingClientRect().width / z;
         if (w >= vw * 0.4 && bgAlpha(cs) >= 0.85) return true;
         var cn = (typeof node.className === 'string') ? node.className : '';

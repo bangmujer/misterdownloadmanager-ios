@@ -1,3 +1,8 @@
+## [1.2.26] - 2026-12-09
+
+### Fixed
+- Bar bawah tidak terangkat di halaman yang wadah kontennya berlatar opak (MyTelkomsel Basic: navbar Home/Beli Paket/Akun + footer "Pilih metode pembayaran" tertutup pil, kecuali di posisi scroll tertentu): `pointCovered` di lift script menganggap konten halaman biasa di titik terangkat sebagai "penutup" dan mem-veto lift selamanya. Kini penutup hanya dihitung dari lapisan overlay (position fixed/absolute/sticky); konten static/relative bukan penutup. Panel/sheet/dialog sungguhan (semuanya fixed) tetap memicu perilaku covered-bar v1.2.13, termasuk panel playlist YouTube.
+
 ## [1.2.25] - 2026-12-09
 
 ### Changed
