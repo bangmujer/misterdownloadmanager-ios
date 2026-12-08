@@ -1,3 +1,8 @@
+## [1.2.25] - 2026-12-09
+
+### Changed
+- Pil alamat dan tombol bundar chrome kini kaca bening: `mjrGlassCapsule`/`mjrGlassDisc` memakai `glassEffect(.clear)` di iOS 26+ (sebelumnya `.regular`), dan tanpa latar material di iOS lama (hanya garis sorot + bayangan) — isi halaman, termasuk item playlist YouTube, langsung kelihatan menembus pil di panel kecil maupun besar. Kaca sheet (`.regular`), kartu/panel, dan cakram destruktif tidak diubah.
+
 ## [1.2.24] - 2026-12-08
 
 ### Fixed

@@ -583,31 +583,31 @@ extension DownloadCategory {
 // MARK: - iOS 26 Liquid Glass
 
 extension View {
-    /// Pil kaca Liquid Glass ala iOS 26: glassEffect asli di iOS 26+,
-    /// material tipis + garis sorot + bayangan di iOS lama. Dipakai
-    /// dock seleksi Unduhan dan pil alamat browser; jangan pakai warna solid di atasnya.
+    /// Pil kaca bening Liquid Glass ala iOS 26: glassEffect .clear di
+    /// iOS 26+ (isi halaman di belakangnya langsung kelihatan, sesuai
+    /// permintaan user untuk playlist YouTube), tanpa latar material
+    /// + garis sorot + bayangan di iOS lama. Dipakai dock seleksi
+    /// Unduhan dan pil alamat browser; jangan pakai warna solid di atasnya.
     @ViewBuilder
     func mjrGlassCapsule() -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: Capsule())
+            self.glassEffect(.clear, in: Capsule())
         } else {
             self
-                .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         }
     }
 
-    /// Cakram kaca Liquid Glass ala iOS 26: glassEffect asli di iOS 26+,
-    /// material tipis + garis sorot + bayangan di iOS lama. Dipakai
-    /// tombol bundar floating navbar browser.
+    /// Cakram kaca bening Liquid Glass ala iOS 26: glassEffect .clear di
+    /// iOS 26+, tanpa latar material + garis sorot + bayangan di iOS
+    /// lama. Dipakai tombol bundar floating navbar browser.
     @ViewBuilder
     func mjrGlassDisc() -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: Circle())
+            self.glassEffect(.clear, in: Circle())
         } else {
             self
-                .background(.ultraThinMaterial, in: Circle())
                 .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         }
