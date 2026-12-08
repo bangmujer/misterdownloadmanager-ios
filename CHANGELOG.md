@@ -1,3 +1,7 @@
+## [1.2.28] - 2026-12-09
+
+- Tab bar bawah iPhone kini kaca bening kustom (`mjrGlassCapsule`, `.clear` di iOS 26+) supaya serasi dengan pil chrome, menggantikan TabView sistem yang kacanya tidak bisa dipaksa bening. Kelima tab tetap terpasang (state tiap tab, termasuk WebView browser, tidak hancur saat pindah tab); inset konten tetap lewat safeAreaInset. Efek morph/gelembung seleksi TabView sistem hilang — itu taruhan yang disetujui. Perilaku drawer `fixDrawerTop` v1.2.27 tidak berubah.
+
 ## [1.2.27] - 2026-12-09
 
 - Perbaikan posisi drawer/dialog GitHub: panel drawer yang puncaknya melewati tepi atas viewport (dialog sidebar releases GitHub dipusatkan di dalam backdrop yang lebih pendek dari viewport, top -115px) kini digeser turun lewat margin-top sampai puncaknya 0. Koreksi umum di jalur drawer lift script (`fixDrawerTop`), ditegaskan tiap pass dan dipulihkan saat panel dilepas; padding bawah drawer tidak berubah.

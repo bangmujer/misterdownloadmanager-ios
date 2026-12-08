@@ -54,31 +54,52 @@ struct ContentView: View {
                         .safeAreaInset(edge: .bottom) { MiniPlayerView() }
                 }
             } else {
-                // The system tab bar: on iOS 26 it renders as the floating
-                // liquid-glass pill, and long-press-drag scrubs the glass
-                // selection bubble along it (the effect in the Telegram
-                // video). The custom pill could not morph like that, and the
-                // "ghost capsule" was only ever the hidden system bar drawing
-                // behind it — with the bar visible and holding the tab items
-                // there is no ghost, and tab content is inset above it natively.
-                TabView(selection: $selectedTab) {
+                // v1.2.28: tab bar kaca bening kustom, menggantikan
+                // TabView sistem. Kaca TabView sistem (iOS 26) tidak bisa
+                // dipaksa .clear seperti pil chrome — satu-satunya jalan
+                // adalah bar kustom dari kapsul yang sama (mjrGlassCapsule).
+                // TabView TIDAK dipakai lagi di sini supaya tidak ada
+                // "ghost capsule" dari bar sistem yang disembunyikan
+                // (pelajaran lama). Kelima tab tetap terpasang (opacity 0
+                // + tanpa hit-test saat tidak aktif) supaya state tiap tab
+                // — termasuk WebView browser — tidak hancur tiap pindah
+                // tab, seperti perilaku TabView. Inset konten tetap lewat
+                // safeAreaInset, sama seperti MiniPlayerView sebelumnya:
+                // bar + mini player duduk di atas konten, dan chrome
+                // browser mengukur dari frame terukur, jadi geometri lift
+                // tidak berubah. Efek morph/gelembung seleksi sistem
+                // hilang — itu taruhannya, disetujui user 2026-12-09.
+                ZStack {
                     detailView(for: .downloads)
-                        .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
-                        .tag(AppTab.downloads)
+                        .opacity(selectedTab == .downloads ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .downloads)
+                        .disabled(selectedTab != .downloads)
                     detailView(for: .browser)
-                        .tabItem { Label("Browser", systemImage: "globe") }
-                        .tag(AppTab.browser)
+                        .opacity(selectedTab == .browser ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .browser)
+                        .disabled(selectedTab != .browser)
                     detailView(for: .ai)
-                        .tabItem { Label("AI", systemImage: "sparkles") }
-                        .tag(AppTab.ai)
+                        .opacity(selectedTab == .ai ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .ai)
+                        .disabled(selectedTab != .ai)
                     detailView(for: .files)
-                        .tabItem { Label("My Files", systemImage: "folder") }
-                        .tag(AppTab.files)
+                        .opacity(selectedTab == .files ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .files)
+                        .disabled(selectedTab != .files)
                     detailView(for: .tools)
-                        .tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }
-                        .tag(AppTab.tools)
+                        .opacity(selectedTab == .tools ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .tools)
+                        .disabled(selectedTab != .tools)
                 }
-                .safeAreaInset(edge: .bottom) { MiniPlayerView() }
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 0) {
+                        MiniPlayerView()
+                            .padding(.bottom, player.current == nil ? 0 : 8)
+                        customTabBar
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 2)
+                }
             }
         }
         .onChange(of: store.aiHandoff) { handoff in
@@ -120,6 +141,43 @@ struct ContentView: View {
     /// One source for the five root views, shared by the iPhone tab bar
     /// and the iPad sidebar detail column.
     @ViewBuilder
+    /// Bar tab kaca bening (v1.2.28): kapsul yang sama dengan pil
+    /// chrome (mjrGlassCapsule — .clear di iOS 26+), lima tombol
+    /// ikon+label seperti tabItem sistem. Literal labelnya sama persis
+    /// dengan tabItem lama supaya terjemahannya ikut.
+    private var customTabBar: some View {
+        HStack(spacing: 0) {
+            tabBarButton(tab: .downloads, title: "Downloads", systemImage: "arrow.down.circle")
+            tabBarButton(tab: .browser, title: "Browser", systemImage: "globe")
+            tabBarButton(tab: .ai, title: "AI", systemImage: "sparkles")
+            tabBarButton(tab: .files, title: "My Files", systemImage: "folder")
+            tabBarButton(tab: .tools, title: "Tools", systemImage: "wrench.and.screwdriver")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 8)
+        .mjrGlassCapsule()
+        .animation(.easeInOut(duration: 0.2), value: selectedTab)
+    }
+
+    private func tabBarButton(tab: AppTab, title: LocalizedStringKey, systemImage: String) -> some View {
+        Button {
+            selectedTab = tab
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 20))
+                Text(title)
+                    .font(.system(size: 10, weight: selectedTab == tab ? .semibold : .regular))
+            }
+            .foregroundStyle(selectedTab == tab ? Color.mjrAccent : Color.mjrMuted)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+    }
+
     private func detailView(for tab: AppTab) -> some View {
         switch tab {
         case .downloads:
