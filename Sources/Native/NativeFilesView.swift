@@ -305,93 +305,18 @@ struct NativeDirView: View {
         return contents.filter { wqIsDirectory($0) }.count
     }
 
-    /// Teks kepala diringkas ke properti sendiri: ternary + dua
-    /// interpolasi di dalam Text(...) membuat Swift 6 tidak bisa
-    /// type-check body dalam waktu wajar (native run #124, kedua arch).
-    private var headerText: String {
-        let free = nativeFormatBytes(freeSpaceBytes)
-        if isRoot {
-            return "\(folderCount) Folder • \(free) Tersedia"
-        } else {
-            return "\(items.count) Item • \(free) Tersedia"
-        }
-    }
-
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                Text(headerText)
+                Text(isRoot ? "\(folderCount) Folder • \(nativeFormatBytes(freeSpaceBytes)) Tersedia" : "\(items.count) Item • \(nativeFormatBytes(freeSpaceBytes)) Tersedia")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if isRoot {
                     storageCard
                 }
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Cari folder atau file…", text: $browser.searchText)
-                        .autocorrectionDisabled()
-                    if !browser.searchText.isEmpty {
-                        Button { browser.searchText = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(Color.nativeSurfaceMuted, in: Capsule())
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        filterChip(icon: "arrow.down.circle.fill", title: "Unduhan", selected: browser.location == .downloads && kindFilter == nil) {
-                            browser.location = .downloads
-                            browser.path.removeAll()
-                            kindFilter = nil
-                        }
-                        filterChip(icon: "doc.fill", title: "Dokumen", selected: browser.location == .documents && kindFilter == nil) {
-                            browser.location = .documents
-                            browser.path.removeAll()
-                            kindFilter = nil
-                        }
-                        filterChip(icon: "photo.fill", title: "Media / Foto", selected: kindFilter == .media) {
-                            kindFilter = kindFilter == .media ? nil : .media
-                        }
-                        filterChip(icon: "archivebox.fill", title: "Arsip (ZIP/IPA)", selected: kindFilter == .archive) {
-                            kindFilter = kindFilter == .archive ? nil : .archive
-                        }
-                        filterChip(icon: "gearshape", title: "Library", selected: browser.location == .library && kindFilter == nil) {
-                            browser.location = .library
-                            browser.path.removeAll()
-                            kindFilter = nil
-                        }
-                    }
-                }
-                if isRoot {
-                    let favorites = WQFavorites.all()
-                    if !favorites.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Favorit").font(.title3).fontWeight(.bold)
-                            ForEach(favorites, id: \.self) { fav in
-                                row(fav, isFavorite: true)
-                            }
-                        }
-                    }
-                }
-                HStack {
-                    Text("Semua File").font(.title3).fontWeight(.bold)
-                    Spacer()
-                    Menu {
-                        Picker("Urutkan", selection: $browser.sort) {
-                            ForEach(WQSort.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }
-                        Button(browser.ascending ? "Z ke A / Terbaru dulu" : "A ke Z / Terlama dulu") { browser.ascending.toggle() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.arrow.down").font(.caption)
-                            Text("\(browser.sort.label) • \(browser.ascending ? "Menaik" : "Menurun")").font(.subheadline)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(Color.nativeSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.nativeBorder, lineWidth: 1))
-                    }
-                }
+                searchBar
+                filterChipsRow
+                favoritesSection
+                sortHeader
                 if items.isEmpty {
                     NativeEmptyState(title: "Folder kosong", systemImage: "folder",
                         subtitle: "File hasil download dan file yang diimpor muncul di sini.")
@@ -408,20 +333,7 @@ struct NativeDirView: View {
         .navigationTitle(isRoot ? "File Saya" : dir.lastPathComponent)
         .background(Color.nativeBackground)
         .safeAreaInset(edge: .top) {
-            if !browser.path.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        NativeChip(title: browser.location.label, selected: false) { browser.path.removeAll() }
-                        ForEach(browser.path.indices, id: \.self) { i in
-                            NativeChip(title: browser.path[i].lastPathComponent, selected: i == browser.path.count - 1) {
-                                browser.path = Array(browser.path.prefix(i + 1))
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                }
-                .background(Color.nativeBackground)
-            }
+            breadcrumbBar
         }
         .onChange(of: isEditing) { _, editing in
             // Seleksi basi tidak boleh memblokir tap: keluar dari mode Edit
@@ -430,50 +342,11 @@ struct NativeDirView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    withAnimation { isEditing.toggle() }
-                } label: {
-                    Text(isEditing ? "Selesai" : "Edit")
-                        .font(.subheadline).fontWeight(.medium)
-                }
+                editToolbarButton
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                Menu {
-                    Button("Folder baru") { browser.showCreateFolder = true }
-                    Button("Impor file…") { presentImporter() }
-                } label: {
-                    Image(systemName: "plus")
-                }
-                Menu {
-                    if !browser.selection.isEmpty {
-                        Section("Pilihan (\(browser.selection.count))") {
-                            Button("Pindahkan…") {
-                                browser.moveItems = Array(browser.selection)
-                                browser.selection.removeAll()
-                            }
-                            Button("Kompres jadi ZIP") { compress(Array(browser.selection)) }
-                            Button("Hapus", role: .destructive) { browser.pendingDeleteMany = Array(browser.selection) }
-                        }
-                        Divider()
-                    }
-                    Picker("Urutkan", selection: $browser.sort) {
-                        ForEach(WQSort.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    Button(browser.ascending ? "Z ke A / Terbaru dulu" : "A ke Z / Terlama dulu") { browser.ascending.toggle() }
-                    Divider()
-                    Button("Cari di dalam folder…") { browser.sheet = .search(dir, browser.searchText) }
-                    Button("File terbesar") { browser.sheet = .largest(dir) }
-                    Divider()
-                    Button("Folder baru") { browser.showCreateFolder = true }
-                    Button("Impor file…") { presentImporter() }
-                    Divider()
-                    Picker("Lokasi", selection: $browser.location) {
-                        ForEach(NativeFileLocation.allCases) { Text($0.label).tag($0) }
-                    }
-                    Button("Cadangan & Baru dihapus") { browser.sheet = .backups }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
+                addMenu
+                optionsMenu
             }
         }
         .onChange(of: browser.location) { _, _ in
@@ -481,19 +354,179 @@ struct NativeDirView: View {
             kindFilter = nil
         }
         .safeAreaInset(edge: .bottom) {
-            if let moving = browser.moveItems {
-                HStack {
-                    Text("Pindahkan \(moving.count) item ke folder ini?")
-                    Spacer()
-                    Button("Pindahkan") { moveHere(moving, to: dir) }
-                        .buttonStyle(.borderedProminent)
-                    Button("Batal", role: .cancel) { browser.moveItems = nil }
+            moveBanner
+        }
+    }
+
+    // MARK: - Pecahan body (hindari timeout type-check Swift).
+    //
+    // body yang utuh terlalu besar untuk di-type-check dalam waktu
+    // wajar (run #137: NativeFilesView.swift:320) — bagian-bagiannya
+    // dipecah ke properti terpisah tanpa mengubah tampilan.
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Cari folder atau file…", text: $browser.searchText)
+                .autocorrectionDisabled()
+            if !browser.searchText.isEmpty {
+                Button { browser.searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
-                .padding()
-                .mjrGlassPanel()
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Color.nativeSurfaceMuted, in: Capsule())
+    }
+
+    private var filterChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterChip(icon: "arrow.down.circle.fill", title: "Unduhan", selected: browser.location == .downloads && kindFilter == nil) {
+                    browser.location = .downloads
+                    browser.path.removeAll()
+                    kindFilter = nil
+                }
+                filterChip(icon: "doc.fill", title: "Dokumen", selected: browser.location == .documents && kindFilter == nil) {
+                    browser.location = .documents
+                    browser.path.removeAll()
+                    kindFilter = nil
+                }
+                filterChip(icon: "photo.fill", title: "Media / Foto", selected: kindFilter == .media) {
+                    kindFilter = kindFilter == .media ? nil : .media
+                }
+                filterChip(icon: "archivebox.fill", title: "Arsip (ZIP/IPA)", selected: kindFilter == .archive) {
+                    kindFilter = kindFilter == .archive ? nil : .archive
+                }
+                filterChip(icon: "gearshape", title: "Library", selected: browser.location == .library && kindFilter == nil) {
+                    browser.location = .library
+                    browser.path.removeAll()
+                    kindFilter = nil
+                }
             }
         }
     }
+
+    private var favoriteURLs: [URL] { WQFavorites.all() }
+
+    @ViewBuilder
+    private var favoritesSection: some View {
+        if isRoot, !favoriteURLs.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Favorit").font(.title3).fontWeight(.bold)
+                ForEach(favoriteURLs, id: \.self) { fav in
+                    row(fav, isFavorite: true)
+                }
+            }
+        }
+    }
+
+    private var sortHeader: some View {
+        HStack {
+            Text("Semua File").font(.title3).fontWeight(.bold)
+            Spacer()
+            Menu {
+                Picker("Urutkan", selection: $browser.sort) {
+                    ForEach(WQSort.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Button(browser.ascending ? "Z ke A / Terbaru dulu" : "A ke Z / Terlama dulu") { browser.ascending.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down").font(.caption)
+                    Text("\(browser.sort.label) • \(browser.ascending ? "Menaik" : "Menurun")").font(.subheadline)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Color.nativeSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.nativeBorder, lineWidth: 1))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var breadcrumbBar: some View {
+        if !browser.path.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    NativeChip(title: browser.location.label, selected: false) { browser.path.removeAll() }
+                    ForEach(browser.path.indices, id: \.self) { i in
+                        NativeChip(title: browser.path[i].lastPathComponent, selected: i == browser.path.count - 1) {
+                            browser.path = Array(browser.path.prefix(i + 1))
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            .background(Color.nativeBackground)
+        }
+    }
+
+    private var editToolbarButton: some View {
+        Button {
+            withAnimation { isEditing.toggle() }
+        } label: {
+            Text(isEditing ? "Selesai" : "Edit")
+                .font(.subheadline).fontWeight(.medium)
+        }
+    }
+
+    private var addMenu: some View {
+        Menu {
+            Button("Folder baru") { browser.showCreateFolder = true }
+            Button("Impor file…") { presentImporter() }
+        } label: {
+            Image(systemName: "plus")
+        }
+    }
+
+    private var optionsMenu: some View {
+        Menu {
+            if !browser.selection.isEmpty {
+                Section("Pilihan (\(browser.selection.count))") {
+                    Button("Pindahkan…") {
+                        browser.moveItems = Array(browser.selection)
+                        browser.selection.removeAll()
+                    }
+                    Button("Kompres jadi ZIP") { compress(Array(browser.selection)) }
+                    Button("Hapus", role: .destructive) { browser.pendingDeleteMany = Array(browser.selection) }
+                }
+                Divider()
+            }
+            Picker("Urutkan", selection: $browser.sort) {
+                ForEach(WQSort.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            Button(browser.ascending ? "Z ke A / Terbaru dulu" : "A ke Z / Terlama dulu") { browser.ascending.toggle() }
+            Divider()
+            Button("Cari di dalam folder…") { browser.sheet = .search(dir, browser.searchText) }
+            Button("File terbesar") { browser.sheet = .largest(dir) }
+            Divider()
+            Button("Folder baru") { browser.showCreateFolder = true }
+            Button("Impor file…") { presentImporter() }
+            Divider()
+            Picker("Lokasi", selection: $browser.location) {
+                ForEach(NativeFileLocation.allCases) { Text($0.label).tag($0) }
+            }
+            Button("Cadangan & Baru dihapus") { browser.sheet = .backups }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+    }
+
+    @ViewBuilder
+    private var moveBanner: some View {
+        if let moving = browser.moveItems {
+            HStack {
+                Text("Pindahkan \(moving.count) item ke folder ini?")
+                Spacer()
+                Button("Pindahkan") { moveHere(moving, to: dir) }
+                    .buttonStyle(.borderedProminent)
+                Button("Batal", role: .cancel) { browser.moveItems = nil }
+            }
+            .padding()
+            .mjrGlassPanel()
+        }
+    }
+
 
     private var storageCard: some View {
         let used = max(0, totalSpaceBytes - freeSpaceBytes)

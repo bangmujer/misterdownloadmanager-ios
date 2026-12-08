@@ -1,3 +1,8 @@
+## [1.2.19] - 2026-12-08
+
+### Fixed
+- Build Mac native (run #135/#136/#137 gagal, exit 65, kedua job): hanya dua error Swift. (1) `mjrGlassCard`/`mjrGlassPanel` tidak dikenal target native karena helper kaca hanya ada di DesignSystem iOS — ditambahkan versi macOS-nya di NativeDesign.swift (glassEffect asli di macOS 26+, fallback material di bawahnya), tanpa menyentuh file iOS. (2) `NativeFilesView` gagal type-check karena satu ekspresi `body` terlalu besar — body dipecah ke sembilan properti terpisah tanpa mengubah tampilan. Tidak ada perubahan perilaku iOS/Catalyst.
+
 ## [1.2.18] - 2026-12-08
 
 ### Fixed

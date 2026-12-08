@@ -22,6 +22,42 @@ extension Color {
 
 /// Format ukuran file, perilakunya sama dengan formatBytes() di
 /// Models.swift (iOS) supaya angka di My Files native konsisten.
+
+// MARK: - Liquid Glass macOS
+
+extension View {
+    /// Kaca Liquid Glass untuk kartu/panel bersudut di target native:
+    /// pengganti mjrGlassCard() dari DesignSystem iOS yang tidak ada di
+    /// target ini. glassEffect asli di macOS 26+, material tipis + garis
+    /// sorot + bayangan di macOS lama. Jangan untuk latar layar penuh,
+    /// isi List yang panjang, atau chip/pil penanda status.
+    @ViewBuilder
+    func mjrGlassCard(cornerRadius: CGFloat) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+        } else {
+            self
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        }
+    }
+
+    /// Kaca Liquid Glass untuk panel persegi di target native: pengganti
+    /// mjrGlassPanel() dari DesignSystem iOS. Pola yang sama dengan
+    /// mjrGlassCard, bentuk Rectangle.
+    @ViewBuilder
+    func mjrGlassPanel() -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: Rectangle())
+        } else {
+            self
+                .background(.ultraThinMaterial)
+                .overlay(Rectangle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        }
+    }
+}
 func nativeFormatBytes(_ bytes: Int64) -> String {
     let b = Double(bytes)
     if b < 1024 { return "\(bytes) B" }
