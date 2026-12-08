@@ -3173,7 +3173,12 @@ final class BrowserSession: ObservableObject {
         var role = (node.getAttribute('role') || '').toLowerCase();
         if (role === 'dialog' || role === 'alertdialog') return true;
         if (node.getAttribute('aria-modal') === 'true') return true;
-        if (node.hasAttribute(LIFT_KIND_DIALOG) || node.hasAttribute(LIFT_KIND_SHEET)) return true;
+        if (node.tagName === 'DIALOG') return true;
+        // v1.2.16: penanda lift (LIFT_KIND_DIALOG/SHEET) sengaja TIDAK dicek di sini.
+        // Lift script sendiri menandai panel engagement YouTube sebagai sheet/dialog
+        // saat panel meluncur masuk, dan pembukuan itu tidak boleh mem-veto extension
+        // scroller di dalam panel. Dialog sungguhan tetap ketangkap lewat role,
+        // aria-modal, tag DIALOG, dan isDialogOrNotice di atas.
       }
       node = parentOf(node);
     }

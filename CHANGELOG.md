@@ -1,3 +1,9 @@
+## [1.2.16] - 2026-12-08
+
+### Fixed
+- Panel playlist YouTube setengah: extension scroller tidak pernah jalan karena `isPanelDialog` mem-veto wrapper begitu ancestor-nya (`ytm-engagement-panel`) ditandai lift script sendiri sebagai sheet/dialog saat panel meluncur masuk. Penanda lift kini tidak lagi dicek di jalur panel; dialog sungguhan tetap dikenali lewat role, aria-modal, tag DIALOG, dan teks notice. Panel setengah kini memanjang sampai bawah layar seperti panel penuh; tidak ada perubahan pil, morph, atau PiP.
+
+
 ## [Unreleased]
 
 ### Added
