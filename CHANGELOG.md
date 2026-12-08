@@ -24,6 +24,12 @@
 
 - Mac native — Rekam Forensik (Bodhi 2026-12-07): hook forensik iOS di-port ke CEF — rekam fetch/XHR, crypto.subtle + CryptoJS HMAC, DOM, eval, WebRTC, IndexedDB, service worker, perf, dan DRM/EME lewat CefBridge `mjrForensics`; panel rekaman per host (filter, cari, detail, resep token, replay, statistik, diff baseline); aturan intercept/breakpoint; pindai secret/sink/DRM/sidik jari/EME; ekspor JSON + laporan HTML. Honest limits: screenshot otomatis event penting belum di-port (tidak ada API screenshot halaman di CefSwift 0.3.0), dan cookie halaman terbatas pada document.cookie.
 
+## [1.2.14] - 2026-12-08
+
+### Fixed
+
+- Floating chrome entrance on scroll now comes from the bottom tab bar: the floating media/DevTools row, the navbar buttons, and the collapsed host pill all use a bottom-edge move transition (combined with the existing fade/scale), so they rise from the tab bar instead of appearing from above. Pill position, small/large pill states, morph spring, and the PiP pill are unchanged.
+
 ## [1.2.13] - 2026-12-08
 
 ### Fixed

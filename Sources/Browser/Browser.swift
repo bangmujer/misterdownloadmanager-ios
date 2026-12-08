@@ -7441,7 +7441,7 @@ struct BrowserView: View {
                 }
                 .padding(.trailing, 4)
                 .padding(.bottom, session.floatingButtonsClearance())
-                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                .transition(.opacity.combined(with: .scale(scale: 0.8)).combined(with: .move(edge: .bottom)))
             }
             if let prompt = session.pendingSavePrompt {
                 saveLoginCard(prompt)
@@ -7831,7 +7831,7 @@ struct BrowserView: View {
             .foregroundStyle(.primary)
             .disabled(session.selectedTab?.canGoBack != true)
             .opacity(session.selectedTab?.canGoBack == true ? 1 : 0.4)
-            .transition(.scale(scale: 0.85).combined(with: .opacity))
+            .transition(.scale(scale: 0.85).combined(with: .opacity).combined(with: .move(edge: .bottom)))
             .onLongPressGesture { showingBackHistory = true }
 
             addressPill
@@ -7851,7 +7851,7 @@ struct BrowserView: View {
                 }
             }
             .foregroundStyle(.primary)
-            .transition(.scale(scale: 0.85).combined(with: .opacity))
+            .transition(.scale(scale: 0.85).combined(with: .opacity).combined(with: .move(edge: .bottom)))
 
             Button { showingMenuSheet = true } label: {
                 Image(systemName: "ellipsis")
@@ -7860,7 +7860,7 @@ struct BrowserView: View {
                     .background { Circle().fill(.clear).mjrGlassDisc() }
             }
             .foregroundStyle(.primary)
-            .transition(.scale(scale: 0.85).combined(with: .opacity))
+            .transition(.scale(scale: 0.85).combined(with: .opacity).combined(with: .move(edge: .bottom)))
             }
         }
         // ZStack berlabuh bawah: padding bawah MENGANGKAT pil — 2pt
@@ -7905,7 +7905,7 @@ struct BrowserView: View {
         .matchedGeometryEffect(id: "chromePill", in: pillMorphNamespace)
         }
         .buttonStyle(.plain)
-        .transition(.scale(scale: 0.8).combined(with: .opacity))
+        .transition(.scale(scale: 0.8).combined(with: .opacity).combined(with: .move(edge: .bottom)))
     }
 
     /// Via-style site popup from the shield button: the site's title and
