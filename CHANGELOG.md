@@ -1,3 +1,7 @@
+## [1.2.43] - 2026-12-09
+
+- Perbaikan crash saat aplikasi dibuka di 1.2.42 (force close <1 detik setelah launch, EXC_BAD_ACCESS di stack guard, log menunjukkan resolusi metadata Swift berekursi puluhan tingkat di decodeMangledType — persis crash v1.2.30): lapisan modifier yang ditambahkan 1.2.42 di inset bawah Bening (ukur tinggi + preference + environment + animasi sembunyi) membuat tipe generik body ContentView terlalu dalam dan meluap stack saat render pertama. Sekarang isi inset Bening dan baris kapsul/disc dibungkus AnyView, dan kelima halaman di TabView Reguler juga dibungkus AnyView — pola yang sama dengan perbaikan v1.2.31 — supaya komputasi metadata terpecah jadi bagian-bagian kecil. Tidak ada perubahan perilaku: semua fitur 1.2.42 (clearance otomatis, panel YouTube setinggi HP, opsi sembunyi tab bar, slider buram) tetap sama.
+
 ## [1.2.42] - 2026-12-09
 
 - Mode Bening, clearance bawah otomatis: tinggi chrome bawah (mini player + kapsul tab bar + padding) kini diukur tiap layout dan dipakai sebagai clearance untuk kontrol bawah di dalam aplikasi — dock edit Unduhan (jumlah dipilih/Hapus/Batal) dan bar "Pindahkan" di File Saya otomatis terangkat di atas kapsul, termasuk saat mini player muncul/hilang. Sebelumnya dock Unduhan tertutup kapsul karena inset bawah di dalam tab tidak menumpuk dengan inset tab bar. Komposer AI sudah memakai clearance terukur sendiri dan tidak diubah. Reguler tidak berubah.

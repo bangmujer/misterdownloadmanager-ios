@@ -178,13 +178,31 @@ struct ContentView: View {
                 // environment, dock Unduhan memakainya langsung.
                 .environment(\.mjrBottomChromeClearance, bottomChromeClearance)
                 .safeAreaInset(edge: .bottom) {
-                    VStack(spacing: 0) {
+                    // v1.2.43: AnyView di sini (pola perbaikan crash
+                    // v1.2.31) — isi inset Bening (GeometryReader
+                    // ukur tinggi + preference + kapsul/disc + scrub)
+                    // yang menempel langsung di rantai modifier ZStack
+                    // membuat tipe generik body terlalu dalam: resolusi
+                    // metadata Swift berekursi sampai meluap stack
+                    // (log crash 1.2.42: decodeMangledType berulang,
+                    // EXC_BAD_ACCESS di stack guard, <1 detik setelah
+                    // launch — persis crash v1.2.30). AnyView memecah
+                    // komputasi metadata itu jadi bagian-bagian yang
+                    // lebih kecil; perilaku dan preference tidak berubah.
+                    AnyView(
+                        VStack(spacing: 0) {
                         MiniPlayerView()
                             .padding(.bottom, player.current == nil ? 0 : 8)
-                        HStack(spacing: 10) {
-                            customTabBar
-                            toolsDiscButton
-                        }
+                        // v1.2.43: AnyView kedua (pola yang sama) —
+                        // baris kapsul/disc + scrub adalah bagian
+                        // terdalam pohon inset; dibungkus supaya
+                        // metadata VStack di atasnya tetap dangkal.
+                        AnyView(
+                            HStack(spacing: 10) {
+                                customTabBar
+                                toolsDiscButton
+                            }
+                        )
                         // v1.2.34 + v1.2.37, khusus Bening: bar
                         // diturunkan total 12pt (offset visual saja;
                         // tinggi inset tidak berubah, jadi clearance
@@ -210,6 +228,7 @@ struct ContentView: View {
                         }
                     )
                     .onPreferenceChange(BottomChromeHeightKey.self) { bottomChromeHeight = $0 }
+                    )
                 }
             } else {
                 // The system tab bar: on iOS 26 it renders as the floating
@@ -220,19 +239,25 @@ struct ContentView: View {
                 // behind it — with the bar visible and holding the tab items
                 // there is no ghost, and tab content is inset above it natively.
                 TabView(selection: $selectedTab) {
-                    detailView(for: .downloads)
+                    // v1.2.43: AnyView per halaman (pola v1.2.31) —
+                    // detailView yang menempel langsung di TupleView
+                    // TabView membuat tipe body terlalu dalam; 1.2.42
+                    // menambah 2 lapis modifier di cabang ini, jadi
+                    // dibungkus sekalian sebelum menimpa batas stack
+                    // seperti cabang Bening.
+                    AnyView(detailView(for: .downloads))
                         .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
                         .tag(AppTab.downloads)
-                    detailView(for: .browser)
+                    AnyView(detailView(for: .browser))
                         .tabItem { Label("Browser", systemImage: "globe") }
                         .tag(AppTab.browser)
-                    detailView(for: .ai)
+                    AnyView(detailView(for: .ai))
                         .tabItem { Label("AI", systemImage: "sparkles") }
                         .tag(AppTab.ai)
-                    detailView(for: .files)
+                    AnyView(detailView(for: .files))
                         .tabItem { Label("My Files", systemImage: "folder") }
                         .tag(AppTab.files)
-                    detailView(for: .tools)
+                    AnyView(detailView(for: .tools))
                         .tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }
                         .tag(AppTab.tools)
                 }
