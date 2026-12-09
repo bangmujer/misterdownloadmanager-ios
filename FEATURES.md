@@ -125,3 +125,5 @@ The Tools tab gathers the tools in one place, with search, sorting, and category
 
 Themes are System, Premium Dark, and Premium Light; the browser chrome icons follow the theme instead of staying one fixed colour. The interface language can be switched without restarting (English, Indonesian, Arabic, French, German, Japanese).
 
+Liquid Glass (Settings → Appearance & Language): Regular (default) uses the system TabView with frosted glass, while Clear uses a Swifgram-style clear-glass tab bar — four tabs in a capsule plus a separate round Tools button, with long-press-and-drag tab scrubbing; switching styles reloads the open page. Cards and sheets stay frosted in both modes for readability.
+
