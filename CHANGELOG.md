@@ -1,3 +1,7 @@
+## [1.2.55] - 2026-12-10
+
+- Jalur ukur pil diperbaiki di akar masalahnya (terbukti dari log TABDBG-YT v1.5 build v1.2.54: `pillTop` tetap 0 meski force-push saat pil menciut sudah ada — nilai PreferenceKey `NavBarFrameKey` tidak pernah sampai ke handler, jadi guard ukur selalu gagal dan halaman hanya menerima default 0/120). Bingkai navbar kini dibaca lewat callback `NavBarFrameReader` langsung (onAppear + onChange frame, tanpa PreferenceKey) dan guard ukur tidak lagi bergantung pada pengiriman `WebViewFrameKey`; tiap perubahan bingkai langsung menanam geometri pil segar ke halaman, supaya tab bar web bisa ikut turun ke pil kecil saat scroll down. Tanpa perubahan JS lift.
+
 ## [1.2.54] - 2026-12-10
 
 - Perbaikan tab bar YouTube (akar masalah terbukti dari log TABDBG-YT v1.5: script sempat `lift` pivot bar eff=124 lalu `release` dan `no bar at bottom` — kotak bar menggantung 88px di bawah viewport, shadow root tidak ada). Gerbang `isBottomBar` sekarang content-aware: kotak yang menggantung ≤200px di bawah viewport diterima kalau tepi bawah ISI yang kelihatan berada dalam slack dari tepi bawah layar; gerbang atas/tinggi/lebar tetap dari kotak. Berlaku umum untuk semua web, bukan patch khusus YouTube. Mencakup perbaikan build v1.2.53 (v1.2.53 tidak sempat rilis karena tersusul batch ini).

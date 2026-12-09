@@ -7295,6 +7295,28 @@ private struct NavBarFrameKey: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
+/// Pembaca bingkai navbar langsung, tanpa PreferenceKey: di perangkat,
+/// nilai NavBarFrameKey tidak pernah sampai ke handler (semua log probe
+/// selalu pillTop=0, di semua build termasuk yang sudah punya force-push
+/// saat pil menciut), sehingga jalur ukur itu mati dan geometri pil
+/// tidak pernah ditanam ke halaman. Callback onAppear + onChange(of:
+/// frame) meliput mount, rotasi, dan animasi menciut/mengembang pil;
+/// laporannya di-dispatch async supaya tidak mengubah state saat
+/// layout berjalan.
+private struct NavBarFrameReader: View {
+    var onFrame: (CGRect) -> Void
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { report(proxy.frame(in: .global)) }
+                .onChange(of: proxy.frame(in: .global)) { report($0) }
+        }
+    }
+    private func report(_ frame: CGRect) {
+        DispatchQueue.main.async { onFrame(frame) }
+    }
+}
+
 struct BrowserView: View {
     @EnvironmentObject var store: DownloadStore
     @Environment(\.dismiss) var dismiss
@@ -8810,6 +8832,14 @@ struct BrowserView: View {
         // it): the bottom-bar lift only has to clear the pill, and
         // measuring the whole stack floated the page bar too high.
         .background(GeometryReader { proxy in Color.clear.preference(key: ChromeStackHeightKey.self, value: proxy.size.height).preference(key: NavBarFrameKey.self, value: proxy.frame(in: .global)) })
+        // Jalur ukur utama bingkai navbar (lihat NavBarFrameReader):
+        // PreferenceKey di atas tidak pernah sampai di perangkat, jadi
+        // bingkai dibaca lewat callback langsung dan tiap perubahan
+        // bingkai memicu penanaman geometri pil yang segar ke halaman.
+        .overlay(NavBarFrameReader { frame in
+            navBarFrame = frame
+            refreshChromeOverlap()
+        })
     }
 
     /// Safari-style mini pill (v1.1.6): while the chrome is collapsed
@@ -8945,7 +8975,12 @@ struct BrowserView: View {
     /// scroll dan tidak kembali ke atas pil besar saat normal: halaman
     /// hanya memakai nilai default/terakhir (probe perangkat: pillTop=0).
     private func refreshChromeOverlap(force: Bool = false) {
-        guard webViewFrame.height > 0, navBarFrame.height > 0 else { return }
+        // Guard bingkai webView dihapus: bingkai navbar kini datang dari
+        // NavBarFrameReader (callback langsung, bukan PreferenceKey yang
+        // mati di perangkat), dan batas viewport dibaca langsung dari
+        // webView saat push — tidak ada lagi ketergantungan pada
+        // pengiriman WebViewFrameKey.
+        guard navBarFrame.height > 0 else { return }
         // The bar's natural bottom is the layout viewport's bottom edge:
         // the web view's bounds minus its bottom safe-area inset (the
         // dock zone the page never paints into). Measure the overlap
