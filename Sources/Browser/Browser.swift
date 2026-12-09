@@ -3106,6 +3106,29 @@ final class BrowserSession: ObservableObject {
   // pada area scroll-nya sebesar tinggi chrome + 24: scrollHeight
   // bertambah, drawer jadi bisa di-scroll sampai konten terakhir naik ke
   // atas chrome. Header tetap di tempat.
+  // v1.2.36: sebuah panel hanya boleh digeser margin-top-nya kalau
+  // posisinya TIDAK ikut scroll dokumen — dirinya sendiri atau salah
+  // satu ancestor-nya position:fixed (panel di dalam backdrop fixed
+  // ikut terhitung). Elemen static/relative di alur normal punya
+  // rect.top yang bergerak bersama scrollY, jadi "top < -2" adalah
+  // keadaan normalnya, bukan cacat yang harus dikoreksi: menggesernya
+  // dengan margin-top sebesar -top sama dengan menambah tinggi dokumen
+  // sebesar scrollY tiap pass, dan halaman membeku (log [SCR-DBG]:
+  // scrollHeight - scrollY konstan, dokumen tumbuh secepat scroll).
+  // Sticky sengaja tidak dihitung: top-nya bergerak bersama scroll
+  // sampai menempel, jadi koreksi margin akan melawan scroll juga.
+  function isScrollDetached(el) {
+    try {
+      var node = el;
+      var depth = 0;
+      while (node && node !== document.body && node !== document.documentElement && depth < 10) {
+        if (node instanceof Element && window.getComputedStyle(node).position === 'fixed') return true;
+        node = parentOf(node);
+        depth++;
+      }
+    } catch (e) {}
+    return false;
+  }
   function isDrawerPanelGeometry(el, z) {
     if (!(el instanceof HTMLElement)) return false;
     var cs = window.getComputedStyle(el);
@@ -3115,6 +3138,10 @@ final class BrowserSession: ObservableObject {
     var r = cssRect(el, z);
     if (r.height <= 0 || r.width < 40) return false;
     if (r.top > 8 || r.height < vh * 0.9 || r.width >= vw * 0.95) return false;
+    // v1.2.36: tanpa ini, wadah konten halaman biasa (tinggi,
+    // selebar viewport, sudah ter-scroll ke atas) lolos sebagai
+    // "drawer" dan fixDrawerTop menumbuhkan dokumen sebesar scrollY.
+    if (!isScrollDetached(el)) return false;
     return true;
   }
   function isDrawerPanel(el, px, z) {
@@ -3210,11 +3237,17 @@ final class BrowserSession: ObservableObject {
   // lewat margin-top sampai top-nya 0, ditegaskan ulang tiap pass
   // seperti padDrawer, dipulihkan saat panel dilepas. Shift yang
   // sudah diterapkan dikurangkan dulu supaya tidak menumpuk.
+  // v1.2.36: hanya untuk panel yang posisinya tidak ikut scroll
+  // (isScrollDetached) — dialog GitHub v1.2.27 ada di dalam backdrop
+  // fixed sehingga tetap lolos; wadah konten halaman biasa tidak.
   function fixDrawerTop(el, z) {
     var r = cssRect(el, z);
     var applied = parseFloat(el.getAttribute(TOP_SHIFT) || '0') || 0;
     var naturalTop = r.top - applied;
-    var need = naturalTop < -2 ? Math.round(-naturalTop) : 0;
+    // Elemen yang ikut scroll dokumen tidak pernah digeser: need
+    // dipaksa 0 supaya jalur di bawah memulihkan margin yang mungkin
+    // sudah diterapkan pass sebelumnya.
+    var need = (!isScrollDetached(el) || naturalTop >= -2) ? 0 : Math.round(-naturalTop);
     if (need === applied) return need;
     if (!el.hasAttribute(ORIG_MARGIN_TOP)) el.setAttribute(ORIG_MARGIN_TOP, el.style.marginTop || '');
     var orig = parseFloat(el.getAttribute(ORIG_MARGIN_TOP) || '0') || 0;
