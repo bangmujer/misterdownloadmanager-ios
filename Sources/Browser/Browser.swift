@@ -8339,12 +8339,17 @@ struct BrowserView: View {
         // Lift the chrome above the tab bar by the real bottom
         // safe-area inset, so the searchbar stays above the tab bar
         // while the page still paints to the physical bottom edge.
-        // Bingkai terukur (NavBarFrameKey) mengikuti posisi chrome,
-        // jadi clearance lift script menyesuaikan sendiri. Saat tab
-        // bar sistem disembunyikan, safe area mengecil dan pil ikut
-        // turun sendiri (v1.2.46: penurunan Bening -6pt + chromeDrop
-        // dihapus bersama Bening).
-        .padding(.bottom, bottomSafeInset + 6)
+        // Bingkai terukur (NavBarFrameReader) mengikuti posisi chrome,
+        // jadi clearance lift script menyesuaikan sendiri.
+        // v1.2.57: asumsi v1.2.46 ("safe area mengecil dan pil ikut
+        // turun sendiri saat tab bar sembunyi") SALAH di perangkat:
+        // log probe pillTop=714,67 — pil tetap ~34pt di atas tepi
+        // bawah dan menimpa tengah tab bar web. Saat tab bar sistem
+        // disembunyikan (opsi auto-hide nyala + pil menciut), pil
+        // diturunkan eksplisit sampai 6pt dari tepi bawah fisik
+        // (margin visual yang sama dengan +6 di atas); saat tab bar
+        // muncul, padding kembali penuh supaya pil tetap di atasnya.
+        .padding(.bottom, (store.browserSettings.autoHideTabBarOnScroll && store.tabBarHiddenByScroll) ? 6 : bottomSafeInset + 6)
         .animation(.spring(response: 0.5, dampingFraction: 0.9, blendDuration: 0), value: session.chromeCollapsed)
         }
     }

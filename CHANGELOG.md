@@ -1,3 +1,7 @@
+## [1.2.57] - 2026-12-10
+
+- Pil kecil diturunkan eksplisit saat tab bar sistem disembunyikan (permintaan perangkat + screenshot 03:01 WIT: pil menimpa tengah tab bar YouTube). Asumsi v1.2.46 bahwa safe area mengecil dan pil turun sendiri terbukti salah di perangkat (log probe: pil tetap ~34pt di atas tepi bawah). Sekarang, saat opsi auto-hide tab bar nyala dan tab bar sedang sembunyi, padding bawah chrome jadi 6pt dari tepi bawah fisik (turun ~34pt); saat tab bar muncul, padding kembali penuh. Bingkai terukur mengikuti posisi baru, jadi clearance lift script menyesuaikan sendiri. Mencakup perbaikan v1.2.56 (run-nya di-cancel sebelum rilis; tidak pernah terinstal).
+
 ## [1.2.56] - 2026-12-10
 
 - Tab bar web yang digeser halaman ke bawah (hide-on-scroll YouTube) kini tetap terangkat di atas pil: akar masalah dari log TABDBG-YT v1.5 + screenshot perangkat (bar di `bottom:0` ketimpa pil kecil, padahal script sempat `lift` lalu `release` 2x) — loop kept me-rilis bar begitu kotak alaminya menggantung di bawah viewport, dan `eff` tidak mengimbangi geserannya. Sekarang bar chrome (fixed/sticky/absolute) yang kegeser dipertahankan (`isSlidBar`, gerbang kotak tanpa gerbang bawah/isi) dan `lift()` menambah gantungan alami ke `eff`, supaya tepi bawah isi berakhir 24px di atas pil juga saat bar sedang kegeser; penahan scroll dilewati saat bar kegeser. Konten alur tetap lewat jalur rilis biasa. Berlaku umum semua web, tanpa perubahan Swift/native (pengukuran pil v1.2.55 sudah terbukti dari log: `pillTop` angka beneran).
