@@ -1,3 +1,7 @@
+## [1.2.45] - 2026-12-09
+
+- Sembunyikan tab bar saat scroll kini benar-benar jalan di Reguler: di 1.2.42–1.2.44 modifier `.toolbar(.hidden, for: .tabBar)` menempel di TabView itu sendiri dan diabaikan sistem, sehingga tab bar Reguler tidak pernah sembunyi; sekarang modifier-nya menempel di tiap halaman tab (pola yang didokumentasikan), dengan nilai yang sama — sembunyi hanya di tab Browser saat scroll ke bawah, tab lain selalu tampil. Bening tidak berubah.
+
 ## [1.2.44] - 2026-12-09
 
 - Pil kecil ikut turun ke tepi bawah saat tab bar disembunyikan (khusus Bening + opsi sembunyikan-tab-bar nyala): sebelumnya tab bar meluncur turun tapi pil tetap di posisi semula karena inset layout tidak berubah; sekarang padding bawah chrome dikurangi sebesar tinggi layout chrome bawah yang terukur, jadi pil kecil duduk di tepi bawah seperti tanpa tab bar, dan begitu tab bar muncul lagi pil naik ke posisi semula di atas tab bar — dengan spring yang sama dengan pil menciut. Di Reguler tidak ada perubahan (tab bar sistem yang sembunyi sudah mengecilkan safe area, pil turun sendiri).

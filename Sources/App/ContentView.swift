@@ -267,23 +267,32 @@ struct ContentView: View {
                     AnyView(detailView(for: .downloads))
                         .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
                         .tag(AppTab.downloads)
+                        .toolbar(hideTabBar ? .hidden : .visible, for: .tabBar)
                     AnyView(detailView(for: .browser))
                         .tabItem { Label("Browser", systemImage: "globe") }
                         .tag(AppTab.browser)
+                        .toolbar(hideTabBar ? .hidden : .visible, for: .tabBar)
                     AnyView(detailView(for: .ai))
                         .tabItem { Label("AI", systemImage: "sparkles") }
                         .tag(AppTab.ai)
+                        .toolbar(hideTabBar ? .hidden : .visible, for: .tabBar)
                     AnyView(detailView(for: .files))
                         .tabItem { Label("My Files", systemImage: "folder") }
                         .tag(AppTab.files)
+                        .toolbar(hideTabBar ? .hidden : .visible, for: .tabBar)
                     AnyView(detailView(for: .tools))
                         .tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }
                         .tag(AppTab.tools)
+                        .toolbar(hideTabBar ? .hidden : .visible, for: .tabBar)
                 }
-                // v1.2.42: opsi sembunyikan tab bar saat scroll (hanya
-                // tab Browser) — pola yang sama dengan pil chrome yang
-                // menciut; sistem yang menganimasikan tab bar-nya.
-                .toolbar(hideTabBar ? .hidden : .visible, for: .tabBar)
+                // v1.2.42 + v1.2.45: opsi sembunyikan tab bar saat
+                // scroll (hanya tab Browser) — pola yang sama dengan
+                // pil chrome yang menciut. v1.2.45: modifier toolbar
+                // HARUS menempel di tiap halaman tab, bukan di TabView
+                // itu sendiri — yang menempel di TabView diabaikan
+                // sistem, makanya di Reguler tab bar tidak pernah
+                // sembunyi. Animasinya tetap lewat .animation di
+                // bawah (value: hideTabBar, subtree TabView).
                 .animation(.spring(response: 0.5, dampingFraction: 0.9), value: hideTabBar)
                 .safeAreaInset(edge: .bottom) { MiniPlayerView() }
             }
