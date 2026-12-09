@@ -37,6 +37,9 @@ enum NativeForensicsExport {
             case .idb: color = "#db2777"
             case .perf: color = "#ca8a04"
             case .drm: color = "#9333ea"
+            case .permission: color = "#059669"
+            case .console: color = "#dc2626"
+            case .storage: color = "#7c3aed"
             }
             return "<span style=\"display:inline-block;background:" + color + ";color:#fff;border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600\">" + esc(label) + "</span>"
         }
@@ -137,6 +140,9 @@ enum NativeForensicsExport {
             case .idb: kindName = "IDB"
             case .perf: kindName = "Waterfall"
             case .drm: kindName = "DRM"
+            case .permission: kindName = "Izin"
+            case .console: kindName = "Console"
+            case .storage: kindName = "Penyimpanan"
             }
             var oneLine = esc(e.url)
             if e.kind == .hmac { oneLine = esc(e.algo + " " + e.hash + " — " + String(e.message.prefix(120))) }
@@ -145,6 +151,7 @@ enum NativeForensicsExport {
             if e.kind == .eval || e.kind == .wasm || e.kind == .intercept { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .webrtc || e.kind == .sw || e.kind == .idb { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .drm { oneLine = esc(String(e.message.prefix(160))) }
+            if e.kind == .permission || e.kind == .console || e.kind == .storage { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .perf { oneLine = esc("Waterfall · " + String(e.perf?.resources.count ?? 0) + " resource") }
             if e.kind == .key { oneLine = esc(String(e.keyInfo.prefix(160))) }
             if e.kind == .hash { oneLine = esc(String(e.hex.prefix(80))) }
@@ -177,7 +184,9 @@ enum NativeForensicsExport {
             if !e.reqBody.isEmpty { more += "<b>Request body:</b> <code>" + esc(String(e.reqBody.prefix(1000))) + "</code><br>" }
             if !e.resBody.isEmpty { more += "<b>Response:</b> <code>" + esc(String(e.resBody.prefix(1000))) + "</code><br>" }
             if !e.stack.isEmpty { more += "<b>Pemanggil:</b><br><code>" + esc(e.stack) + "</code><br>" }
-            let detailCell = oneLine + (more.isEmpty ? "" : "<details><summary>Lihat detail</summary>" + more + "</details>")
+            var detailCell = oneLine + (more.isEmpty ? "" : "<details><summary>Lihat detail</summary>" + more + "</details>")
+            if e.flagged { detailCell = "⭐ " + detailCell }
+            if !e.note.isEmpty { detailCell += "<br><b>Catatan:</b> " + esc(e.note) }
             html += "<tr><td>" + tf.string(from: e.time) + "</td><td>" + badge(e.kind, kindName) + "</td><td>" + detailCell + "</td><td>" + (e.status > 0 ? String(e.status) : "—") + "</td></tr>"
         }
         html += "</table><p class=\"sub\">Dibuat oleh MJR Browser · Rekam Forensik v1.0.97</p></body></html>"
@@ -186,6 +195,7 @@ enum NativeForensicsExport {
         do {
             try FileManager.default.createDirectory(at: NativeForensicsStore.downloadsDirectory, withIntermediateDirectories: true)
             try Data(html.utf8).write(to: url)
+            ForensicCustodyLog.append(action: "export", host: host, session: "live", eventCount: events.count)
             return url
         } catch { return nil }
     }

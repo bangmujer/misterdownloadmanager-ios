@@ -626,10 +626,16 @@ enum NativeForensicsHook {
           if (glProto && glProto.getParameter && !glProto.getParameter.__mjrFHooked) {
             var origGetParameter = glProto.getParameter;
             glProto.getParameter = function(p) {
-              try { if (p === 37445 || p === 37446) trackApi('webgl.getParameter(UNMASKED_' + (p === 37445 ? 'VENDOR' : 'RENDERER') + ')'); } catch (e) {}
+              // v1.2.52 (R2-4): catat pname-nya saja, bukan nilai baliknya.
+              try { trackApi('webgl.getParameter(' + p + ')'); } catch (e) {}
               return origGetParameter.apply(this, arguments);
             };
             glProto.getParameter.__mjrFHooked = true;
+          }
+          if (glProto && glProto.readPixels && !glProto.readPixels.__mjrFHooked) {
+            var origReadPixels = glProto.readPixels;
+            glProto.readPixels = function() { trackApi('webgl.readPixels'); return origReadPixels.apply(this, arguments); };
+            glProto.readPixels.__mjrFHooked = true;
           }
           if (navigator.getBattery && !navigator.getBattery.__mjrFHooked) {
             var origBattery = navigator.getBattery.bind(navigator);
@@ -647,6 +653,23 @@ enum NativeForensicsHook {
               var origAnalyser = acProto.createAnalyser;
               acProto.createAnalyser = function() { trackApi('AudioContext.createAnalyser'); return origAnalyser.apply(this, arguments); };
               acProto.createAnalyser.__mjrFHooked = true;
+            }
+          } catch (e) {}
+          // v1.2.52 (R2-4): getter data AnalyserNode — panggilan saja,
+          // tanpa data audio apa pun.
+          try {
+            var anProto = window.AnalyserNode && window.AnalyserNode.prototype;
+            if (anProto) {
+              if (anProto.getByteFrequencyData && !anProto.getByteFrequencyData.__mjrFHooked) {
+                var origBFD = anProto.getByteFrequencyData;
+                anProto.getByteFrequencyData = function() { trackApi('AnalyserNode.getByteFrequencyData'); return origBFD.apply(this, arguments); };
+                anProto.getByteFrequencyData.__mjrFHooked = true;
+              }
+              if (anProto.getFloatFrequencyData && !anProto.getFloatFrequencyData.__mjrFHooked) {
+                var origFFD = anProto.getFloatFrequencyData;
+                anProto.getFloatFrequencyData = function() { trackApi('AnalyserNode.getFloatFrequencyData'); return origFFD.apply(this, arguments); };
+                anProto.getFloatFrequencyData.__mjrFHooked = true;
+              }
             }
           } catch (e) {}
         } catch (e) {}
@@ -1354,6 +1377,282 @@ enum NativeForensicsHook {
         } catch (e3) {}
       }
       window.__mjrForensicsPerfSnapshot = perfSnapshot;
+      // ---- Izin, error halaman, SPA/postMessage/form, storage, watchdog
+      // (v1.2.52): semua hook hanya MENCATAT panggilan + metadata.
+      // Nilai sensitif (isi clipboard, koordinat tepat, isi form, payload
+      // postMessage, nilai cookie/storage) TIDAK PERNAH dicatat.
+      function hookForensicExtras() {
+        if (window.__mjrFExtrasHooked) return;
+        window.__mjrFExtrasHooked = true;
+        try {
+          if (navigator.geolocation) {
+            var geo = navigator.geolocation;
+            if (geo.getCurrentPosition && !geo.getCurrentPosition.__mjrFHooked) {
+              var origGetPos = geo.getCurrentPosition.bind(geo);
+              geo.getCurrentPosition = function(ok, err, opts) {
+                if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'geolocation.getCurrentPosition dipanggil', stack: stackOf()});
+                function ok2(pos) {
+                  if (on()) {
+                    var lat = 0, lon = 0;
+                    try { lat = Math.round(pos.coords.latitude * 100) / 100; lon = Math.round(pos.coords.longitude * 100) / 100; } catch (e) {}
+                    post({kind: 'forensic', type: 'permission', url: location.href, message: 'geolocation.getCurrentPosition: diizinkan (koordinat dibulatkan: ' + lat + ', ' + lon + ')', stack: ''});
+                  }
+                  if (ok) ok(pos);
+                }
+                function err2(e) {
+                  if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'geolocation.getCurrentPosition: ditolak/gagal (' + (e && e.code) + ')', stack: ''});
+                  if (err) err(e);
+                }
+                return origGetPos(ok2, err2, opts);
+              };
+              geo.getCurrentPosition.__mjrFHooked = true;
+            }
+            if (geo.watchPosition && !geo.watchPosition.__mjrFHooked) {
+              var origWatch = geo.watchPosition.bind(geo);
+              geo.watchPosition = function(ok, err, opts) {
+                if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'geolocation.watchPosition dipanggil', stack: stackOf()});
+                return origWatch(function(pos) { if (ok) ok(pos); }, function(e) { if (err) err(e); }, opts);
+              };
+              geo.watchPosition.__mjrFHooked = true;
+            }
+          }
+          if (navigator.clipboard) {
+            var cb = navigator.clipboard;
+            ['read', 'readText', 'write', 'writeText'].forEach(function(fn) {
+              if (cb[fn] && !cb[fn].__mjrFHooked) {
+                var origCb = cb[fn].bind(cb);
+                cb[fn] = function() {
+                  if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'clipboard.' + fn + ' dipanggil (isi TIDAK dicatat)', stack: stackOf()});
+                  var p = origCb.apply(cb, arguments);
+                  if (p && p.then) {
+                    p.then(function() { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'clipboard.' + fn + ': berhasil (isi TIDAK dicatat)', stack: ''}); },
+                           function(e) { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'clipboard.' + fn + ': gagal (' + (e && e.name ? e.name : 'error') + ')', stack: ''}); });
+                  }
+                  return p;
+                };
+                cb[fn].__mjrFHooked = true;
+              }
+            });
+          }
+          if (navigator.mediaDevices) {
+            var md = navigator.mediaDevices;
+            ['getUserMedia', 'getDisplayMedia'].forEach(function(fn) {
+              if (md[fn] && !md[fn].__mjrFHooked) {
+                var origMd = md[fn].bind(md);
+                md[fn] = function(constraints) {
+                  var keys = '';
+                  try { keys = constraints ? Object.keys(constraints).join(',') : ''; } catch (e) { keys = ''; }
+                  if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'mediaDevices.' + fn + ' dipanggil (constraints: ' + keys + ')', stack: stackOf()});
+                  var p = origMd.apply(md, arguments);
+                  if (p && p.then) {
+                    p.then(function() { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'mediaDevices.' + fn + ': diizinkan', stack: ''}); },
+                           function(e) { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'mediaDevices.' + fn + ': ditolak (' + (e && e.name ? e.name : 'error') + ')', stack: ''}); });
+                  }
+                  return p;
+                };
+                md[fn].__mjrFHooked = true;
+              }
+            });
+          }
+          if (window.Notification && Notification.requestPermission && !Notification.requestPermission.__mjrFHooked) {
+            var origNP = Notification.requestPermission;
+            Notification.requestPermission = function() {
+              if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'Notification.requestPermission dipanggil', stack: stackOf()});
+              var p = origNP.apply(this, arguments);
+              if (p && p.then) { p.then(function(r) { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'Notification.requestPermission: ' + r, stack: ''}); }); }
+              return p;
+            };
+            Notification.requestPermission.__mjrFHooked = true;
+          }
+          if (!window.__mjrFErrHooked) {
+            window.__mjrFErrHooked = true;
+            var prevOnError = window.onerror;
+            window.onerror = function(msg, src, line, col, err) {
+              try {
+                if (on()) {
+                  var st = '';
+                  try { st = err && err.stack ? String(err.stack).slice(0, 1000) : ''; } catch (e) { st = ''; }
+                  post({kind: 'forensic', type: 'console', url: location.href, message: 'onerror: ' + String(msg).slice(0, 500) + ' @ ' + (src || '') + ':' + line + ':' + col, stack: st});
+                }
+              } catch (e2) {}
+              if (prevOnError) { try { return prevOnError.apply(this, arguments); } catch (e3) {} }
+              return false;
+            };
+            window.addEventListener('unhandledrejection', function(ev) {
+              try {
+                if (on()) {
+                  var reason = '';
+                  try { reason = ev.reason ? String(ev.reason.message || ev.reason).slice(0, 500) : ''; } catch (e) { reason = ''; }
+                  post({kind: 'forensic', type: 'console', url: location.href, message: 'unhandledrejection: ' + reason, stack: ''});
+                }
+              } catch (e2) {}
+            });
+            if (window.console && console.error && !console.error.__mjrFHooked) {
+              var origConsoleError = console.error.bind(console);
+              console.error = function() {
+                try {
+                  if (on()) {
+                    var parts = [];
+                    for (var i = 0; i < arguments.length && i < 4; i++) { try { parts.push(String(arguments[i]).slice(0, 300)); } catch (e) {} }
+                    post({kind: 'forensic', type: 'console', url: location.href, message: 'console.error: ' + parts.join(' '), stack: ''});
+                  }
+                } catch (e) {}
+                return origConsoleError.apply(console, arguments);
+              };
+              console.error.__mjrFHooked = true;
+            }
+          }
+          if (window.history) {
+            ['pushState', 'replaceState'].forEach(function(fn) {
+              var h = window.history;
+              if (h[fn] && !h[fn].__mjrFHooked) {
+                var origHist = h[fn].bind(h);
+                h[fn] = function(state, title, url) {
+                  var old = location.href, next = old;
+                  try { next = url ? new URL(url, location.href).href : old; } catch (e) {}
+                  if (on()) post({kind: 'forensic', type: 'dom', url: location.href, message: 'Navigasi SPA (' + fn + '): ' + old + ' -> ' + next, stack: ''});
+                  return origHist.apply(h, arguments);
+                };
+                h[fn].__mjrFHooked = true;
+              }
+            });
+            window.addEventListener('popstate', function() { if (on()) post({kind: 'forensic', type: 'dom', url: location.href, message: 'Navigasi SPA (popstate): ' + location.href, stack: ''}); });
+            window.addEventListener('hashchange', function() { if (on()) post({kind: 'forensic', type: 'dom', url: location.href, message: 'Navigasi SPA (hashchange): ' + location.href, stack: ''}); });
+          }
+          if (!window.__mjrFPostMsgHooked) {
+            window.__mjrFPostMsgHooked = true;
+            var origPM = window.postMessage.bind(window);
+            window.postMessage = function(data, targetOrigin) {
+              try {
+                if (on()) {
+                  var sz = 0, tp = typeof data;
+                  try { sz = (typeof data === 'string') ? data.length : ((data && data.byteLength) || 0); } catch (e) { sz = 0; }
+                  post({kind: 'forensic', type: 'dom', url: location.href, message: 'postMessage keluar -> origin ' + String(targetOrigin) + ' (tipe ' + tp + ', ' + sz + ' byte; payload TIDAK dicatat)', stack: ''});
+                }
+              } catch (e) {}
+              return origPM.apply(window, arguments);
+            };
+            window.addEventListener('message', function(ev) {
+              try {
+                if (on()) {
+                  var sz2 = 0, tp2 = typeof ev.data;
+                  try { sz2 = (typeof ev.data === 'string') ? ev.data.length : ((ev.data && ev.data.byteLength) || 0); } catch (e) { sz2 = 0; }
+                  post({kind: 'forensic', type: 'dom', url: location.href, message: 'postMessage masuk dari ' + String(ev.origin) + ' (tipe ' + tp2 + ', ' + sz2 + ' byte; payload TIDAK dicatat)', stack: ''});
+                }
+              } catch (e) {}
+            });
+          }
+          if (!window.__mjrFFormHooked) {
+            window.__mjrFFormHooked = true;
+            document.addEventListener('submit', function(ev) {
+              try {
+                if (!on()) return;
+                var f = ev.target;
+                var names = [];
+                try {
+                  var els = f.elements || [];
+                  for (var i = 0; i < els.length && names.length < 20; i++) { var nm = els[i].name; if (nm) names.push(nm); }
+                } catch (e) {}
+                var act = '';
+                try { act = f.action || ''; } catch (e) {}
+                post({kind: 'forensic', type: 'dom', url: location.href, message: 'Form submit: action=' + act + ' fields=' + names.join(',') + ' (nilai TIDAK dicatat)', stack: ''});
+              } catch (e) {}
+            }, true);
+          }
+          if (!window.__mjrFStorageHooked) {
+            window.__mjrFStorageHooked = true;
+            try {
+              var cookieDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie') || Object.getOwnPropertyDescriptor(document, 'cookie');
+              if (cookieDesc && cookieDesc.set && cookieDesc.configurable !== false) {
+                var origCookieSet = cookieDesc.set;
+                var cookieTarget = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie') ? Document.prototype : document;
+                Object.defineProperty(cookieTarget, 'cookie', {
+                  configurable: true,
+                  enumerable: cookieDesc.enumerable !== false,
+                  get: cookieDesc.get,
+                  set: function(v) {
+                    try {
+                      if (on()) {
+                        var s = String(v);
+                        var name = s.split('=')[0].trim();
+                        var attrs = [];
+                        var parts = s.split(';');
+                        for (var i = 1; i < parts.length; i++) { var a = parts[i].trim().split('=')[0].trim(); if (a) attrs.push(a); }
+                        post({kind: 'forensic', type: 'storage', url: location.href, message: 'Cookie ditulis: ' + name + ' attrs=' + attrs.join(',') + ' (nilai TIDAK dicatat)', stack: ''});
+                      }
+                    } catch (e) {}
+                    return origCookieSet.call(this, v);
+                  }
+                });
+              }
+            } catch (e) {}
+            try {
+              var storageProto = window.Storage && Storage.prototype;
+              if (storageProto) {
+                if (storageProto.setItem && !storageProto.setItem.__mjrFHooked) {
+                  var origSetItem = storageProto.setItem;
+                  storageProto.setItem = function(k, v) {
+                    try {
+                      if (on()) {
+                        var which = 'storage';
+                        try { which = (this === window.localStorage) ? 'localStorage' : (this === window.sessionStorage) ? 'sessionStorage' : 'storage'; } catch (e) {}
+                        post({kind: 'forensic', type: 'storage', url: location.href, message: which + '.setItem key=' + String(k) + ' valueLen=' + String(v).length + ' (nilai TIDAK dicatat)', stack: ''});
+                      }
+                    } catch (e) {}
+                    return origSetItem.apply(this, arguments);
+                  };
+                  storageProto.setItem.__mjrFHooked = true;
+                }
+                if (storageProto.removeItem && !storageProto.removeItem.__mjrFHooked) {
+                  var origRemoveItem = storageProto.removeItem;
+                  storageProto.removeItem = function(k) {
+                    try { if (on()) post({kind: 'forensic', type: 'storage', url: location.href, message: 'storage.removeItem key=' + String(k), stack: ''}); } catch (e) {}
+                    return origRemoveItem.apply(this, arguments);
+                  };
+                  storageProto.removeItem.__mjrFHooked = true;
+                }
+                if (storageProto.clear && !storageProto.clear.__mjrFHooked) {
+                  var origClear = storageProto.clear;
+                  storageProto.clear = function() {
+                    try {
+                      if (on()) {
+                        var n = 0;
+                        try { n = this.length || 0; } catch (e) {}
+                        post({kind: 'forensic', type: 'storage', url: location.href, message: 'storage.clear (' + n + ' kunci dihapus; nilai TIDAK dicatat)', stack: ''});
+                      }
+                    } catch (e) {}
+                    return origClear.apply(this, arguments);
+                  };
+                  storageProto.clear.__mjrFHooked = true;
+                }
+              }
+            } catch (e) {}
+          }
+          if (!window.__mjrFWatchdog) {
+            window.__mjrFWatchdog = true;
+            var wrappedFetch = window.fetch;
+            var wrappedOpen = XMLHttpRequest.prototype.open;
+            try { if (wrappedFetch) wrappedFetch.__mjrFHooked = true; } catch (e) {}
+            try { if (wrappedOpen) wrappedOpen.__mjrFHooked = true; } catch (e) {}
+            setInterval(function() {
+              try {
+                if (!on()) return;
+                var fBad = false, oBad = false;
+                try { fBad = (window.fetch !== wrappedFetch) && !window.fetch.__mjrFHooked; } catch (e) { fBad = false; }
+                try { oBad = (XMLHttpRequest.prototype.open !== wrappedOpen) && !XMLHttpRequest.prototype.open.__mjrFHooked; } catch (e) { oBad = false; }
+                if (fBad || oBad) {
+                  var now = Date.now();
+                  if (now - (window.__mjrFWatchLast || 0) < 5000) return;
+                  window.__mjrFWatchLast = now;
+                  if (fBad) { try { window.fetch = wrappedFetch; } catch (e) {} }
+                  if (oBad) { try { XMLHttpRequest.prototype.open = wrappedOpen; } catch (e) {} }
+                  post({kind: 'forensic', type: 'dom', url: location.href, message: 'Hook dilepas halaman, dipasang ulang (fetch/XHR)', stack: ''});
+                }
+              } catch (e) {}
+            }, 5000);
+          }
+        } catch (e) {}
+      }
       window.__mjrForensicsHookEval = hookEvalWasm;
       window.__mjrForensicsUnhookEval = unhookEvalWasm;
       window.__mjrForensicsHookRTC = hookWebRTC;
@@ -1364,6 +1663,7 @@ enum NativeForensicsHook {
       hookTracking();
       hookBeaconSSE();
       hookEME();
+      hookForensicExtras();
     })();
     ;(function() {
       try {

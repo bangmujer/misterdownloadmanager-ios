@@ -1,6 +1,7 @@
 import AppKit
 import CefSwiftUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Panel Rekam Forensik native (port ringkas ForensicsView iOS):
 // pilih host, mulai/berhenti rekam, filter + cari, daftar event,
@@ -27,6 +28,19 @@ struct NativeForensicsView: View {
     @State private var showingClearHost = false
     @State private var exportMessage: String?
     @State private var lastExportURL: URL?
+    /// v1.2.52: mode Daftar/Linimasa (item 6), filter lanjutan + cakupan
+    /// pencarian lintas-host (R2-7), dan sheet fitur baru.
+    @State private var viewMode = "Daftar"
+    @State private var statusClass = "Semua"
+    @State private var methodFilter = "Semua"
+    @State private var minDurationMs = 0
+    @State private var searchScope = "Host ini"
+    @State private var showingSessions = false
+    @State private var showingAutoRecord = false
+    @State private var showingCustody = false
+    @State private var showingCompareEvents = false
+    @State private var showingAISummary = false
+    @State private var showingHARImport = false
 
     private var selectedPage: CefPage? { tabManager.selectedTab?.page }
 
@@ -46,41 +60,75 @@ struct NativeForensicsView: View {
 
     private var hostEvents: [ForensicEvent] { store.events[activeHost] ?? [] }
 
-    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept", "WebRTC", "SW/Cache", "IndexedDB", "Waterfall", "DRM"] }
+    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept", "WebRTC", "SW/Cache", "IndexedDB", "Waterfall", "DRM", "GraphQL", "Izin", "Console", "Penyimpanan", "Ditandai"] }
+
+    private var methodsInEvents: [String] {
+        ["Semua"] + Array(Set(searchBase.map { $0.method.uppercased() }.filter { !$0.isEmpty })).sorted()
+    }
+
+    /// Dasar pencarian: host aktif saja, atau semua host (R2-7).
+    private var searchBase: [ForensicEvent] {
+        if searchScope == "Semua host" {
+            return store.events.values.flatMap { $0 }.sorted { $0.time < $1.time }
+        }
+        return hostEvents
+    }
 
     private var filtered: [ForensicEvent] {
         var list: [ForensicEvent]
-        switch filter {
-        case "Request": list = hostEvents.filter { $0.kind == .request }
-        case "Token": list = hostEvents.filter { !$0.tokens.isEmpty }
-        case "HMAC": list = hostEvents.filter { $0.kind == .hmac }
-        case "Media": list = hostEvents.filter { $0.isMedia || $0.m3u8 != nil }
-        case "WebSocket": list = hostEvents.filter { $0.kind == .ws }
-        case "EventSource": list = hostEvents.filter { $0.kind == .sse }
-        case "DOM": list = hostEvents.filter { $0.kind == .dom }
-        case "Pelacak": list = hostEvents.filter { $0.kind == .track }
-        case "Cookie": list = hostEvents.filter { e in
-            e.kind == .request && (e.resHeaders.keys.contains { $0.lowercased() == "set-cookie" } || e.reqHeaders.keys.contains { $0.lowercased() == "cookie" })
-        }
-        case "Kunci": list = hostEvents.filter { $0.kind == .key || $0.kind == .hash }
-        case "Eval": list = hostEvents.filter { $0.kind == .eval }
-        case "WASM": list = hostEvents.filter { $0.kind == .wasm }
-        case "Intercept": list = hostEvents.filter { $0.kind == .intercept }
-        case "WebRTC": list = hostEvents.filter { $0.kind == .webrtc }
-        case "SW/Cache": list = hostEvents.filter { $0.kind == .sw }
-        case "IndexedDB": list = hostEvents.filter { $0.kind == .idb }
-        case "Waterfall": list = hostEvents.filter { $0.kind == .perf }
-        case "DRM": list = hostEvents.filter { $0.kind == .drm }
-        default: list = hostEvents
+        if viewMode == "Linimasa" {
+            list = searchBase
+        } else {
+            switch filter {
+            case "Request": list = searchBase.filter { $0.kind == .request }
+            case "Token": list = searchBase.filter { !$0.tokens.isEmpty }
+            case "HMAC": list = searchBase.filter { $0.kind == .hmac }
+            case "Media": list = searchBase.filter { $0.isMedia || $0.m3u8 != nil }
+            case "WebSocket": list = searchBase.filter { $0.kind == .ws }
+            case "EventSource": list = searchBase.filter { $0.kind == .sse }
+            case "DOM": list = searchBase.filter { $0.kind == .dom }
+            case "Pelacak": list = searchBase.filter { $0.kind == .track }
+            case "Cookie": list = searchBase.filter { e in
+                e.kind == .request && (e.resHeaders.keys.contains { $0.lowercased() == "set-cookie" } || e.reqHeaders.keys.contains { $0.lowercased() == "cookie" })
+            }
+            case "Kunci": list = searchBase.filter { $0.kind == .key || $0.kind == .hash }
+            case "Eval": list = searchBase.filter { $0.kind == .eval }
+            case "WASM": list = searchBase.filter { $0.kind == .wasm }
+            case "Intercept": list = searchBase.filter { $0.kind == .intercept }
+            case "WebRTC": list = searchBase.filter { $0.kind == .webrtc }
+            case "SW/Cache": list = searchBase.filter { $0.kind == .sw }
+            case "IndexedDB": list = searchBase.filter { $0.kind == .idb }
+            case "Waterfall": list = searchBase.filter { $0.kind == .perf }
+            case "DRM": list = searchBase.filter { $0.kind == .drm }
+            case "GraphQL": list = searchBase.filter { $0.isGraphQL }
+            case "Izin": list = searchBase.filter { $0.kind == .permission }
+            case "Console": list = searchBase.filter { $0.kind == .console }
+            case "Penyimpanan": list = searchBase.filter { $0.kind == .storage }
+            case "Ditandai": list = searchBase.filter { $0.flagged }
+            default: list = searchBase
+            }
         }
         let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return list }
-        return list.filter { e in
-            e.url.lowercased().contains(q) || e.method.lowercased().contains(q) || e.message.lowercased().contains(q)
-            || e.hex.lowercased().contains(q) || e.keyInfo.lowercased().contains(q) || e.stack.lowercased().contains(q)
-            || e.reqBody.lowercased().contains(q) || e.resBody.lowercased().contains(q)
-            || e.tokens.contains { $0.value.lowercased().contains(q) || $0.name.lowercased().contains(q) }
+        if !q.isEmpty {
+            list = list.filter { e in
+                e.url.lowercased().contains(q) || e.method.lowercased().contains(q) || e.message.lowercased().contains(q)
+                || e.hex.lowercased().contains(q) || e.keyInfo.lowercased().contains(q) || e.stack.lowercased().contains(q)
+                || e.reqBody.lowercased().contains(q) || e.resBody.lowercased().contains(q)
+                || e.direction.lowercased().contains(q)
+                || e.tokens.contains { $0.value.lowercased().contains(q) || $0.name.lowercased().contains(q) }
+            }
         }
+        if statusClass != "Semua", let cls = Int(statusClass.prefix(1)) {
+            list = list.filter { $0.status / 100 == cls }
+        }
+        if methodFilter != "Semua" {
+            list = list.filter { $0.method.uppercased() == methodFilter }
+        }
+        if minDurationMs > 0 {
+            list = list.filter { $0.durationMs >= minDurationMs }
+        }
+        if viewMode == "Linimasa" { list.sort { $0.time < $1.time } }
+        return list
     }
 
     /// Diagnosis "kenapa video nggak jalan" dari event host aktif.
@@ -112,6 +160,13 @@ struct NativeForensicsView: View {
                         }
                     }
                     .buttonStyle(.borderedProminent)
+                    if store.recording {
+                        Button(store.paused ? "Lanjut" : "Jeda") {
+                            if store.paused { store.resumeRecording(page: selectedPage) } else { store.pauseRecording(page: selectedPage) }
+                        }
+                        Text(store.paused ? "Jeda" : "Merekam…")
+                            .font(.caption).foregroundStyle(store.paused ? .orange : .red)
+                    }
                     Toggle("DRM saja", isOn: $store.drmOnly)
                     Button("Hapus") { showingClearHost = true }
                         .help("Hapus rekaman situs ini")
@@ -131,6 +186,12 @@ struct NativeForensicsView: View {
                     Button("Statistik") { showingStats = true }
                     Button("Intercept") { showingIntercept = true }
                     Button("Pindai") { showingScans = true }
+                    Button("Sesi") { showingSessions = true }
+                    Button("Rule rekam-otomatis") { showingAutoRecord = true }
+                    Button("Bandingkan event") { showingCompareEvents = true }
+                    Button("Impor HAR") { showingHARImport = true }
+                    Button("Ringkasan AI") { showingAISummary = true }
+                    Button("Custody") { showingCustody = true }
                     Button("Simpan baseline") { store.saveForensicBaseline(host: activeHost) }
                     Button("Bandingkan baseline") { compareBaseline() }
                     Spacer()
@@ -172,18 +233,58 @@ struct NativeForensicsView: View {
                     Divider()
                 }
                 // Filter + cari.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(filters, id: \.self) { f in
-                            Button(f) { filter = f }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(filter == f ? Color.accentColor.opacity(0.2) : Color(nsColor: .controlBackgroundColor))
-                                .clipShape(Capsule())
-                                .font(.caption)
-                        }
+                HStack(spacing: 8) {
+                    Picker("Tampilan", selection: $viewMode) {
+                        Text("Daftar").tag("Daftar")
+                        Text("Linimasa").tag("Linimasa")
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 200)
+                    Picker("Cakupan", selection: $searchScope) {
+                        Text("Host ini").tag("Host ini")
+                        Text("Semua host").tag("Semua host")
+                    }
+                    .pickerStyle(.menu)
+                    Picker("Status", selection: $statusClass) {
+                        ForEach(["Semua", "2xx", "3xx", "4xx", "5xx"], id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Picker("Method", selection: $methodFilter) {
+                        ForEach(methodsInEvents, id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Picker("Durasi", selection: $minDurationMs) {
+                        Text("Semua durasi").tag(0)
+                        Text("≥ 100 ms").tag(100)
+                        Text("≥ 500 ms").tag(500)
+                        Text("≥ 1 dtk").tag(1000)
+                    }
+                    .pickerStyle(.menu)
+                    Spacer()
+                    if let dropped = store.droppedCount[activeHost], dropped > 0 {
+                        Text("\(dropped) event lama terbuang (batas \(NativeForensicsStore.forensicEventCap)).")
+                            .font(.caption2).foregroundStyle(.orange)
+                    }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                if viewMode == "Daftar" {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(filters, id: \.self) { f in
+                                Button(f) { filter = f }
+                                    .buttonStyle(.plain)
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(filter == f ? Color.accentColor.opacity(0.2) : Color(nsColor: .controlBackgroundColor))
+                                    .clipShape(Capsule())
+                                    .font(.caption)
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                    }
+                } else {
+                    Text("Linimasa: semua jenis event digabung urut waktu; filter jenis tidak dipakai, pencarian + filter lanjutan tetap berlaku.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .padding(.horizontal, 8).padding(.bottom, 4)
                 }
                 TextField("Cari URL, method, token, stack…", text: $search)
                     .textFieldStyle(.roundedBorder)
@@ -224,7 +325,9 @@ struct NativeForensicsView: View {
             }
             .navigationTitle("Rekam Forensik — \(activeHost)")
             .sheet(item: $detailEvent) { event in
-                NativeForensicDetailView(event: event, hostEvents: hostEvents, host: activeHost)
+                NativeForensicDetailView(event: event, hostEvents: hostEvents, host: activeHost, onAnnotate: { id, flagged, note in
+                    store.annotateEvent(id: id, host: activeHost, flagged: flagged, note: note)
+                })
             }
             .sheet(item: $breakpointEvent) { event in
                 NativeBreakpointSheet(event: event, store: store, page: selectedPage)
@@ -241,6 +344,27 @@ struct NativeForensicsView: View {
             .sheet(isPresented: $showingDiff) {
                 if let diff {
                     NativeForensicDiffView(diff: diff)
+                }
+            }
+            .sheet(isPresented: $showingSessions) {
+                NativeForensicSessionsView(store: store, host: activeHost)
+            }
+            .sheet(isPresented: $showingAutoRecord) {
+                NativeAutoRecordRulesView(store: store)
+            }
+            .sheet(isPresented: $showingCustody) {
+                NativeCustodyLogView()
+            }
+            .sheet(isPresented: $showingCompareEvents) {
+                NativeCompareEventsView(events: hostEvents, host: activeHost)
+            }
+            .sheet(isPresented: $showingAISummary) {
+                NativeForensicAISummaryView(host: activeHost, events: hostEvents)
+            }
+            .fileImporter(isPresented: $showingHARImport, allowedContentTypes: [UTType(filenameExtension: "har") ?? .json, .json], allowsMultipleSelection: false) { result in
+                if case let .success(urls) = result, let url = urls.first {
+                    let name = "Impor " + url.deletingPathExtension().lastPathComponent
+                    if let data = try? Data(contentsOf: url) { store.importHARSession(data: data, name: name) }
                 }
             }
             .alert("Hapus rekaman situs ini?", isPresented: $showingClearHost) {
@@ -301,7 +425,7 @@ struct NativeForensicsView: View {
 
 // MARK: - Baris event
 
-private struct NativeForensicRowView: View {
+struct NativeForensicRowView: View {
     var event: ForensicEvent
 
     var body: some View {
@@ -346,6 +470,9 @@ private struct NativeForensicRowView: View {
         case .webrtc: return .mint
         case .sw, .idb: return .green
         case .perf: return .yellow
+        case .permission: return .mint
+        case .console: return .red
+        case .storage: return .gray
         }
     }
 }
@@ -366,18 +493,22 @@ extension NativeForensicsView {
 
 // MARK: - Detail event
 
-private struct NativeForensicDetailView: View {
+struct NativeForensicDetailView: View {
     var event: ForensicEvent
     var hostEvents: [ForensicEvent]
     var host: String
+    var onAnnotate: ((UUID, Bool, String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var showingReplay = false
     @State private var copiedNote: String?
+    @State private var flaggedState = false
+    @State private var noteState = ""
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    flagSection
                     summarySection
                     if event.kind == .drm { drmSection }
                     if !event.tokens.isEmpty { tokensSection }
@@ -396,6 +527,10 @@ private struct NativeForensicDetailView: View {
                     if let perf = event.perf { perfSection(perf) }
                     if let m3u8 = event.m3u8 { m3u8Section(m3u8) }
                     endpointsSection
+                    graphqlSection
+                    extraKindSection
+                    jsonSection
+                    jwtSection
                     actionsSection
                 }
                 .padding()
@@ -410,6 +545,90 @@ private struct NativeForensicDetailView: View {
             .sheet(isPresented: $showingReplay) { NativeReplayView(event: event) }
         }
         .frame(minWidth: 720, minHeight: 600)
+    }
+
+    private var flagSection: some View {
+        detailSection(title: "Tandai & catatan") {
+            VStack(alignment: .leading, spacing: 6) {
+                if event.flagged { Text("Event ini ditandai ⭐").font(.caption).foregroundStyle(.orange) }
+                if onAnnotate != nil {
+                    Toggle("Ditandai", isOn: $flaggedState)
+                        .font(.caption)
+                        .onChange(of: flaggedState) { _ in onAnnotate?(event.id, flaggedState, noteState) }
+                    TextField("Catatan untuk event ini…", text: $noteState)
+                        .font(.caption)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { onAnnotate?(event.id, flaggedState, noteState) }
+                    Button("Simpan catatan") { onAnnotate?(event.id, flaggedState, noteState) }
+                        .font(.caption)
+                }
+                if !event.note.isEmpty { Text("Catatan: " + event.note).font(.caption2).foregroundStyle(.secondary) }
+            }
+        }
+        .onAppear { flaggedState = event.flagged; noteState = event.note }
+    }
+
+    private var graphqlSection: some View {
+        Group {
+            if event.isGraphQL {
+                detailSection(title: "GraphQL") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Operasi: " + (event.gqlOperation.isEmpty ? "?" : event.gqlOperation)).font(.caption)
+                        let keys = graphqlVariableKeys(event.reqBody)
+                        if !keys.isEmpty { Text("Kunci variables (bukan nilainya): " + keys.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func graphqlVariableKeys(_ body: String) -> [String] {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let vars = obj["variables"] as? [String: Any] else { return [] }
+        return vars.keys.sorted()
+    }
+
+    private var extraKindSection: some View {
+        Group {
+            if event.kind == .permission || event.kind == .console || event.kind == .storage {
+                detailSection(title: event.kind == .permission ? "Izin" : event.kind == .console ? "Error halaman" : "Penyimpanan") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !event.message.isEmpty { Text(event.message).font(.caption).textSelection(.enabled) }
+                        if !event.stack.isEmpty { Text(event.stack).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var jsonBody: (label: String, value: Any)? {
+        for (label, text) in [("Response", event.resBody), ("Request", event.reqBody)] {
+            guard text.count < 200_000, !text.isEmpty, let data = text.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) else { continue }
+            return (label, obj)
+        }
+        return nil
+    }
+
+    private var jsonSection: some View {
+        Group {
+            if let jb = jsonBody {
+                detailSection(title: "Pohon JSON (" + jb.label + ")") {
+                    NativeJSONTreeView(value: jb.value, label: "root")
+                }
+            }
+        }
+    }
+
+    private var jwtSection: some View {
+        Group {
+            if let jwt = NativeForensics.firstFullJWT(in: event), let payload = NativeForensics.decodeJWTPayload(jwt) {
+                detailSection(title: "Payload JWT (lengkap, klaim sensitif disamarkan)") {
+                    Text(payload).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                }
+            }
+        }
     }
 
     // MARK: - Bagian-bagian
@@ -770,6 +989,11 @@ private struct NativeForensicStatsView: View {
     private var largest: [ForensicEvent] {
         events.filter { !$0.resBody.isEmpty }.sorted { $0.resBody.count > $1.resBody.count }
     }
+    private var repeated: [(String, Int)] {
+        let reqs = events.filter { $0.kind == .request }
+        let grouped = Dictionary(grouping: reqs, by: { $0.method.uppercased() + " " + $0.url })
+        return grouped.map { ($0.key, $0.value.count) }.filter { $0.1 >= 3 }.sorted { $0.1 > $1.1 }
+    }
 
     var body: some View {
         NavigationStack {
@@ -814,6 +1038,17 @@ private struct NativeForensicStatsView: View {
                         }
                     }
                 }
+                if !repeated.isEmpty {
+                    Section("Request identik berulang (≥3x)") {
+                        ForEach(repeated, id: \.0) { ep, c in
+                            HStack {
+                                Text(ep).font(.caption2).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Text("\(c)x").font(.caption2).bold()
+                            }
+                        }
+                    }
+                }
             }
             .navigationTitle("Statistik Rekaman")
             .toolbar { ToolbarItem(placement: .primaryAction) { Button("Selesai") { dismiss() } } }
@@ -832,7 +1067,7 @@ private struct NativeForensicStatsView: View {
 
 // MARK: - Bandingkan baseline (port ForensicDiffView iOS)
 
-private struct NativeForensicDiffView: View {
+struct NativeForensicDiffView: View {
     var diff: ForensicDiff
     @Environment(\.dismiss) private var dismiss
 
@@ -851,6 +1086,10 @@ private struct NativeForensicDiffView: View {
                         diffSection(title: "Token baru", items: diff.tokensAdded, color: .green)
                         diffSection(title: "Cookie baru", items: diff.cookiesAdded, color: .green)
                         diffSection(title: "HMAC baru", items: diff.hmacAdded, color: .green)
+                        diffSection(title: "Header baru", items: diff.headersAdded, color: .green)
+                        diffSection(title: "Header hilang", items: diff.headersRemoved, color: .red)
+                        diffSection(title: "Header berubah nilainya (nama saja)", items: diff.headersChanged, color: .orange)
+                        diffSection(title: "Body berubah (hash berbeda)", items: diff.bodiesChanged, color: .orange)
                     }
                 }
             }

@@ -1430,6 +1430,12 @@ final class BrowserSession: ObservableObject {
     @Published var inspectedElement: DevElementInfo?
     @Published var isInspecting: Bool = false
     @Published var forensicRecording: Bool = false
+    /// v1.2.52: jeda rekaman (R2-9), penghitung event terbuang karena cap,
+    /// rule rekam-otomatis per host (item 9), sesi bernama (item 10).
+    @Published var forensicPaused: Bool = false
+    @Published var forensicDroppedCount: [String: Int] = [:]
+    @Published var autoRecordRules: [AutoRecordRule] = []
+    @Published var forensicSessions: [String: [ForensicSession]] = [:]
     /// Mode "rekam DRM saja" (item 36) — hanya event DRM + request yang
     /// berhubungan dengan DRM yang disimpan; hemat memori di sesi panjang.
     @Published var forensicDRMOnly: Bool = UserDefaults.standard.bool(forKey: "mjr-forensic-drm-only") {
@@ -3427,7 +3433,15 @@ final class BrowserSession: ObservableObject {
     var cs = window.getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
     if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') return false;
-    if (el.scrollHeight <= el.clientHeight + 50) return false;
+    // v1.2.52: daftar panel YouTube di-virtualisasi — halaman hanya
+    // me-render item sebanyak muat kotaknya, jadi scrollHeight ==
+    // clientHeight sampai kotaknya dibesarkan (bukti perangkat 00:20 WIT:
+    // wrapper 246/246, Safari 2850/306). Benih panel boleh masuk asal
+    // isinya mengisi penuh kotak (bukan kotak kosong); overflow muncul
+    // setelah span. Leluhur tetap lewat gerbang ketat.
+    var isPanelSeedLoose = (el.tagName === 'YTM-ENGAGEMENT-PANEL') || (typeof el.className === 'string' && (' ' + el.className + ' ').indexOf(' engagement-panel-content-wrapper ') !== -1);
+    if (!isPanelSeedLoose && el.scrollHeight <= el.clientHeight + 50) return false;
+    if (isPanelSeedLoose && el.scrollHeight < el.clientHeight - 2) return false;
     var vh = window.innerHeight;
     var r = cssRect(el, z);
     if (r.height < vh * 0.35 || r.width < 40) return false;
@@ -3442,7 +3456,13 @@ final class BrowserSession: ObservableObject {
     var cs = window.getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
     if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') return false;
-    if (el.scrollHeight <= el.clientHeight + 50) return false;
+    // v1.2.52: aturan longgar yang sama seperti gerbang masuk — daftar
+    // virtualisasi belum punya overflow di pass pertama setelah span;
+    // panel yang sudah direntangkan tidak boleh dicabut sebelum halaman
+    // selesai me-render ulang daftarnya.
+    var isPanelSeedStill = (el.tagName === 'YTM-ENGAGEMENT-PANEL') || (typeof el.className === 'string' && (' ' + el.className + ' ').indexOf(' engagement-panel-content-wrapper ') !== -1);
+    if (!isPanelSeedStill && el.scrollHeight <= el.clientHeight + 50) return false;
+    if (isPanelSeedStill && el.scrollHeight < el.clientHeight - 2) return false;
     if (isPanelDialog(el)) return false;
     return true;
   }
@@ -4072,6 +4092,16 @@ final class BrowserSession: ObservableObject {
   // No dead-space subtraction: sheet content reaches the bottom
   // edge by design, so the full chrome height applies.
   function liftSheet(el, px, z) {
+    // v1.2.52: kotak panel yang sudah direntangkan penuh (PANEL_SPAN)
+    // tidak boleh diangkat/digeser lagi oleh jalur sheet — penulisan
+    // bottom/transform lift tiap pass akan memendekkan atau menggeser
+    // panel yang baru di-span (bukti perangkat: bottom:158px menahan
+    // panel di 635 padahal span menuntut sampai pil).
+    if (el.hasAttribute && el.hasAttribute(PANEL_SPAN)) {
+      if (el.hasAttribute(ORIG_BOTTOM)) el.style.bottom = el.getAttribute(ORIG_BOTTOM) || '';
+      if (el.hasAttribute(ORIG_TRANSFORM)) el.style.transform = el.getAttribute(ORIG_TRANSFORM) || '';
+      return 0;
+    }
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
     // Sheets carry a dead tail below their lowest content: the
@@ -7296,9 +7326,8 @@ struct BrowserView: View {
     @State private var showingReadingList = false
     @State private var showingMenuSheet = false
     @State private var showingSettingsSheet = false
-    @State private var menuPage = 0
 
-    // MARK: - Via-style bottom-sheet menu (icon grid, swipeable pages)
+    // MARK: - Via-style bottom-sheet menu (icon grid, 3 kolom, scroll ke bawah)
 
     private struct MenuGridItem: Identifiable {
         let id = UUID()
@@ -7800,23 +7829,18 @@ struct BrowserView: View {
         }
     }
 
+    /// Menu grid 3 kolom yang mengalir ke bawah (v1.2.52): semua grup
+    /// dalam satu daftar vertikal yang bisa di-scroll — tidak ada lagi
+    /// halaman 5 kolom x 2 baris dengan titik-titik halaman.
     private var menuSheet: some View {
         VStack(spacing: 0) {
-            TabView(selection: $menuPage) {
-                ForEach(menuPages.indices, id: \.self) { pageIndex in
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 18) {
-                        ForEach(menuPages[pageIndex]) { item in menuGridCell(item) }
-                    }
-                    .padding(.horizontal, 10)
-                    // Pin the grid to the top of the page so the paging dots
-                    // get their own band below it instead of sitting on the
-                    // second row's labels.
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .tag(pageIndex)
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 18) {
+                    ForEach(menuGroups.flatMap { $0 }) { item in menuGridCell(item) }
                 }
+                .padding(.horizontal, 10)
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
-            .frame(height: 184)
+            .frame(maxHeight: 340)
             Button { showingMenuSheet = false } label: {
                 Image(systemName: "chevron.down")
                     .font(.body.weight(.semibold))
@@ -7826,7 +7850,6 @@ struct BrowserView: View {
             .padding(.bottom, 6)
         }
         .padding(.top, 14)
-        .onAppear { menuPage = 0 }
     }
 
     private func menuGridCell(_ item: MenuGridItem) -> some View {
@@ -7856,23 +7879,8 @@ struct BrowserView: View {
         .opacity(item.isEnabled ? 1 : 0.4)
     }
 
-    /// Pages grouped by function: general (Via's first page), page tools,
-    /// navigation & tabs, and per-site controls. Each group fills its own
-    /// page; a trailing page with fewer than 4 cells borrows cells from
-    /// the previous page so no page looks empty.
-    private var menuPages: [[MenuGridItem]] {
-        var pages: [[MenuGridItem]] = []
-        for group in menuGroups where !group.isEmpty {
-            pages.append(contentsOf: stride(from: 0, to: group.count, by: 10).map { Array(group[$0..<min($0 + 10, group.count)]) })
-        }
-        while pages.count > 1, let lastCount = pages.last?.count, lastCount < 4,
-              pages[pages.count - 2].count > 4 {
-            let moved = pages[pages.count - 2].removeLast()
-            pages[pages.count - 1].insert(moved, at: 0)
-        }
-        return pages
-    }
-
+    /// Grup menu berdasarkan fungsi (Via-style). Ditampilkan sebagai satu
+    /// grid 3 kolom yang mengalir ke bawah — urutan grup dipertahankan.
     private var menuGroups: [[MenuGridItem]] {
         let tab = session.selectedTab
         let isStart = tab?.showsStartPage == true
@@ -7897,7 +7905,6 @@ struct BrowserView: View {
             },
             MenuGridItem(label: "Tambah favorit", systemImage: "star", isEnabled: !isStart) { addCurrentToBookmarks() },
             MenuGridItem(label: "Mode Desktop", systemImage: "desktopcomputer", isActive: isDesktopUA) { toggleDesktopUA() },
-            MenuGridItem(label: "Alat", systemImage: "briefcase", keepsSheetOpen: true) { menuPage = 1 },
             MenuGridItem(label: "Pengaturan", systemImage: "gearshape") { showingSettingsSheet = true },
         ]
 
@@ -8421,7 +8428,15 @@ struct BrowserView: View {
         // v1.2.42: teruskan sinyal pil-menciut ke store untuk opsi
         // sembunyikan tab bar saat scroll (ContentView membaca flag
         // ini; hanya berpengaruh saat opsinya nyala + tab Browser).
-        .onChange(of: session.chromeCollapsed) { store.tabBarHiddenByScroll = $0 }
+        .onChange(of: session.chromeCollapsed) {
+            store.tabBarHiddenByScroll = $0
+            // v1.2.52: pil menciut/mengembang mengubah tinggi chrome —
+            // ukur ulang + dorong geometri segar ke halaman supaya tab
+            // bar web ikut turun ke atas pil kecil saat scroll down,
+            // dan kembali ke atas pil besar saat normal. Berlaku umum
+            // untuk semua web yang punya tab bar/navbar/floating bar.
+            refreshChromeOverlap(force: true)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .mjrToggleSidebar)) { _ in
             withAnimation(.easeInOut(duration: 0.25)) { macSidebarVisible.toggle() }
         }
@@ -8903,7 +8918,15 @@ struct BrowserView: View {
     /// bar sits at its natural bottom, just above the pill, the way
     /// Chrome shows it. Until both frames are measured, the scroll inset
     /// stays the pushed value.
-    private func refreshChromeOverlap() {
+    /// v1.2.52: `force` dipakai saat status pil berubah (menciut/
+    /// mengembang karena scroll) — dorongan harus sampai ke halaman
+    /// walau bingkai terukur tampak sama (dedupe 0,5pt), supaya setter
+    /// __mjrSetChromeBottom di halaman menjatuhkan scroll-hold dan
+    /// pass lift berikutnya memakai tinggi pil yang sedang berlaku.
+    /// Tanpa ini, tab bar web tidak ikut turun ke atas pil kecil saat
+    /// scroll dan tidak kembali ke atas pil besar saat normal: halaman
+    /// hanya memakai nilai default/terakhir (probe perangkat: pillTop=0).
+    private func refreshChromeOverlap(force: Bool = false) {
         guard webViewFrame.height > 0, navBarFrame.height > 0 else { return }
         // The bar's natural bottom is the layout viewport's bottom edge:
         // the web view's bounds minus its bottom safe-area inset (the
@@ -8918,10 +8941,12 @@ struct BrowserView: View {
             let viewportBottom = webView.bounds.height - webView.safeAreaInsets.bottom
             let overlap = viewportBottom - pillInWebView.minY
             let lift = max(0, overlap + 20)
-            guard abs(lift - session.chromeLiftPx) > 0.5 || abs(pillInWebView.minY - session.pillTopPx) > 0.5 else { return }
+            if !force {
+                guard abs(lift - session.chromeLiftPx) > 0.5 || abs(pillInWebView.minY - session.pillTopPx) > 0.5 else { return }
+            }
             session.chromeLiftPx = lift
             session.pillTopPx = pillInWebView.minY
-            session.pushBottomBarLift(to: webView)
+            session.pushBottomBarLift(to: webView, force: force)
             return
         }
         // No window yet (tab switch / early layout): keep the last
@@ -8929,7 +8954,7 @@ struct BrowserView: View {
         // px — it is a different height — and freeze a wrong lift
         // via the scroll hold, so push the current value unchanged.
         if let webView = session.webViews[id] {
-            session.pushBottomBarLift(to: webView)
+            session.pushBottomBarLift(to: webView, force: force)
         }
     }
 

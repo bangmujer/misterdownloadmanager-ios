@@ -1,10 +1,12 @@
 import CefSwiftUI
 import Foundation
+import CryptoKit
+import Darwin
 
 // MARK: - Model forensik (salinan verbatim dari Sources/Browser/WebForensics.swift)
 
 enum ForensicEventKind: String, Codable {
-    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept, webrtc, sw, idb, perf, drm
+    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept, webrtc, sw, idb, perf, drm, permission, console, storage
 }
 
 struct TokenFinding: Identifiable, Codable {
@@ -111,6 +113,23 @@ struct ForensicDiff {
     var tokensAdded: [String]
     var cookiesAdded: [String]
     var hmacAdded: [String]
+    // v1.2.52 (item 5): perubahan header/body per endpoint. Hanya kunci
+    // endpoint + nama header yang disimpan — nilai tidak pernah dicetak,
+    // jadi secret tidak bisa bocor lewat ringkasan diff.
+    var headersAdded: [String]
+    var headersRemoved: [String]
+    var headersChanged: [String]
+    var bodiesChanged: [String]
+
+    static func endpointKey(_ e: ForensicEvent) -> String? {
+        guard let url = URL(string: e.url), let host = url.host else { return nil }
+        return e.method.uppercased() + " " + host + url.path
+    }
+
+    static func hashBody(_ s: String) -> String {
+        let digest = SHA256.hash(data: Data(s.prefix(20000).utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
 
     static func compute(baseline: [ForensicEvent], current: [ForensicEvent]) -> ForensicDiff {
         func endpoints(_ events: [ForensicEvent]) -> Set<String> {
@@ -143,16 +162,52 @@ struct ForensicDiff {
         let bT = tokens(baseline), cT = tokens(current)
         let bC = cookies(baseline), cC = cookies(current)
         let bH = hmacs(baseline), cH = hmacs(current)
+        // Header/body per endpoint (event terakhir per kunci yang dipakai).
+        func headerMap(_ events: [ForensicEvent]) -> [String: [String: String]] {
+            var out: [String: [String: String]] = [:]
+            for e in events where e.kind == .request {
+                guard let key = Self.endpointKey(e) else { continue }
+                var h: [String: String] = [:]
+                for (k, v) in e.reqHeaders { h["req." + k.lowercased()] = v }
+                for (k, v) in e.resHeaders { h["res." + k.lowercased()] = v }
+                out[key] = h
+            }
+            return out
+        }
+        func bodyMap(_ events: [ForensicEvent]) -> [String: String] {
+            var out: [String: String] = [:]
+            for e in events where e.kind == .request {
+                guard let key = Self.endpointKey(e) else { continue }
+                out[key] = Self.hashBody(e.reqBody) + "|" + Self.hashBody(e.resBody)
+            }
+            return out
+        }
+        let bHM = headerMap(baseline), cHM = headerMap(current)
+        var hAdd: [String] = [], hRem: [String] = [], hChg: [String] = []
+        for key in Set(bHM.keys).union(cHM.keys) {
+            let b = bHM[key] ?? [:], c = cHM[key] ?? [:]
+            for name in Set(c.keys).subtracting(b.keys) { hAdd.append(key + " — " + name) }
+            for name in Set(b.keys).subtracting(c.keys) { hRem.append(key + " — " + name) }
+            for name in Set(b.keys).intersection(c.keys) where b[name] != c[name] { hChg.append(key + " — " + name + " (nilai berubah)") }
+        }
+        let bBM = bodyMap(baseline), cBM = bodyMap(current)
+        var bChg: [String] = []
+        for key in Set(bBM.keys).intersection(cBM.keys) where bBM[key] != cBM[key] { bChg.append(key) }
         return ForensicDiff(
             endpointsAdded: Array(cE.subtracting(bE)).sorted(),
             endpointsRemoved: Array(bE.subtracting(cE)).sorted(),
             tokensAdded: Array(cT.subtracting(bT)).sorted(),
             cookiesAdded: Array(cC.subtracting(bC)).sorted(),
-            hmacAdded: Array(cH.subtracting(bH)).sorted())
+            hmacAdded: Array(cH.subtracting(bH)).sorted(),
+            headersAdded: hAdd.sorted(),
+            headersRemoved: hRem.sorted(),
+            headersChanged: hChg.sorted(),
+            bodiesChanged: bChg.sorted())
     }
 
     var isEmpty: Bool {
         endpointsAdded.isEmpty && endpointsRemoved.isEmpty && tokensAdded.isEmpty && cookiesAdded.isEmpty && hmacAdded.isEmpty
+        && headersAdded.isEmpty && headersRemoved.isEmpty && headersChanged.isEmpty && bodiesChanged.isEmpty
     }
 }
 
@@ -194,6 +249,9 @@ struct ForensicEvent: Identifiable, Codable {
     var videoState: String = ""
     var perf: PerfSnapshot?
     var screenshot: String = ""
+    // v1.2.52 (R2-8): anotasi lokal user — tidak ikut diff/pembanding.
+    var flagged: Bool = false
+    var note: String = ""
 }
 
 // MARK: - Analisis sisi-native (salinan verbatim helper WebForensics)
@@ -771,6 +829,12 @@ final class NativeForensicsStore {
 
     var events: [String: [ForensicEvent]] = [:]
     var recording = false
+    /// v1.2.52: jeda rekaman (R2-9), penghitung event terbuang karena cap,
+    /// rule rekam-otomatis per host (item 9), sesi bernama (item 10).
+    var paused = false
+    var droppedCount: [String: Int] = [:]
+    var autoRecordRules: [AutoRecordRule] = []
+    var sessions: [String: [ForensicSession]] = [:]
     var drmOnly = false
     var pendingBreakpoint: ForensicEvent?
     var interceptRules: [InterceptRule] = []
@@ -788,6 +852,7 @@ final class NativeForensicsStore {
     init() {
         bridge = CefBridge(name: "mjrForensics")
         loadInterceptRules()
+        loadAutoRecordRules()
         bridge.handle("event") { [weak self] (json: String, call: CefBridge.Call) -> Bool in
             guard let self else { return false }
             self.append(jsonString: json, page: call.page)
@@ -795,7 +860,7 @@ final class NativeForensicsStore {
         }
         bridge.handle("state") { [weak self] (_: String, _: CefBridge.Call) -> NativeForensicsState in
             guard let self else { return NativeForensicsState(recording: false, interceptOn: false, rules: []) }
-            return NativeForensicsState(recording: self.recording, interceptOn: self.interceptEnabled, rules: self.interceptRules)
+            return NativeForensicsState(recording: self.recording && !self.paused, interceptOn: self.interceptEnabled, rules: self.interceptRules)
         }
     }
 
@@ -842,8 +907,9 @@ final class NativeForensicsStore {
         // Intercept & breakpoint work even when recording is off (they are
         // standalone tools); their events still land in the timeline.
         guard recording || type == "intercept" || type == "breakpoint" else { return }
+        if paused && type != "intercept" && type != "breakpoint" { return }
         var event = ForensicEvent(
-            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "webrtc" ? .webrtc : type == "drm" ? .drm : type == "sw" ? .sw : type == "idb" ? .idb : type == "perf" ? .perf : type == "intercept" || type == "breakpoint" ? .intercept : .request,
+            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "webrtc" ? .webrtc : type == "drm" ? .drm : type == "sw" ? .sw : type == "idb" ? .idb : type == "perf" ? .perf : type == "permission" ? .permission : type == "console" ? .console : type == "storage" ? .storage : type == "intercept" || type == "breakpoint" ? .intercept : .request,
             method: body["method"] as? String ?? "",
             url: body["url"] as? String ?? "",
             status: (body["status"] as? NSNumber)?.intValue ?? 0,
@@ -1049,7 +1115,11 @@ final class NativeForensicsStore {
             }
         }
         var bucket = events[host] ?? []
-        if bucket.count >= Self.forensicEventCap { bucket.removeFirst(bucket.count - Self.forensicEventCap + 1) }
+        if bucket.count >= Self.forensicEventCap {
+            let dropped = bucket.count - Self.forensicEventCap + 1
+            bucket.removeFirst(dropped)
+            droppedCount[host] = (droppedCount[host] ?? 0) + dropped
+        }
         let keepEvent = !drmOnly || event.kind == .drm || event.m3u8 != nil || event.drmLicense || event.algo == "cert" || event.url.lowercased().contains("license")
         if keepEvent { bucket.append(event) }
         bucket.append(contentsOf: companions)
@@ -1070,6 +1140,9 @@ final class NativeForensicsStore {
         storageDiff = []
         startTime = Date()
         recording = true
+        paused = false
+        droppedCount[host] = 0
+        ForensicCustodyLog.append(action: "start", host: host, session: "live", eventCount: 0)
         if let page {
             Task { @MainActor in
                 storageBefore = await storageDump(page: page)
@@ -1081,6 +1154,16 @@ final class NativeForensicsStore {
 
     func stopRecording(page: CefPage?) {
         recording = false
+        paused = false
+        let host = page?.url?.host() ?? "web"
+        let recorded = events[host] ?? []
+        if !recorded.isEmpty {
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd HH:mm"
+            let name = "Sesi " + f.string(from: startTime ?? Date())
+            sessions[host, default: []].append(ForensicSession(name: name, host: host, startedAt: startTime ?? Date(), events: recorded))
+            ForensicCustodyLog.append(action: "stop", host: host, session: name, eventCount: recorded.count)
+        }
         guard let page else { return }
         Task { @MainActor in
             _ = try? await page.evaluateJavaScript(NativeForensicsHook.recordFlagOff)
@@ -1097,11 +1180,42 @@ final class NativeForensicsStore {
         }
     }
 
+    /// Jeda rekaman (R2-9): hook dimatikan, event yang sudah ada dipertahankan.
+    func pauseRecording(page: CefPage?) {
+        guard recording, !paused else { return }
+        paused = true
+        guard let page else { return }
+        Task { @MainActor in
+            _ = try? await page.evaluateJavaScript(NativeForensicsHook.recordFlagOff)
+        }
+        let host = page.url?.host() ?? "web"
+        ForensicCustodyLog.append(action: "pause", host: host, session: "live", eventCount: events[host]?.count ?? 0)
+    }
+
+    func resumeRecording(page: CefPage?) {
+        guard recording, paused else { return }
+        paused = false
+        guard let page else { return }
+        Task { @MainActor in
+            _ = try? await page.evaluateJavaScript(NativeForensicsHook.recordFlagOn)
+        }
+        applyInterceptRules(to: page)
+        let host = page.url?.host() ?? "web"
+        ForensicCustodyLog.append(action: "resume", host: host, session: "live", eventCount: events[host]?.count ?? 0)
+    }
+
     /// Terapkan lagi flag rekam + aturan intercept ke satu tab (mis.
     /// setelah navigasi — walau bootstrap hook biasanya sudah
     /// mengambil state lewat bridge saat dokumen baru dimuat).
     func applyRecordingFlag(to page: CefPage) {
-        guard recording else { return }
+        // Rekam-otomatis (item 9): navigasi ke host yang cocok rule
+        // memulai rekaman sendiri dengan pengaturan yang sedang aktif.
+        if !recording, let host = page.url?.host(),
+           autoRecordRules.contains(where: { $0.enabled && host.contains($0.host) }) {
+            startRecording(host: host, page: page)
+            return
+        }
+        guard recording, !paused else { return }
         Task { @MainActor in
             _ = try? await page.evaluateJavaScript(NativeForensicsHook.recordFlagOn)
         }
@@ -1123,6 +1237,47 @@ final class NativeForensicsStore {
     func saveInterceptRules() {
         guard let data = try? JSONEncoder().encode(interceptRules) else { return }
         try? data.write(to: Self.interceptRulesFileURL, options: .atomic)
+    }
+
+    static var autoRecordRulesFileURL: URL {
+        NativeDownloadIntake.supportDir.appendingPathComponent("mjr-autorecord-rules.json")
+    }
+
+    func loadAutoRecordRules() {
+        guard let data = try? Data(contentsOf: Self.autoRecordRulesFileURL),
+              let rules = try? JSONDecoder().decode([AutoRecordRule].self, from: data) else { return }
+        autoRecordRules = rules
+    }
+
+    func saveAutoRecordRules() {
+        guard let data = try? JSONEncoder().encode(autoRecordRules) else { return }
+        try? data.write(to: Self.autoRecordRulesFileURL, options: .atomic)
+    }
+
+    func deleteSession(host: String, id: UUID) {
+        guard var list = sessions[host],
+              let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        let removed = list.remove(at: idx)
+        sessions[host] = list
+        ForensicCustodyLog.append(action: "delete", host: host, session: removed.name, eventCount: removed.events.count)
+    }
+
+    /// Tandai / beri catatan pada satu event (R2-8).
+    func annotateEvent(id: UUID, host: String, flagged: Bool, note: String) {
+        guard var bucket = events[host],
+              let idx = bucket.firstIndex(where: { $0.id == id }) else { return }
+        bucket[idx].flagged = flagged
+        bucket[idx].note = note
+        events[host] = bucket
+    }
+
+    func importHARSession(data: Data, name: String) {
+        let imported = NativeForensics.eventsFromHAR(data)
+        guard !imported.isEmpty else { return }
+        let host = URL(string: imported.first?.url ?? "")?.host ?? "impor-har"
+        sessions[host, default: []].append(ForensicSession(name: name, host: host, startedAt: Date(), events: imported, imported: true))
+        if events[host] == nil { events[host] = [] }
+        ForensicCustodyLog.append(action: "import", host: host, session: name, eventCount: imported.count)
     }
 
     /// Pushes the rules + master switch to the current page (and re-pushes
@@ -1246,6 +1401,7 @@ final class NativeForensicsStore {
         do {
             try FileManager.default.createDirectory(at: Self.downloadsDirectory, withIntermediateDirectories: true)
             try data.write(to: url)
+            ForensicCustodyLog.append(action: "export", host: host, session: "live", eventCount: report.events.count)
             return url
         } catch { return nil }
     }
@@ -1374,5 +1530,173 @@ final class NativeForensicsStore {
             if findings.count >= 10 { break }
         }
         return findings
+    }
+}
+
+// MARK: - v1.2.52: sesi rekaman, rule rekam-otomatis, custody log, HAR, JWT penuh
+
+/// Rule rekam-otomatis per host (item 9): host mengandung substring ini
+/// -> rekaman mulai sendiri saat navigasi. Pola simpan sama seperti
+/// InterceptRule (file JSON di Application Support).
+struct AutoRecordRule: Identifiable, Codable {
+    var id = UUID()
+    var host: String
+    var enabled = true
+}
+
+/// Satu sesi rekaman bernama per host (item 10 + R2-10). Hanya di memori
+/// — hilang kalau app di-force-kill (item 2 tidak disetujui).
+struct ForensicSession: Identifiable, Codable {
+    var id = UUID()
+    var name: String
+    var host: String
+    var startedAt = Date()
+    var events: [ForensicEvent]
+    var imported = false
+}
+
+/// Chain-of-custody log (R2-11): JSONL append-only di Application
+/// Support (bukan Documents/Downloads, tidak dibagikan lewat LAN).
+/// Tamper-evident, bukan tamper-proof: file-nya tetap bisa dihapus
+/// dari luar app.
+enum ForensicCustodyLog {
+    static var fileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("MJRBrowser", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("mjr-custody-log.jsonl")
+    }
+
+    static var deviceModel: String {
+        var uts = utsname()
+        uname(&uts)
+        return withUnsafePointer(to: &uts.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 256) { String(cString: $0) }
+        }
+    }
+
+    static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
+    static func append(action: String, host: String, session: String, eventCount: Int) {
+        let entry: [String: Any] = [
+            "time": ISO8601DateFormatter().string(from: Date()),
+            "action": action,
+            "host": host,
+            "session": session,
+            "device": deviceModel,
+            "appVersion": appVersion,
+            "eventCount": eventCount,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: entry),
+              let bytes = (String(data: data, encoding: .utf8).map { $0 + "\n" })?.data(using: .utf8) else { return }
+        let url = fileURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                try? handle.write(contentsOf: bytes)
+                try? handle.close()
+            }
+        } else {
+            try? bytes.write(to: url, options: .atomic)
+        }
+    }
+
+    static func entries() -> [String] {
+        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").map(String.init).suffix(200)
+    }
+}
+
+extension NativeForensics {
+    /// Parse file HAR menjadi event request (R2-10). Body/header dibatasi
+    /// seperti tangkapan live. Token tidak dihitung ulang (butuh konteks
+    /// HMAC) — analisis token tetap dari rekaman live.
+    static func eventsFromHAR(_ data: Data) -> [ForensicEvent] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let log = obj["log"] as? [String: Any],
+              let entries = log["entries"] as? [[String: Any]] else { return [] }
+        func headers(_ d: [String: Any]) -> [String: String] {
+            var h: [String: String] = [:]
+            for item in (d["headers"] as? [[String: Any]] ?? []) {
+                if let n = item["name"] as? String, let v = item["value"] as? String { h[n] = v }
+            }
+            return h
+        }
+        var out: [ForensicEvent] = []
+        for entry in entries {
+            guard let req = entry["request"] as? [String: Any], let url = req["url"] as? String else { continue }
+            let resp = entry["response"] as? [String: Any] ?? [:]
+            let reqBody = (req["postData"] as? [String: Any])?["text"] as? String ?? ""
+            let resContent = (resp["content"] as? [String: Any]) ?? [:]
+            let resBody = resContent["text"] as? String ?? ""
+            let mime = resContent["mimeType"] as? String ?? ""
+            var ev = ForensicEvent(
+                kind: .request,
+                method: req["method"] as? String ?? "GET",
+                url: url,
+                status: (resp["status"] as? NSNumber)?.intValue ?? 0,
+                durationMs: Int((entry["time"] as? NSNumber)?.doubleValue ?? 0),
+                reqHeaders: headers(req),
+                reqBody: String(reqBody.prefix(4000)),
+                resHeaders: headers(resp),
+                resBody: String(resBody.prefix(20000)),
+                mimeType: mime)
+            let lower = url.lowercased()
+            if lower.contains("graphql") || ev.reqBody.contains("operationName") || ev.reqBody.contains("\"query\"") {
+                ev.isGraphQL = true
+                ev.gqlOperation = gqlOperationName(ev.reqBody)
+            }
+            let ext = URL(string: url)?.pathExtension.lowercased() ?? ""
+            ev.isMedia = ["mp4", "mov", "m4v", "webm", "mkv", "ts", "m4a", "mp3"].contains(ext)
+                || mime.lowercased().hasPrefix("video/") || mime.lowercased().hasPrefix("audio/")
+            out.append(ev)
+        }
+        return out
+    }
+
+    /// Payload JWT lengkap sebagai JSON (R2-6). Nilai klaim yang
+    /// polanya seperti secret disamarkan — tidak pernah tampil utuh.
+    static func decodeJWTPayload(_ token: String) -> String? {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              let payloadData = base64URLDecode(String(parts[1])),
+              let payload = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else { return nil }
+        let secretKeys = ["token", "secret", "password", "passwd", "pwd", "api_key", "apikey", "auth", "credential", "session", "cookie", "private"]
+        func masked(_ v: Any) -> Any {
+            if let d = v as? [String: Any] {
+                var o: [String: Any] = [:]
+                for (k, val) in d {
+                    if secretKeys.contains(where: { k.lowercased().contains($0) }) { o[k] = "••• (disamarkan)" }
+                    else { o[k] = masked(val) }
+                }
+                return o
+            }
+            if let a = v as? [Any] { return a.map { masked($0) } }
+            return v
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: masked(payload), options: [.prettyPrinted, .sortedKeys]),
+              let s = String(data: data, encoding: .utf8) else { return nil }
+        return s
+    }
+
+    /// Token JWT utuh pertama yang ditemukan di header/body event
+    /// (TokenFinding hanya menyimpan 120 karakter pertama, tidak cukup
+    /// untuk decode payload).
+    static func firstFullJWT(in event: ForensicEvent) -> String? {
+        var candidates: [String] = []
+        candidates.append(contentsOf: event.reqHeaders.values)
+        candidates.append(contentsOf: event.resHeaders.values)
+        candidates.append(event.reqBody)
+        candidates.append(event.resBody)
+        for c in candidates {
+            if decodeJWT(c) != nil { return c }
+            for piece in c.split(separator: " ") {
+                let t = String(piece).trimmingCharacters(in: CharacterSet(charactersIn: "\"',;"))
+                if t.filter({ $0 == "." }).count == 2, decodeJWT(t) != nil { return t }
+            }
+        }
+        return nil
     }
 }

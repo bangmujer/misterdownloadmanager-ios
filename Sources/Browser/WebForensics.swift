@@ -1,6 +1,8 @@
 import SwiftUI
 import WebKit
 import Foundation
+import CryptoKit
+import UniformTypeIdentifiers
 
 // MARK: - Web Forensics (Perekam Forensik) — v1.0.95
 //
@@ -36,7 +38,7 @@ import Foundation
 // MARK: - Models
 
 enum ForensicEventKind: String, Codable {
-    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept, webrtc, sw, idb, perf, drm
+    case request, hmac, key, hash, ws, dom, track, sse, eval, wasm, intercept, webrtc, sw, idb, perf, drm, permission, console, storage
 }
 
 struct TokenFinding: Identifiable, Codable {
@@ -143,6 +145,23 @@ struct ForensicDiff {
     var tokensAdded: [String]
     var cookiesAdded: [String]
     var hmacAdded: [String]
+    // v1.2.52 (item 5): perubahan header/body per endpoint. Hanya kunci
+    // endpoint + nama header yang disimpan — nilai tidak pernah dicetak,
+    // jadi secret tidak bisa bocor lewat ringkasan diff.
+    var headersAdded: [String]
+    var headersRemoved: [String]
+    var headersChanged: [String]
+    var bodiesChanged: [String]
+
+    static func endpointKey(_ e: ForensicEvent) -> String? {
+        guard let url = URL(string: e.url), let host = url.host else { return nil }
+        return e.method.uppercased() + " " + host + url.path
+    }
+
+    static func hashBody(_ s: String) -> String {
+        let digest = SHA256.hash(data: Data(s.prefix(20000).utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
 
     static func compute(baseline: [ForensicEvent], current: [ForensicEvent]) -> ForensicDiff {
         func endpoints(_ events: [ForensicEvent]) -> Set<String> {
@@ -175,16 +194,52 @@ struct ForensicDiff {
         let bT = tokens(baseline), cT = tokens(current)
         let bC = cookies(baseline), cC = cookies(current)
         let bH = hmacs(baseline), cH = hmacs(current)
+        // Header/body per endpoint (event terakhir per kunci yang dipakai).
+        func headerMap(_ events: [ForensicEvent]) -> [String: [String: String]] {
+            var out: [String: [String: String]] = [:]
+            for e in events where e.kind == .request {
+                guard let key = Self.endpointKey(e) else { continue }
+                var h: [String: String] = [:]
+                for (k, v) in e.reqHeaders { h["req." + k.lowercased()] = v }
+                for (k, v) in e.resHeaders { h["res." + k.lowercased()] = v }
+                out[key] = h
+            }
+            return out
+        }
+        func bodyMap(_ events: [ForensicEvent]) -> [String: String] {
+            var out: [String: String] = [:]
+            for e in events where e.kind == .request {
+                guard let key = Self.endpointKey(e) else { continue }
+                out[key] = Self.hashBody(e.reqBody) + "|" + Self.hashBody(e.resBody)
+            }
+            return out
+        }
+        let bHM = headerMap(baseline), cHM = headerMap(current)
+        var hAdd: [String] = [], hRem: [String] = [], hChg: [String] = []
+        for key in Set(bHM.keys).union(cHM.keys) {
+            let b = bHM[key] ?? [:], c = cHM[key] ?? [:]
+            for name in Set(c.keys).subtracting(b.keys) { hAdd.append(key + " — " + name) }
+            for name in Set(b.keys).subtracting(c.keys) { hRem.append(key + " — " + name) }
+            for name in Set(b.keys).intersection(c.keys) where b[name] != c[name] { hChg.append(key + " — " + name + " (nilai berubah)") }
+        }
+        let bBM = bodyMap(baseline), cBM = bodyMap(current)
+        var bChg: [String] = []
+        for key in Set(bBM.keys).intersection(cBM.keys) where bBM[key] != cBM[key] { bChg.append(key) }
         return ForensicDiff(
             endpointsAdded: Array(cE.subtracting(bE)).sorted(),
             endpointsRemoved: Array(bE.subtracting(cE)).sorted(),
             tokensAdded: Array(cT.subtracting(bT)).sorted(),
             cookiesAdded: Array(cC.subtracting(bC)).sorted(),
-            hmacAdded: Array(cH.subtracting(bH)).sorted())
+            hmacAdded: Array(cH.subtracting(bH)).sorted(),
+            headersAdded: hAdd.sorted(),
+            headersRemoved: hRem.sorted(),
+            headersChanged: hChg.sorted(),
+            bodiesChanged: bChg.sorted())
     }
 
     var isEmpty: Bool {
         endpointsAdded.isEmpty && endpointsRemoved.isEmpty && tokensAdded.isEmpty && cookiesAdded.isEmpty && hmacAdded.isEmpty
+        && headersAdded.isEmpty && headersRemoved.isEmpty && headersChanged.isEmpty && bodiesChanged.isEmpty
     }
 }
 
@@ -226,6 +281,9 @@ struct ForensicEvent: Identifiable, Codable {
     var videoState: String = ""
     var perf: PerfSnapshot?
     var screenshot: String = ""
+    // v1.2.52 (R2-8): anotasi lokal user — tidak ikut diff/pembanding.
+    var flagged: Bool = false
+    var note: String = ""
 }
 
 // MARK: - Hook script
@@ -840,10 +898,16 @@ enum WebForensics {
           if (glProto && glProto.getParameter && !glProto.getParameter.__mjrFHooked) {
             var origGetParameter = glProto.getParameter;
             glProto.getParameter = function(p) {
-              try { if (p === 37445 || p === 37446) trackApi('webgl.getParameter(UNMASKED_' + (p === 37445 ? 'VENDOR' : 'RENDERER') + ')'); } catch (e) {}
+              // v1.2.52 (R2-4): catat pname-nya saja, bukan nilai baliknya.
+              try { trackApi('webgl.getParameter(' + p + ')'); } catch (e) {}
               return origGetParameter.apply(this, arguments);
             };
             glProto.getParameter.__mjrFHooked = true;
+          }
+          if (glProto && glProto.readPixels && !glProto.readPixels.__mjrFHooked) {
+            var origReadPixels = glProto.readPixels;
+            glProto.readPixels = function() { trackApi('webgl.readPixels'); return origReadPixels.apply(this, arguments); };
+            glProto.readPixels.__mjrFHooked = true;
           }
           if (navigator.getBattery && !navigator.getBattery.__mjrFHooked) {
             var origBattery = navigator.getBattery.bind(navigator);
@@ -861,6 +925,23 @@ enum WebForensics {
               var origAnalyser = acProto.createAnalyser;
               acProto.createAnalyser = function() { trackApi('AudioContext.createAnalyser'); return origAnalyser.apply(this, arguments); };
               acProto.createAnalyser.__mjrFHooked = true;
+            }
+          } catch (e) {}
+          // v1.2.52 (R2-4): getter data AnalyserNode — panggilan saja,
+          // tanpa data audio apa pun.
+          try {
+            var anProto = window.AnalyserNode && window.AnalyserNode.prototype;
+            if (anProto) {
+              if (anProto.getByteFrequencyData && !anProto.getByteFrequencyData.__mjrFHooked) {
+                var origBFD = anProto.getByteFrequencyData;
+                anProto.getByteFrequencyData = function() { trackApi('AnalyserNode.getByteFrequencyData'); return origBFD.apply(this, arguments); };
+                anProto.getByteFrequencyData.__mjrFHooked = true;
+              }
+              if (anProto.getFloatFrequencyData && !anProto.getFloatFrequencyData.__mjrFHooked) {
+                var origFFD = anProto.getFloatFrequencyData;
+                anProto.getFloatFrequencyData = function() { trackApi('AnalyserNode.getFloatFrequencyData'); return origFFD.apply(this, arguments); };
+                anProto.getFloatFrequencyData.__mjrFHooked = true;
+              }
             }
           } catch (e) {}
         } catch (e) {}
@@ -1568,6 +1649,282 @@ enum WebForensics {
         } catch (e3) {}
       }
       window.__mjrForensicsPerfSnapshot = perfSnapshot;
+      // ---- Izin, error halaman, SPA/postMessage/form, storage, watchdog
+      // (v1.2.52): semua hook hanya MENCATAT panggilan + metadata.
+      // Nilai sensitif (isi clipboard, koordinat tepat, isi form, payload
+      // postMessage, nilai cookie/storage) TIDAK PERNAH dicatat.
+      function hookForensicExtras() {
+        if (window.__mjrFExtrasHooked) return;
+        window.__mjrFExtrasHooked = true;
+        try {
+          if (navigator.geolocation) {
+            var geo = navigator.geolocation;
+            if (geo.getCurrentPosition && !geo.getCurrentPosition.__mjrFHooked) {
+              var origGetPos = geo.getCurrentPosition.bind(geo);
+              geo.getCurrentPosition = function(ok, err, opts) {
+                if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'geolocation.getCurrentPosition dipanggil', stack: stackOf()});
+                function ok2(pos) {
+                  if (on()) {
+                    var lat = 0, lon = 0;
+                    try { lat = Math.round(pos.coords.latitude * 100) / 100; lon = Math.round(pos.coords.longitude * 100) / 100; } catch (e) {}
+                    post({kind: 'forensic', type: 'permission', url: location.href, message: 'geolocation.getCurrentPosition: diizinkan (koordinat dibulatkan: ' + lat + ', ' + lon + ')', stack: ''});
+                  }
+                  if (ok) ok(pos);
+                }
+                function err2(e) {
+                  if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'geolocation.getCurrentPosition: ditolak/gagal (' + (e && e.code) + ')', stack: ''});
+                  if (err) err(e);
+                }
+                return origGetPos(ok2, err2, opts);
+              };
+              geo.getCurrentPosition.__mjrFHooked = true;
+            }
+            if (geo.watchPosition && !geo.watchPosition.__mjrFHooked) {
+              var origWatch = geo.watchPosition.bind(geo);
+              geo.watchPosition = function(ok, err, opts) {
+                if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'geolocation.watchPosition dipanggil', stack: stackOf()});
+                return origWatch(function(pos) { if (ok) ok(pos); }, function(e) { if (err) err(e); }, opts);
+              };
+              geo.watchPosition.__mjrFHooked = true;
+            }
+          }
+          if (navigator.clipboard) {
+            var cb = navigator.clipboard;
+            ['read', 'readText', 'write', 'writeText'].forEach(function(fn) {
+              if (cb[fn] && !cb[fn].__mjrFHooked) {
+                var origCb = cb[fn].bind(cb);
+                cb[fn] = function() {
+                  if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'clipboard.' + fn + ' dipanggil (isi TIDAK dicatat)', stack: stackOf()});
+                  var p = origCb.apply(cb, arguments);
+                  if (p && p.then) {
+                    p.then(function() { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'clipboard.' + fn + ': berhasil (isi TIDAK dicatat)', stack: ''}); },
+                           function(e) { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'clipboard.' + fn + ': gagal (' + (e && e.name ? e.name : 'error') + ')', stack: ''}); });
+                  }
+                  return p;
+                };
+                cb[fn].__mjrFHooked = true;
+              }
+            });
+          }
+          if (navigator.mediaDevices) {
+            var md = navigator.mediaDevices;
+            ['getUserMedia', 'getDisplayMedia'].forEach(function(fn) {
+              if (md[fn] && !md[fn].__mjrFHooked) {
+                var origMd = md[fn].bind(md);
+                md[fn] = function(constraints) {
+                  var keys = '';
+                  try { keys = constraints ? Object.keys(constraints).join(',') : ''; } catch (e) { keys = ''; }
+                  if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'mediaDevices.' + fn + ' dipanggil (constraints: ' + keys + ')', stack: stackOf()});
+                  var p = origMd.apply(md, arguments);
+                  if (p && p.then) {
+                    p.then(function() { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'mediaDevices.' + fn + ': diizinkan', stack: ''}); },
+                           function(e) { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'mediaDevices.' + fn + ': ditolak (' + (e && e.name ? e.name : 'error') + ')', stack: ''}); });
+                  }
+                  return p;
+                };
+                md[fn].__mjrFHooked = true;
+              }
+            });
+          }
+          if (window.Notification && Notification.requestPermission && !Notification.requestPermission.__mjrFHooked) {
+            var origNP = Notification.requestPermission;
+            Notification.requestPermission = function() {
+              if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'Notification.requestPermission dipanggil', stack: stackOf()});
+              var p = origNP.apply(this, arguments);
+              if (p && p.then) { p.then(function(r) { if (on()) post({kind: 'forensic', type: 'permission', url: location.href, message: 'Notification.requestPermission: ' + r, stack: ''}); }); }
+              return p;
+            };
+            Notification.requestPermission.__mjrFHooked = true;
+          }
+          if (!window.__mjrFErrHooked) {
+            window.__mjrFErrHooked = true;
+            var prevOnError = window.onerror;
+            window.onerror = function(msg, src, line, col, err) {
+              try {
+                if (on()) {
+                  var st = '';
+                  try { st = err && err.stack ? String(err.stack).slice(0, 1000) : ''; } catch (e) { st = ''; }
+                  post({kind: 'forensic', type: 'console', url: location.href, message: 'onerror: ' + String(msg).slice(0, 500) + ' @ ' + (src || '') + ':' + line + ':' + col, stack: st});
+                }
+              } catch (e2) {}
+              if (prevOnError) { try { return prevOnError.apply(this, arguments); } catch (e3) {} }
+              return false;
+            };
+            window.addEventListener('unhandledrejection', function(ev) {
+              try {
+                if (on()) {
+                  var reason = '';
+                  try { reason = ev.reason ? String(ev.reason.message || ev.reason).slice(0, 500) : ''; } catch (e) { reason = ''; }
+                  post({kind: 'forensic', type: 'console', url: location.href, message: 'unhandledrejection: ' + reason, stack: ''});
+                }
+              } catch (e2) {}
+            });
+            if (window.console && console.error && !console.error.__mjrFHooked) {
+              var origConsoleError = console.error.bind(console);
+              console.error = function() {
+                try {
+                  if (on()) {
+                    var parts = [];
+                    for (var i = 0; i < arguments.length && i < 4; i++) { try { parts.push(String(arguments[i]).slice(0, 300)); } catch (e) {} }
+                    post({kind: 'forensic', type: 'console', url: location.href, message: 'console.error: ' + parts.join(' '), stack: ''});
+                  }
+                } catch (e) {}
+                return origConsoleError.apply(console, arguments);
+              };
+              console.error.__mjrFHooked = true;
+            }
+          }
+          if (window.history) {
+            ['pushState', 'replaceState'].forEach(function(fn) {
+              var h = window.history;
+              if (h[fn] && !h[fn].__mjrFHooked) {
+                var origHist = h[fn].bind(h);
+                h[fn] = function(state, title, url) {
+                  var old = location.href, next = old;
+                  try { next = url ? new URL(url, location.href).href : old; } catch (e) {}
+                  if (on()) post({kind: 'forensic', type: 'dom', url: location.href, message: 'Navigasi SPA (' + fn + '): ' + old + ' -> ' + next, stack: ''});
+                  return origHist.apply(h, arguments);
+                };
+                h[fn].__mjrFHooked = true;
+              }
+            });
+            window.addEventListener('popstate', function() { if (on()) post({kind: 'forensic', type: 'dom', url: location.href, message: 'Navigasi SPA (popstate): ' + location.href, stack: ''}); });
+            window.addEventListener('hashchange', function() { if (on()) post({kind: 'forensic', type: 'dom', url: location.href, message: 'Navigasi SPA (hashchange): ' + location.href, stack: ''}); });
+          }
+          if (!window.__mjrFPostMsgHooked) {
+            window.__mjrFPostMsgHooked = true;
+            var origPM = window.postMessage.bind(window);
+            window.postMessage = function(data, targetOrigin) {
+              try {
+                if (on()) {
+                  var sz = 0, tp = typeof data;
+                  try { sz = (typeof data === 'string') ? data.length : ((data && data.byteLength) || 0); } catch (e) { sz = 0; }
+                  post({kind: 'forensic', type: 'dom', url: location.href, message: 'postMessage keluar -> origin ' + String(targetOrigin) + ' (tipe ' + tp + ', ' + sz + ' byte; payload TIDAK dicatat)', stack: ''});
+                }
+              } catch (e) {}
+              return origPM.apply(window, arguments);
+            };
+            window.addEventListener('message', function(ev) {
+              try {
+                if (on()) {
+                  var sz2 = 0, tp2 = typeof ev.data;
+                  try { sz2 = (typeof ev.data === 'string') ? ev.data.length : ((ev.data && ev.data.byteLength) || 0); } catch (e) { sz2 = 0; }
+                  post({kind: 'forensic', type: 'dom', url: location.href, message: 'postMessage masuk dari ' + String(ev.origin) + ' (tipe ' + tp2 + ', ' + sz2 + ' byte; payload TIDAK dicatat)', stack: ''});
+                }
+              } catch (e) {}
+            });
+          }
+          if (!window.__mjrFFormHooked) {
+            window.__mjrFFormHooked = true;
+            document.addEventListener('submit', function(ev) {
+              try {
+                if (!on()) return;
+                var f = ev.target;
+                var names = [];
+                try {
+                  var els = f.elements || [];
+                  for (var i = 0; i < els.length && names.length < 20; i++) { var nm = els[i].name; if (nm) names.push(nm); }
+                } catch (e) {}
+                var act = '';
+                try { act = f.action || ''; } catch (e) {}
+                post({kind: 'forensic', type: 'dom', url: location.href, message: 'Form submit: action=' + act + ' fields=' + names.join(',') + ' (nilai TIDAK dicatat)', stack: ''});
+              } catch (e) {}
+            }, true);
+          }
+          if (!window.__mjrFStorageHooked) {
+            window.__mjrFStorageHooked = true;
+            try {
+              var cookieDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie') || Object.getOwnPropertyDescriptor(document, 'cookie');
+              if (cookieDesc && cookieDesc.set && cookieDesc.configurable !== false) {
+                var origCookieSet = cookieDesc.set;
+                var cookieTarget = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie') ? Document.prototype : document;
+                Object.defineProperty(cookieTarget, 'cookie', {
+                  configurable: true,
+                  enumerable: cookieDesc.enumerable !== false,
+                  get: cookieDesc.get,
+                  set: function(v) {
+                    try {
+                      if (on()) {
+                        var s = String(v);
+                        var name = s.split('=')[0].trim();
+                        var attrs = [];
+                        var parts = s.split(';');
+                        for (var i = 1; i < parts.length; i++) { var a = parts[i].trim().split('=')[0].trim(); if (a) attrs.push(a); }
+                        post({kind: 'forensic', type: 'storage', url: location.href, message: 'Cookie ditulis: ' + name + ' attrs=' + attrs.join(',') + ' (nilai TIDAK dicatat)', stack: ''});
+                      }
+                    } catch (e) {}
+                    return origCookieSet.call(this, v);
+                  }
+                });
+              }
+            } catch (e) {}
+            try {
+              var storageProto = window.Storage && Storage.prototype;
+              if (storageProto) {
+                if (storageProto.setItem && !storageProto.setItem.__mjrFHooked) {
+                  var origSetItem = storageProto.setItem;
+                  storageProto.setItem = function(k, v) {
+                    try {
+                      if (on()) {
+                        var which = 'storage';
+                        try { which = (this === window.localStorage) ? 'localStorage' : (this === window.sessionStorage) ? 'sessionStorage' : 'storage'; } catch (e) {}
+                        post({kind: 'forensic', type: 'storage', url: location.href, message: which + '.setItem key=' + String(k) + ' valueLen=' + String(v).length + ' (nilai TIDAK dicatat)', stack: ''});
+                      }
+                    } catch (e) {}
+                    return origSetItem.apply(this, arguments);
+                  };
+                  storageProto.setItem.__mjrFHooked = true;
+                }
+                if (storageProto.removeItem && !storageProto.removeItem.__mjrFHooked) {
+                  var origRemoveItem = storageProto.removeItem;
+                  storageProto.removeItem = function(k) {
+                    try { if (on()) post({kind: 'forensic', type: 'storage', url: location.href, message: 'storage.removeItem key=' + String(k), stack: ''}); } catch (e) {}
+                    return origRemoveItem.apply(this, arguments);
+                  };
+                  storageProto.removeItem.__mjrFHooked = true;
+                }
+                if (storageProto.clear && !storageProto.clear.__mjrFHooked) {
+                  var origClear = storageProto.clear;
+                  storageProto.clear = function() {
+                    try {
+                      if (on()) {
+                        var n = 0;
+                        try { n = this.length || 0; } catch (e) {}
+                        post({kind: 'forensic', type: 'storage', url: location.href, message: 'storage.clear (' + n + ' kunci dihapus; nilai TIDAK dicatat)', stack: ''});
+                      }
+                    } catch (e) {}
+                    return origClear.apply(this, arguments);
+                  };
+                  storageProto.clear.__mjrFHooked = true;
+                }
+              }
+            } catch (e) {}
+          }
+          if (!window.__mjrFWatchdog) {
+            window.__mjrFWatchdog = true;
+            var wrappedFetch = window.fetch;
+            var wrappedOpen = XMLHttpRequest.prototype.open;
+            try { if (wrappedFetch) wrappedFetch.__mjrFHooked = true; } catch (e) {}
+            try { if (wrappedOpen) wrappedOpen.__mjrFHooked = true; } catch (e) {}
+            setInterval(function() {
+              try {
+                if (!on()) return;
+                var fBad = false, oBad = false;
+                try { fBad = (window.fetch !== wrappedFetch) && !window.fetch.__mjrFHooked; } catch (e) { fBad = false; }
+                try { oBad = (XMLHttpRequest.prototype.open !== wrappedOpen) && !XMLHttpRequest.prototype.open.__mjrFHooked; } catch (e) { oBad = false; }
+                if (fBad || oBad) {
+                  var now = Date.now();
+                  if (now - (window.__mjrFWatchLast || 0) < 5000) return;
+                  window.__mjrFWatchLast = now;
+                  if (fBad) { try { window.fetch = wrappedFetch; } catch (e) {} }
+                  if (oBad) { try { XMLHttpRequest.prototype.open = wrappedOpen; } catch (e) {} }
+                  post({kind: 'forensic', type: 'dom', url: location.href, message: 'Hook dilepas halaman, dipasang ulang (fetch/XHR)', stack: ''});
+                }
+              } catch (e) {}
+            }, 5000);
+          }
+        } catch (e) {}
+      }
       window.__mjrForensicsHookEval = hookEvalWasm;
       window.__mjrForensicsUnhookEval = unhookEvalWasm;
       window.__mjrForensicsHookRTC = hookWebRTC;
@@ -1578,6 +1935,7 @@ enum WebForensics {
       hookTracking();
       hookBeaconSSE();
       hookEME();
+      hookForensicExtras();
     })();
     """
 
@@ -2112,8 +2470,12 @@ extension BrowserSession {
         // Intercept & breakpoint work even when recording is off (they are
         // standalone tools); their events still land in the timeline.
         guard forensicRecording || type == "intercept" || type == "breakpoint" else { return }
+        // Jeda (R2-9): tidak ada event baru yang ditambahkan, rekaman
+        // yang sudah ada tidak dibersihkan. Intercept/breakpoint tetap
+        // jalan karena itu perkakas interaktif, bukan rekaman.
+        if forensicPaused && type != "intercept" && type != "breakpoint" { return }
         var event = ForensicEvent(
-            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "webrtc" ? .webrtc : type == "drm" ? .drm : type == "sw" ? .sw : type == "idb" ? .idb : type == "perf" ? .perf : type == "intercept" || type == "breakpoint" ? .intercept : .request,
+            kind: type == "hmac" ? .hmac : type == "key" ? .key : type == "hash" ? .hash : type == "ws" ? .ws : type == "dom" ? .dom : type == "track" ? .track : type == "sse" ? .sse : type == "eval" ? .eval : type == "wasm" ? .wasm : type == "webrtc" ? .webrtc : type == "drm" ? .drm : type == "sw" ? .sw : type == "idb" ? .idb : type == "perf" ? .perf : type == "permission" ? .permission : type == "console" ? .console : type == "storage" ? .storage : type == "intercept" || type == "breakpoint" ? .intercept : .request,
             method: body["method"] as? String ?? "",
             url: body["url"] as? String ?? "",
             status: (body["status"] as? NSNumber)?.intValue ?? 0,
@@ -2319,7 +2681,11 @@ extension BrowserSession {
             }
         }
         var bucket = forensicEvents[host] ?? []
-        if bucket.count >= Self.forensicEventCap { bucket.removeFirst(bucket.count - Self.forensicEventCap + 1) }
+        if bucket.count >= Self.forensicEventCap {
+            let dropped = bucket.count - Self.forensicEventCap + 1
+            bucket.removeFirst(dropped)
+            forensicDroppedCount[host] = (forensicDroppedCount[host] ?? 0) + dropped
+        }
         let keepEvent = !forensicDRMOnly || event.kind == .drm || event.m3u8 != nil || event.drmLicense || event.algo == "cert" || event.url.lowercased().contains("license")
         if keepEvent { bucket.append(event) }
         bucket.append(contentsOf: companions)
@@ -2372,6 +2738,9 @@ extension BrowserSession {
         forensicStorageDiff = []
         forensicStartTime = Date()
         forensicRecording = true
+        forensicPaused = false
+        forensicDroppedCount[host] = 0
+        ForensicCustodyLog.append(action: "start", host: host, session: "live", eventCount: 0)
         fetchStorageDump { [weak self] cookies, local, session in
             DispatchQueue.main.async { self?.forensicStorageBefore = (cookies, local, session) }
         }
@@ -2382,6 +2751,17 @@ extension BrowserSession {
     func stopForensicRecording() {
         evaluateJS(WebForensics.recordFlagOff, completion: nil)
         forensicRecording = false
+        forensicPaused = false
+        // Arsipkan rekaman berjalan sebagai sesi bernama (item 10, memori saja).
+        let host = URL(string: selectedTab?.urlString ?? "")?.host ?? "web"
+        let events = forensicEvents[host] ?? []
+        if !events.isEmpty {
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd HH:mm"
+            let name = "Sesi " + f.string(from: forensicStartTime ?? Date())
+            forensicSessions[host, default: []].append(ForensicSession(name: name, host: host, startedAt: forensicStartTime ?? Date(), events: events))
+            ForensicCustodyLog.append(action: "stop", host: host, session: name, eventCount: events.count)
+        }
         fetchStorageDump { [weak self] cookies, local, session in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -2398,8 +2778,35 @@ extension BrowserSession {
         }
     }
 
+    /// Jeda rekaman (R2-9): hook dimatikan, event yang sudah ada dipertahankan.
+    func pauseForensicRecording() {
+        guard forensicRecording, !forensicPaused else { return }
+        forensicPaused = true
+        evaluateJS(WebForensics.recordFlagOff, completion: nil)
+        let host = URL(string: selectedTab?.urlString ?? "")?.host ?? "web"
+        ForensicCustodyLog.append(action: "pause", host: host, session: "live", eventCount: forensicEvents[host]?.count ?? 0)
+    }
+
+    /// Lanjutkan rekaman yang dijeda — sesi yang sama, tanpa menghapus event.
+    func resumeForensicRecording() {
+        guard forensicRecording, forensicPaused else { return }
+        forensicPaused = false
+        evaluateJS(WebForensics.recordFlagOn, completion: nil)
+        applyInterceptRules()
+        let host = URL(string: selectedTab?.urlString ?? "")?.host ?? "web"
+        ForensicCustodyLog.append(action: "resume", host: host, session: "live", eventCount: forensicEvents[host]?.count ?? 0)
+    }
+
     func reapplyForensicsFlag(to webView: WKWebView) {
-        guard forensicRecording else { return }
+        // Rekam-otomatis (item 9): navigasi tab aktif ke host yang cocok
+        // rule memulai rekaman sendiri dengan pengaturan yang sedang aktif.
+        if !forensicRecording, let host = webView.url?.host,
+           URL(string: selectedTab?.urlString ?? "")?.host == host,
+           autoRecordRules.contains(where: { $0.enabled && host.contains($0.host) }) {
+            startForensicRecording()
+            return
+        }
+        guard forensicRecording, !forensicPaused else { return }
         webView.evaluateJavaScript(WebForensics.recordFlagOn, completionHandler: nil)
         applyInterceptRules()
     }
@@ -2424,6 +2831,50 @@ extension BrowserSession {
 
     /// Pushes the rules + master switch to the current page (and re-pushes
     /// after every navigation via reapplyForensicsFlag).
+    static var autoRecordRulesFileURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("mjr-autorecord-rules.json")
+    }
+
+    func loadAutoRecordRules() {
+        guard let data = try? Data(contentsOf: Self.autoRecordRulesFileURL),
+              let rules = try? JSONDecoder().decode([AutoRecordRule].self, from: data) else { return }
+        autoRecordRules = rules
+    }
+
+    func saveAutoRecordRules() {
+        guard let data = try? JSONEncoder().encode(autoRecordRules) else { return }
+        try? data.write(to: Self.autoRecordRulesFileURL, options: .atomic)
+    }
+
+    func deleteForensicSession(host: String, id: UUID) {
+        guard var list = forensicSessions[host],
+              let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        let removed = list.remove(at: idx)
+        forensicSessions[host] = list
+        ForensicCustodyLog.append(action: "delete", host: host, session: removed.name, eventCount: removed.events.count)
+    }
+
+    /// Tandai / beri catatan pada satu event (R2-8). Ditandai + catatan
+    /// tidak ikut perbandingan diff, tapi ikut ekspor JSON/HTML.
+    func annotateForensicEvent(id: UUID, host: String, flagged: Bool, note: String) {
+        guard var bucket = forensicEvents[host],
+              let idx = bucket.firstIndex(where: { $0.id == id }) else { return }
+        bucket[idx].flagged = flagged
+        bucket[idx].note = note
+        forensicEvents[host] = bucket
+    }
+
+    func importHARSession(data: Data, name: String) {
+        let events = WebForensics.eventsFromHAR(data)
+        guard !events.isEmpty else { return }
+        let host = URL(string: events.first?.url ?? "")?.host ?? "impor-har"
+        let session = ForensicSession(name: name, host: host, startedAt: Date(), events: events, imported: true)
+        forensicSessions[host, default: []].append(session)
+        if forensicEvents[host] == nil { forensicEvents[host] = [] }
+        ForensicCustodyLog.append(action: "import", host: host, session: name, eventCount: events.count)
+    }
+
     func applyInterceptRules() {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -2727,6 +3178,9 @@ extension BrowserSession {
             case .idb: color = "#db2777"
             case .perf: color = "#ca8a04"
             case .drm: color = "#9333ea"
+            case .permission: color = "#059669"
+            case .console: color = "#dc2626"
+            case .storage: color = "#7c3aed"
             }
             return "<span style=\"display:inline-block;background:" + color + ";color:#fff;border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600\">" + esc(label) + "</span>"
         }
@@ -2827,6 +3281,9 @@ extension BrowserSession {
             case .idb: kindName = "IDB"
             case .perf: kindName = "Waterfall"
             case .drm: kindName = "DRM"
+            case .permission: kindName = "Izin"
+            case .console: kindName = "Console"
+            case .storage: kindName = "Penyimpanan"
             }
             var oneLine = esc(e.url)
             if e.kind == .hmac { oneLine = esc(e.algo + " " + e.hash + " — " + String(e.message.prefix(120))) }
@@ -2835,6 +3292,7 @@ extension BrowserSession {
             if e.kind == .eval || e.kind == .wasm || e.kind == .intercept { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .webrtc || e.kind == .sw || e.kind == .idb { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .drm { oneLine = esc(String(e.message.prefix(160))) }
+            if e.kind == .permission || e.kind == .console || e.kind == .storage { oneLine = esc(String(e.message.prefix(160))) }
             if e.kind == .perf { oneLine = esc("Waterfall · " + String(e.perf?.resources.count ?? 0) + " resource") }
             if e.kind == .key { oneLine = esc(String(e.keyInfo.prefix(160))) }
             if e.kind == .hash { oneLine = esc(String(e.hex.prefix(80))) }
@@ -2867,7 +3325,9 @@ extension BrowserSession {
             if !e.reqBody.isEmpty { more += "<b>Request body:</b> <code>" + esc(String(e.reqBody.prefix(1000))) + "</code><br>" }
             if !e.resBody.isEmpty { more += "<b>Response:</b> <code>" + esc(String(e.resBody.prefix(1000))) + "</code><br>" }
             if !e.stack.isEmpty { more += "<b>Pemanggil:</b><br><code>" + esc(e.stack) + "</code><br>" }
-            let detailCell = oneLine + (more.isEmpty ? "" : "<details><summary>Lihat detail</summary>" + more + "</details>")
+            var detailCell = oneLine + (more.isEmpty ? "" : "<details><summary>Lihat detail</summary>" + more + "</details>")
+            if e.flagged { detailCell = "⭐ " + detailCell }
+            if !e.note.isEmpty { detailCell += "<br><b>Catatan:</b> " + esc(e.note) }
             html += "<tr><td>" + tf.string(from: e.time) + "</td><td>" + badge(e.kind, kindName) + "</td><td>" + detailCell + "</td><td>" + (e.status > 0 ? String(e.status) : "—") + "</td></tr>"
         }
         html += "</table><p class=\"sub\">Dibuat oleh MJR Browser · Rekam Forensik v1.0.97</p></body></html>"
@@ -2876,6 +3336,7 @@ extension BrowserSession {
         do {
             try FileManager.default.createDirectory(at: DownloadStore.downloadsDirectory(), withIntermediateDirectories: true)
             try Data(html.utf8).write(to: url)
+            ForensicCustodyLog.append(action: "export", host: host, session: "live", eventCount: events.count)
             return url
         } catch { return nil }
     }
@@ -2907,6 +3368,7 @@ extension BrowserSession {
         do {
             try FileManager.default.createDirectory(at: DownloadStore.downloadsDirectory(), withIntermediateDirectories: true)
             try data.write(to: url)
+            ForensicCustodyLog.append(action: "export", host: host, session: "live", eventCount: report.events.count)
             return url
         } catch { return nil }
     }
@@ -2950,6 +3412,19 @@ struct ForensicsView: View {
     @State private var showingCompare = false
     @State private var showingSeqReplay = false
     @State private var showingStats = false
+    /// v1.2.52: mode Daftar/Linimasa (item 6), filter lanjutan + cakupan
+    /// pencarian lintas-host (R2-7), dan sheet fitur baru.
+    @State private var viewMode = "Daftar"
+    @State private var statusClass = "Semua"
+    @State private var methodFilter = "Semua"
+    @State private var minDurationMs = 0
+    @State private var searchScope = "Host ini"
+    @State private var showingSessions = false
+    @State private var showingAutoRecord = false
+    @State private var showingCustody = false
+    @State private var showingCompareEvents = false
+    @State private var showingAISummary = false
+    @State private var showingHARImport = false
 
     /// Websites that have recordings, most events first.
     private var hosts: [String] {
@@ -2970,45 +3445,82 @@ struct ForensicsView: View {
         session.forensicEvents[activeHost] ?? []
     }
 
-    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept", "WebRTC", "SW/Cache", "IndexedDB", "Waterfall", "DRM"] }
+    private var filters: [String] { ["Semua", "Request", "Token", "HMAC", "Media", "WebSocket", "EventSource", "DOM", "Pelacak", "Cookie", "Kunci", "Eval", "WASM", "Intercept", "WebRTC", "SW/Cache", "IndexedDB", "Waterfall", "DRM", "GraphQL", "Izin", "Console", "Penyimpanan", "Ditandai"] }
 
     private var endpoints: [ApiEndpoint] {
         EndpointExtractor.extract(from: hostEvents, pageHost: activeHost)
     }
 
+    private var methodsInEvents: [String] {
+        ["Semua"] + Array(Set(searchBase.map { $0.method.uppercased() }.filter { !$0.isEmpty })).sorted()
+    }
+
+    /// Dasar pencarian: host aktif saja, atau semua host (R2-7).
+    private var searchBase: [ForensicEvent] {
+        if searchScope == "Semua host" {
+            return session.forensicEvents.values.flatMap { $0 }.sorted { $0.time < $1.time }
+        }
+        return hostEvents
+    }
+
     private var filtered: [ForensicEvent] {
         var list: [ForensicEvent]
-        switch filter {
-        case "Request": list = hostEvents.filter { $0.kind == .request }
-        case "Token": list = hostEvents.filter { !$0.tokens.isEmpty }
-        case "HMAC": list = hostEvents.filter { $0.kind == .hmac }
-        case "Media": list = hostEvents.filter { $0.isMedia || $0.m3u8 != nil }
-        case "WebSocket": list = hostEvents.filter { $0.kind == .ws }
-        case "EventSource": list = hostEvents.filter { $0.kind == .sse }
-        case "DOM": list = hostEvents.filter { $0.kind == .dom }
-        case "Pelacak": list = hostEvents.filter { $0.kind == .track }
-        case "Cookie": list = hostEvents.filter { e in
-            e.kind == .request && (e.resHeaders.keys.contains { $0.lowercased() == "set-cookie" } || e.reqHeaders.keys.contains { $0.lowercased() == "cookie" })
-        }
-        case "Kunci": list = hostEvents.filter { $0.kind == .key || $0.kind == .hash }
-        case "Eval": list = hostEvents.filter { $0.kind == .eval }
-        case "WASM": list = hostEvents.filter { $0.kind == .wasm }
-        case "Intercept": list = hostEvents.filter { $0.kind == .intercept }
-        case "WebRTC": list = hostEvents.filter { $0.kind == .webrtc }
-        case "SW/Cache": list = hostEvents.filter { $0.kind == .sw }
-        case "IndexedDB": list = hostEvents.filter { $0.kind == .idb }
-        case "Waterfall": list = hostEvents.filter { $0.kind == .perf }
-        case "DRM": list = hostEvents.filter { $0.kind == .drm }
-        default: list = hostEvents
+        if viewMode == "Linimasa" {
+            // Linimasa: semua jenis digabung per waktu; filter jenis
+            // tidak dipakai, pencarian + filter lanjutan tetap berlaku.
+            list = searchBase
+        } else {
+            switch filter {
+            case "Request": list = searchBase.filter { $0.kind == .request }
+            case "Token": list = searchBase.filter { !$0.tokens.isEmpty }
+            case "HMAC": list = searchBase.filter { $0.kind == .hmac }
+            case "Media": list = searchBase.filter { $0.isMedia || $0.m3u8 != nil }
+            case "WebSocket": list = searchBase.filter { $0.kind == .ws }
+            case "EventSource": list = searchBase.filter { $0.kind == .sse }
+            case "DOM": list = searchBase.filter { $0.kind == .dom }
+            case "Pelacak": list = searchBase.filter { $0.kind == .track }
+            case "Cookie": list = searchBase.filter { e in
+                e.kind == .request && (e.resHeaders.keys.contains { $0.lowercased() == "set-cookie" } || e.reqHeaders.keys.contains { $0.lowercased() == "cookie" })
+            }
+            case "Kunci": list = searchBase.filter { $0.kind == .key || $0.kind == .hash }
+            case "Eval": list = searchBase.filter { $0.kind == .eval }
+            case "WASM": list = searchBase.filter { $0.kind == .wasm }
+            case "Intercept": list = searchBase.filter { $0.kind == .intercept }
+            case "WebRTC": list = searchBase.filter { $0.kind == .webrtc }
+            case "SW/Cache": list = searchBase.filter { $0.kind == .sw }
+            case "IndexedDB": list = searchBase.filter { $0.kind == .idb }
+            case "Waterfall": list = searchBase.filter { $0.kind == .perf }
+            case "DRM": list = searchBase.filter { $0.kind == .drm }
+            case "GraphQL": list = searchBase.filter { $0.isGraphQL }
+            case "Izin": list = searchBase.filter { $0.kind == .permission }
+            case "Console": list = searchBase.filter { $0.kind == .console }
+            case "Penyimpanan": list = searchBase.filter { $0.kind == .storage }
+            case "Ditandai": list = searchBase.filter { $0.flagged }
+            default: list = searchBase
+            }
         }
         let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return list }
-        return list.filter { e in
-            e.url.lowercased().contains(q) || e.method.lowercased().contains(q) || e.message.lowercased().contains(q)
-            || e.hex.lowercased().contains(q) || e.keyInfo.lowercased().contains(q) || e.stack.lowercased().contains(q)
-            || e.reqBody.lowercased().contains(q) || e.resBody.lowercased().contains(q)
-            || e.tokens.contains { $0.value.lowercased().contains(q) || $0.name.lowercased().contains(q) }
+        if !q.isEmpty {
+            list = list.filter { e in
+                e.url.lowercased().contains(q) || e.method.lowercased().contains(q) || e.message.lowercased().contains(q)
+                || e.hex.lowercased().contains(q) || e.keyInfo.lowercased().contains(q) || e.stack.lowercased().contains(q)
+                || e.reqBody.lowercased().contains(q) || e.resBody.lowercased().contains(q)
+                || e.direction.lowercased().contains(q)
+                || e.tokens.contains { $0.value.lowercased().contains(q) || $0.name.lowercased().contains(q) }
+            }
         }
+        // Filter lanjutan (R2-7): kelas status, method, durasi minimum.
+        if statusClass != "Semua", let cls = Int(statusClass.prefix(1)) {
+            list = list.filter { $0.status / 100 == cls }
+        }
+        if methodFilter != "Semua" {
+            list = list.filter { $0.method.uppercased() == methodFilter }
+        }
+        if minDurationMs > 0 {
+            list = list.filter { $0.durationMs >= minDurationMs }
+        }
+        if viewMode == "Linimasa" { list.sort { $0.time < $1.time } }
+        return list
     }
 
     var body: some View {
@@ -3016,8 +3528,8 @@ struct ForensicsView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     if session.forensicRecording {
-                        Label("Merekam…", systemImage: "record.circle.fill")
-                            .foregroundStyle(.red)
+                        Label(session.forensicPaused ? "Jeda — event tidak ditambah" : "Merekam…", systemImage: session.forensicPaused ? "pause.circle.fill" : "record.circle.fill")
+                            .foregroundStyle(session.forensicPaused ? .orange : .red)
                     } else {
                         Label(hostEvents.isEmpty ? "Belum merekam" : "Rekaman berhenti", systemImage: "record.circle")
                             .foregroundStyle(.secondary)
@@ -3025,6 +3537,12 @@ struct ForensicsView: View {
                     Text("\(hostEvents.count) event")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
+                    if session.forensicRecording {
+                        Button(session.forensicPaused ? "Lanjut" : "Jeda") {
+                            if session.forensicPaused { session.resumeForensicRecording() } else { session.pauseForensicRecording() }
+                        }
+                        .buttonStyle(.bordered)
+                    }
                     Button(session.forensicRecording ? "Berhenti" : "Mulai Rekam") {
                         if session.forensicRecording { session.stopForensicRecording() } else { session.startForensicRecording() }
                     }
@@ -3032,6 +3550,12 @@ struct ForensicsView: View {
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 10)
+                if let dropped = session.forensicDroppedCount[activeHost], dropped > 0 {
+                    Text("\(dropped) event lama terbuang karena batas \(BrowserSession.forensicEventCap) event. Penghitung jujur — tidak ada event palsu yang dibuat.")
+                        .font(.caption2).foregroundStyle(.orange)
+                        .padding(.horizontal)
+                        .padding(.bottom, 4)
+                }
                 Toggle("Rekam DRM saja (hemat memori)", isOn: $session.forensicDRMOnly)
                     .font(.caption)
                     .padding(.horizontal)
@@ -3087,17 +3611,59 @@ struct ForensicsView: View {
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 9))
                 .padding(.horizontal)
                 .padding(.bottom, 8)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(filters, id: \.self) { f in
-                            Button(f) { filter = f }
-                                .buttonStyle(.bordered)
-                                .tint(filter == f ? .accentColor : .secondary)
-                        }
+                HStack(spacing: 8) {
+                    Picker("Tampilan", selection: $viewMode) {
+                        Text("Daftar").tag("Daftar")
+                        Text("Linimasa").tag("Linimasa")
                     }
-                    .padding(.horizontal)
+                    .pickerStyle(.segmented)
+                    Picker("Cakupan", selection: $searchScope) {
+                        Text("Host ini").tag("Host ini")
+                        Text("Semua host").tag("Semua host")
+                    }
+                    .pickerStyle(.menu)
                 }
+                .padding(.horizontal)
+                .padding(.bottom, 6)
+                HStack(spacing: 8) {
+                    Picker("Status", selection: $statusClass) {
+                        ForEach(["Semua", "2xx", "3xx", "4xx", "5xx"], id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Picker("Method", selection: $methodFilter) {
+                        ForEach(methodsInEvents, id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Picker("Durasi", selection: $minDurationMs) {
+                        Text("Semua durasi").tag(0)
+                        Text("≥ 100 ms").tag(100)
+                        Text("≥ 500 ms").tag(500)
+                        Text("≥ 1 dtk").tag(1000)
+                    }
+                    .pickerStyle(.menu)
+                    Spacer()
+                }
+                .font(.caption)
+                .padding(.horizontal)
                 .padding(.bottom, 8)
+                if viewMode == "Daftar" {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(filters, id: \.self) { f in
+                                Button(f) { filter = f }
+                                    .buttonStyle(.bordered)
+                                    .tint(filter == f ? .accentColor : .secondary)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+                    .padding(.bottom, 8)
+                } else {
+                    Text("Linimasa: semua jenis event digabung urut waktu; filter jenis tidak dipakai, pencarian + filter lanjutan tetap berlaku.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .padding(.horizontal)
+                        .padding(.bottom, 8)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         Button("Intercept & Breakpoint") { showingIntercept = true }
@@ -3255,6 +3821,12 @@ struct ForensicsView: View {
                             Button("Cookie pihak ketiga") { showingThirdParty = true }
                             Button("Replay berurutan (dengan jeda)") { showingSeqReplay = true }
                             Button("Statistik rekaman") { showingStats = true }
+                            Button("Sesi rekaman (bernama)") { showingSessions = true }
+                            Button("Rule rekam-otomatis per host") { showingAutoRecord = true }
+                            Button("Bandingkan dua event") { showingCompareEvents = true }
+                            Button("Impor HAR") { showingHARImport = true }
+                            Button("Ringkasan AI (agregat teredaksi)") { showingAISummary = true }
+                            Button("Log chain-of-custody") { showingCustody = true }
                         }
                         Section("Timeline") {
                             ForEach(filtered) { event in
@@ -3262,7 +3834,9 @@ struct ForensicsView: View {
                                     get: { expanded.contains(event.id) },
                                     set: { isOn in if isOn { expanded.insert(event.id) } else { expanded.remove(event.id) } }
                                 )) {
-                                    ForensicDetailView(event: event, hostEvents: hostEvents, onReplay: { replayEvent = event })
+                                    ForensicDetailView(event: event, hostEvents: hostEvents, onReplay: { replayEvent = event }, onAnnotate: { id, flagged, note in
+                                        session.annotateForensicEvent(id: id, host: activeHost, flagged: flagged, note: note)
+                                    })
                                 } label: {
                                     ForensicRowView(event: event)
                                 }
@@ -3388,6 +3962,43 @@ struct ForensicsView: View {
                     .mjrSheetGlass()
                     .scrollContentBackground(.hidden)
             }
+            .sheet(isPresented: $showingSessions) {
+                ForensicSessionsView(session: session, host: activeHost)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
+            }
+            .sheet(isPresented: $showingAutoRecord) {
+                AutoRecordRulesView(session: session)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
+            }
+            .sheet(isPresented: $showingCustody) {
+                CustodyLogView()
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
+            }
+            .sheet(isPresented: $showingCompareEvents) {
+                CompareEventsView(events: hostEvents, host: activeHost)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
+            }
+            .sheet(isPresented: $showingAISummary) {
+                ForensicAISummaryView(session: session, host: activeHost, events: hostEvents)
+                    .mjrSheetGlass()
+                    .scrollContentBackground(.hidden)
+            }
+            .fileImporter(isPresented: $showingHARImport, allowedContentTypes: [UTType(filenameExtension: "har") ?? .json, .json], allowsMultipleSelection: false) { result in
+                if case let .success(urls) = result, let url = urls.first {
+                    let name = "Impor " + url.deletingPathExtension().lastPathComponent
+                    let read = { (u: URL) -> Data? in try? Data(contentsOf: u) }
+                    if url.startAccessingSecurityScopedResource() {
+                        defer { url.stopAccessingSecurityScopedResource() }
+                        if let data = read(url) { session.importHARSession(data: data, name: name) }
+                    } else if let data = read(url) {
+                        session.importHARSession(data: data, name: name)
+                    }
+                }
+            }
             .sheet(isPresented: $showingSecrets) {
                 SecretScanView(findings: secretFindings)
                     .mjrSheetGlass()
@@ -3426,12 +4037,12 @@ struct ForensicsView: View {
                     .mjrSheetGlass()
                     .scrollContentBackground(.hidden)
             }
-            .onAppear { session.loadInterceptRules() }
+            .onAppear { session.loadInterceptRules(); session.loadAutoRecordRules() }
         }
     }
 }
 
-private struct ForensicRowView: View {
+struct ForensicRowView: View {
     var event: ForensicEvent
 
     var body: some View {
@@ -3466,6 +4077,9 @@ private struct ForensicRowView: View {
         case .idb: return "internaldrive"
         case .perf: return "chart.bar"
         case .drm: return "lock.fill"
+        case .permission: return "lock.shield"
+        case .console: return "exclamationmark.triangle"
+        case .storage: return "externaldrive"
         }
     }
 
@@ -3487,6 +4101,9 @@ private struct ForensicRowView: View {
         case .idb: return .pink
         case .perf: return .yellow
         case .drm: return .purple
+        case .permission: return .green
+        case .console: return .red
+        case .storage: return .indigo
         }
     }
 
@@ -3527,6 +4144,12 @@ private struct ForensicRowView: View {
             return "Waterfall · " + String(event.perf?.resources.count ?? 0) + " request"
         case .drm:
             return "DRM: " + String(event.message.split(separator: "\n").first ?? "DRM dipakai")
+        case .permission:
+            return "Izin: " + String(event.message.split(separator: "\n").first ?? "")
+        case .console:
+            return "Console: " + String(event.message.prefix(90))
+        case .storage:
+            return "Storage: " + String(event.message.prefix(90))
         }
     }
 
@@ -3571,6 +4194,8 @@ private struct ForensicRowView: View {
             return String(event.message.prefix(90))
         case .drm:
             return event.keyInfo.isEmpty ? String(event.message.prefix(90)) : event.keyInfo + (event.algo.isEmpty ? "" : " · " + event.algo)
+        case .permission, .console, .storage:
+            return String(event.message.prefix(90))
         }
     }
 
@@ -3604,10 +4229,13 @@ private struct ScreenshotImage: View {
     }
 }
 
-private struct ForensicDetailView: View {
+struct ForensicDetailView: View {
     var event: ForensicEvent
     var hostEvents: [ForensicEvent] = []
     var onReplay: (() -> Void)? = nil
+    var onAnnotate: ((UUID, Bool, String) -> Void)? = nil
+    @State private var flaggedState = false
+    @State private var noteState = ""
     @State private var mediaSaving = false
     @State private var mediaSaved: String?
     @State private var gqlLoading = false
@@ -3681,6 +4309,7 @@ private struct ForensicDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            flagSection
             screenshotSection
             stackSection
             tokensSection
@@ -3701,8 +4330,82 @@ private struct ForensicDetailView: View {
             perfSection
             m3u8Section
             requestSection
+            graphqlSection
+            extraKindSection
+            jsonSection
+            jwtSection
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private var flagSection: some View {
+        DetailSection(title: "Tandai & catatan") {
+            if event.flagged { Text("Event ini ditandai ⭐").font(.caption).foregroundStyle(.orange) }
+            if onAnnotate != nil {
+                Toggle("Ditandai", isOn: $flaggedState)
+                    .font(.caption)
+                    .onChange(of: flaggedState) { _ in onAnnotate?(event.id, flaggedState, noteState) }
+                TextField("Catatan untuk event ini…", text: $noteState)
+                    .font(.caption)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { onAnnotate?(event.id, flaggedState, noteState) }
+                Button("Simpan catatan") { onAnnotate?(event.id, flaggedState, noteState) }
+                    .font(.caption)
+            }
+            if !event.note.isEmpty { Text("Catatan: " + event.note).font(.caption2).foregroundStyle(.secondary) }
+        }
+        .onAppear { flaggedState = event.flagged; noteState = event.note }
+    }
+
+    private var jsonBody: (label: String, value: Any)? {
+        for (label, text) in [("Response", event.resBody), ("Request", event.reqBody)] {
+            guard text.count < 200_000, !text.isEmpty, let data = text.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) else { continue }
+            return (label, obj)
+        }
+        return nil
+    }
+
+    @ViewBuilder private var jsonSection: some View {
+        if let jb = jsonBody {
+            DetailSection(title: "Pohon JSON (" + jb.label + ")") {
+                JSONTreeView(value: jb.value, label: "root")
+            }
+        }
+    }
+
+    @ViewBuilder private var jwtSection: some View {
+        if let jwt = WebForensics.firstFullJWT(in: event), let payload = WebForensics.decodeJWTPayload(jwt) {
+            DetailSection(title: "Payload JWT (lengkap, klaim sensitif disamarkan)") {
+                Text(payload).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var graphqlSection: some View {
+        if event.isGraphQL {
+            DetailSection(title: "GraphQL") {
+                Text("Operasi: " + (event.gqlOperation.isEmpty ? "?" : event.gqlOperation)).font(.caption)
+                let keys = graphqlVariableKeys(event.reqBody)
+                if !keys.isEmpty { Text("Kunci variables (bukan nilainya): " + keys.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    private func graphqlVariableKeys(_ body: String) -> [String] {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let vars = obj["variables"] as? [String: Any] else { return [] }
+        return vars.keys.sorted()
+    }
+
+    @ViewBuilder private var extraKindSection: some View {
+        if event.kind == .permission || event.kind == .console || event.kind == .storage {
+            DetailSection(title: event.kind == .permission ? "Izin" : event.kind == .console ? "Error halaman" : "Penyimpanan") {
+                if !event.message.isEmpty { Text(event.message).font(.caption).textSelection(.enabled) }
+                if !event.stack.isEmpty { Text(event.stack).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled) }
+            }
+        }
     }
 
     @ViewBuilder private var screenshotSection: some View {
@@ -4569,7 +5272,7 @@ private struct ReplayView: View {
 
 /// Shows what changed between a saved baseline recording and the current
 /// one: new/removed endpoints, new tokens, new cookies, new HMACs.
-private struct ForensicDiffView: View {
+struct ForensicDiffView: View {
     var diff: ForensicDiff
     @Environment(\.dismiss) private var dismiss
 
@@ -4577,7 +5280,7 @@ private struct ForensicDiffView: View {
         NavigationStack {
             List {
                 if diff.isEmpty {
-                    Text("Tidak ada perbedaan dengan baseline — endpoint, token, cookie, dan HMAC yang sama.")
+                    Text("Tidak ada perbedaan dengan baseline — endpoint, header, body, token, cookie, dan HMAC yang sama.")
                         .foregroundStyle(.secondary)
                 }
                 if !diff.endpointsAdded.isEmpty {
@@ -4588,6 +5291,26 @@ private struct ForensicDiffView: View {
                 if !diff.endpointsRemoved.isEmpty {
                     Section("Endpoint hilang (\(diff.endpointsRemoved.count))") {
                         ForEach(diff.endpointsRemoved, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                    }
+                }
+                if !diff.headersAdded.isEmpty {
+                    Section("Header baru (\(diff.headersAdded.count))") {
+                        ForEach(diff.headersAdded, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                    }
+                }
+                if !diff.headersRemoved.isEmpty {
+                    Section("Header hilang (\(diff.headersRemoved.count))") {
+                        ForEach(diff.headersRemoved, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                    }
+                }
+                if !diff.headersChanged.isEmpty {
+                    Section("Header berubah nilainya (\(diff.headersChanged.count)) — nama saja, nilai tidak ditampilkan") {
+                        ForEach(diff.headersChanged, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                    }
+                }
+                if !diff.bodiesChanged.isEmpty {
+                    Section("Body berubah (\(diff.bodiesChanged.count)) — hash body berbeda, isi tidak ditampilkan") {
+                        ForEach(diff.bodiesChanged, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
                     }
                 }
                 if !diff.tokensAdded.isEmpty {
@@ -4845,6 +5568,28 @@ private struct RecordingStatsView: View {
 
     private var tokenCount: Int { events.reduce(0) { $0 + $1.tokens.count } }
 
+    /// Pola (item 7): 10 request terlambat, 10 body terbesar, dan
+    /// request identik yang berulang (method + URL, ≥3x).
+    private var slowest: [(String, Int)] {
+        let reqs = events.filter { $0.kind == .request }
+        return Array(reqs.sorted { $0.durationMs > $1.durationMs }.prefix(10).map {
+            ($0.method.uppercased() + " " + (URL(string: $0.url)?.host ?? "") + (URL(string: $0.url)?.path ?? ""), $0.durationMs)
+        })
+    }
+
+    private var largest: [(String, Int)] {
+        let reqs = events.filter { $0.kind == .request }
+        return Array(reqs.map { e in
+            (e.method.uppercased() + " " + (URL(string: e.url)?.host ?? "") + (URL(string: e.url)?.path ?? ""), e.reqBody.utf8.count + e.resBody.utf8.count)
+        }.sorted { $0.1 > $1.1 }.prefix(10))
+    }
+
+    private var repeated: [(String, Int)] {
+        let reqs = events.filter { $0.kind == .request }
+        let grouped = Dictionary(grouping: reqs, by: { $0.method.uppercased() + " " + $0.url })
+        return grouped.map { ($0.key, $0.value.count) }.filter { $0.1 >= 3 }.sorted { $0.1 > $1.1 }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -4870,6 +5615,24 @@ private struct RecordingStatsView: View {
                         Text("(belum ada request)").foregroundStyle(.secondary)
                     }
                     ForEach(topEndpoints, id: \.0) { ep, c in
+                        HStack(alignment: .top) { Text(ep).font(.caption).textSelection(.enabled); Spacer(); Text("\(c)x").font(.caption).bold() }
+                    }
+                }
+                Section("Pola — 10 request terlambat") {
+                    if slowest.isEmpty { Text("(belum ada request)").foregroundStyle(.secondary) }
+                    ForEach(slowest, id: \.0) { ep, ms in
+                        HStack(alignment: .top) { Text(ep).font(.caption).textSelection(.enabled); Spacer(); Text("\(ms) ms").font(.caption).bold() }
+                    }
+                }
+                Section("Pola — 10 body terbesar") {
+                    if largest.isEmpty { Text("(belum ada request)").foregroundStyle(.secondary) }
+                    ForEach(largest, id: \.0) { ep, bytes in
+                        HStack(alignment: .top) { Text(ep).font(.caption).textSelection(.enabled); Spacer(); Text("\(bytes) B").font(.caption).bold() }
+                    }
+                }
+                Section("Pola — request identik berulang (≥3x)") {
+                    if repeated.isEmpty { Text("(tidak ada pengulangan)").foregroundStyle(.secondary) }
+                    ForEach(repeated, id: \.0) { ep, c in
                         HStack(alignment: .top) { Text(ep).font(.caption).textSelection(.enabled); Spacer(); Text("\(c)x").font(.caption).bold() }
                     }
                 }
@@ -5766,5 +6529,174 @@ private struct SinkScanView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Selesai") { dismiss() } } }
         }
+    }
+}
+
+// MARK: - v1.2.52: sesi rekaman, rule rekam-otomatis, custody log, HAR, JWT penuh
+
+/// Rule rekam-otomatis per host (item 9): host mengandung substring ini
+/// -> rekaman mulai sendiri saat navigasi. Pola simpan sama seperti
+/// InterceptRule (file JSON di Documents).
+struct AutoRecordRule: Identifiable, Codable {
+    var id = UUID()
+    var host: String
+    var enabled = true
+}
+
+/// Satu sesi rekaman bernama per host (item 10 + R2-10). Hanya di memori
+/// — hilang kalau app di-force-kill (item 2 tidak disetujui).
+struct ForensicSession: Identifiable, Codable {
+    var id = UUID()
+    var name: String
+    var host: String
+    var startedAt = Date()
+    var events: [ForensicEvent]
+    var imported = false
+}
+
+/// Chain-of-custody log (R2-11): JSONL append-only di Application
+/// Support (bukan Documents/Downloads, tidak dibagikan lewat LAN).
+/// Tamper-evident, bukan tamper-proof: file-nya tetap bisa dihapus
+/// dari luar app.
+enum ForensicCustodyLog {
+    static var fileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("MJRBrowser", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("mjr-custody-log.jsonl")
+    }
+
+    static var deviceModel: String {
+        #if os(iOS)
+        UIDevice.current.model
+        #else
+        ProcessInfo.processInfo.operatingSystemVersionString
+        #endif
+    }
+
+    static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
+    static func append(action: String, host: String, session: String, eventCount: Int) {
+        let entry: [String: Any] = [
+            "time": ISO8601DateFormatter().string(from: Date()),
+            "action": action,
+            "host": host,
+            "session": session,
+            "device": deviceModel,
+            "appVersion": appVersion,
+            "eventCount": eventCount,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: entry),
+              let line = String(data: data, encoding: .utf8),
+              let bytes = (line + "\n").data(using: .utf8) else { return }
+        let url = fileURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                try? handle.write(contentsOf: bytes)
+                try? handle.close()
+            }
+        } else {
+            try? bytes.write(to: url, options: .atomic)
+        }
+    }
+
+    static func entries() -> [String] {
+        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").map(String.init).suffix(200)
+    }
+}
+
+extension WebForensics {
+    /// Parse file HAR menjadi event request (R2-10). Body/header dibatasi
+    /// seperti tangkapan live. Token tidak dihitung ulang (butuh konteks
+    /// HMAC) — analisis token tetap dari rekaman live.
+    static func eventsFromHAR(_ data: Data) -> [ForensicEvent] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let log = obj["log"] as? [String: Any],
+              let entries = log["entries"] as? [[String: Any]] else { return [] }
+        func headers(_ d: [String: Any]) -> [String: String] {
+            var h: [String: String] = [:]
+            for item in (d["headers"] as? [[String: Any]] ?? []) {
+                if let n = item["name"] as? String, let v = item["value"] as? String { h[n] = v }
+            }
+            return h
+        }
+        var out: [ForensicEvent] = []
+        for entry in entries {
+            guard let req = entry["request"] as? [String: Any], let url = req["url"] as? String else { continue }
+            let resp = entry["response"] as? [String: Any] ?? [:]
+            let reqBody = (req["postData"] as? [String: Any])?["text"] as? String ?? ""
+            let resContent = (resp["content"] as? [String: Any]) ?? [:]
+            let resBody = resContent["text"] as? String ?? ""
+            let mime = resContent["mimeType"] as? String ?? ""
+            var ev = ForensicEvent(
+                kind: .request,
+                method: req["method"] as? String ?? "GET",
+                url: url,
+                status: (resp["status"] as? NSNumber)?.intValue ?? 0,
+                durationMs: Int((entry["time"] as? NSNumber)?.doubleValue ?? 0),
+                reqHeaders: headers(req),
+                reqBody: String(reqBody.prefix(4000)),
+                resHeaders: headers(resp),
+                resBody: String(resBody.prefix(20000)),
+                mimeType: mime)
+            let lower = url.lowercased()
+            if lower.contains("graphql") || ev.reqBody.contains("operationName") || ev.reqBody.contains("\"query\"") {
+                ev.isGraphQL = true
+                ev.gqlOperation = gqlOperationName(ev.reqBody)
+            }
+            let ext = URL(string: url)?.pathExtension.lowercased() ?? ""
+            ev.isMedia = ["mp4", "mov", "m4v", "webm", "mkv", "ts", "m4a", "mp3"].contains(ext)
+                || mime.lowercased().hasPrefix("video/") || mime.lowercased().hasPrefix("audio/")
+            out.append(ev)
+        }
+        return out
+    }
+
+    /// Payload JWT lengkap sebagai JSON (R2-6). Nilai klaim yang
+    /// polanya seperti secret disamarkan — tidak pernah tampil utuh.
+    static func decodeJWTPayload(_ token: String) -> String? {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              let payloadData = base64URLDecode(String(parts[1])),
+              let payload = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else { return nil }
+        let secretKeys = ["token", "secret", "password", "passwd", "pwd", "api_key", "apikey", "auth", "credential", "session", "cookie", "private"]
+        func masked(_ v: Any) -> Any {
+            if let d = v as? [String: Any] {
+                var o: [String: Any] = [:]
+                for (k, val) in d {
+                    if secretKeys.contains(where: { k.lowercased().contains($0) }) { o[k] = "••• (disamarkan)" }
+                    else { o[k] = masked(val) }
+                }
+                return o
+            }
+            if let a = v as? [Any] { return a.map { masked($0) } }
+            return v
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: masked(payload), options: [.prettyPrinted, .sortedKeys]),
+              let s = String(data: data, encoding: .utf8) else { return nil }
+        return s
+    }
+
+    /// Token JWT utuh pertama yang ditemukan di header/body event
+    /// (TokenFinding hanya menyimpan 120 karakter pertama, tidak cukup
+    /// untuk decode payload).
+    static func firstFullJWT(in event: ForensicEvent) -> String? {
+        var candidates: [String] = []
+        candidates.append(contentsOf: event.reqHeaders.values)
+        candidates.append(contentsOf: event.resHeaders.values)
+        candidates.append(event.reqBody)
+        candidates.append(event.resBody)
+        for c in candidates {
+            if decodeJWT(c) != nil { return c }
+            for piece in c.split(separator: " ") {
+                let t = String(piece).trimmingCharacters(in: CharacterSet(charactersIn: "\"',;"))
+                if t.filter({ $0 == "." }).count == 2, decodeJWT(t) != nil { return t }
+            }
+        }
+        return nil
     }
 }
