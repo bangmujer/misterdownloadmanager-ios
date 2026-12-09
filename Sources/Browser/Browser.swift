@@ -6958,6 +6958,10 @@ struct BrowserView: View {
     /// chrome 6pt di mode Bening saja (v1.2.34), mengikuti tab bar
     /// yang juga diturunkan 6pt — Reguler tidak berubah.
     @Environment(\.mjrGlassStyle) private var glassStyle
+    /// Tinggi layout chrome bawah Bening mentah (v1.2.44, ditanam
+    /// ContentView): dipakai chromeDrop di bawah. Nol di luar
+    /// cabang Bening.
+    @Environment(\.mjrBottomChromeHeight) private var measuredBottomChromeHeight: CGFloat
     /// When the browser lives in the bottom tab bar, "Kembali ke
     /// Download" switches to the Downloads tab instead of dismissing.
     var onExitToDownloads: (() -> Void)? = nil
@@ -7837,6 +7841,24 @@ struct BrowserView: View {
     // big for the Swift type-checker ("try breaking up the expression
     // into distinct sub-expressions", exit 65, all 3 v1.1.18 jobs).
     // Hoisting it into its own function keeps `body` small enough.
+    /// Seberapa jauh chrome diturunkan saat tab bar disembunyikan
+    /// (v1.2.44, khusus Bening + opsi sembunyikan-tab-bar nyala):
+    /// sebesar tinggi layout chrome bawah itu sendiri, supaya pil
+    /// (yang saat scroll ke bawah selalu pil kecil, karena sinyalnya
+    /// sama dengan pil menciut) duduk di tepi bawah seperti tanpa
+    /// tab bar; begitu tab bar muncul lagi, drop kembali 0 dan pil
+    /// naik ke posisi semula di atas tab bar. Di Reguler nilainya 0
+    /// karena tinggi terukur tidak ditanam di cabang itu — di sana
+    /// tab bar sistem yang sembunyi ikut mengecilkan safe area,
+    /// jadi pil sudah turun sendiri. Animasi ikut spring yang sama
+    /// dengan pil menciut (value: chromeCollapsed di padding bawah).
+    private var chromeDrop: CGFloat {
+        guard glassStyle == .clear,
+              store.browserSettings.autoHideTabBarOnScroll,
+              store.tabBarHiddenByScroll else { return 0 }
+        return measuredBottomChromeHeight
+    }
+
     private func iphoneBrowserView(bottomSafeInset: CGFloat) -> some View {
         ZStack(alignment: .bottom) {
             Color.clear.ignoresSafeArea()
@@ -7952,8 +7974,11 @@ struct BrowserView: View {
         // chrome turun total 12pt mengikuti tab bar kustom yang
         // diturunkan 12pt di ContentView; bingkai terukur
         // (NavBarFrameKey) ikut bergeser, jadi clearance lift
-        // script menyesuaikan sendiri.
-        .padding(.bottom, bottomSafeInset + (glassStyle == .clear ? -6 : 6))
+        // script menyesuaikan sendiri. v1.2.44: saat tab bar
+        // disembunyikan, chromeDrop menurunkan pil sebesar tinggi
+        // chrome bawah (duduk di tepi bawah); tab bar muncul lagi
+        // pil naik ke posisi semula.
+        .padding(.bottom, bottomSafeInset + (glassStyle == .clear ? -6 : 6) - chromeDrop)
         .animation(.spring(response: 0.5, dampingFraction: 0.9, blendDuration: 0), value: session.chromeCollapsed)
         }
     }
@@ -8363,23 +8388,19 @@ struct BrowserView: View {
                     // v1.2.38 + v1.2.39, khusus Bening: pil kecil
                     // host diturunkan total 12pt supaya tidak mepet
                     // ke kartu di atasnya (offset visual pada pilnya
-                    // saja; pil besar, tombol back, dan titik tiga
-                    // tidak ikut berubah).
+                    // saja; pil besar dan titik tiga tidak ikut
+                    // berubah).
                     .offset(y: glassStyle == .clear ? 12 : 0)
                 Spacer()
             } else {
-            Button { session.goBack() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .background { Circle().fill(.clear).mjrGlassDisc() }
-            }
-            .foregroundStyle(.primary)
-            .disabled(session.selectedTab?.canGoBack != true)
-            .opacity(session.selectedTab?.canGoBack == true ? 1 : 0.4)
-            .transition(.scale(scale: 0.85).combined(with: .opacity).combined(with: .move(edge: .bottom)))
-            .onLongPressGesture { showingBackHistory = true }
-
+            // v1.2.44: tombol Back (chevron kiri) dihapus atas
+            // permintaan user — cakram "<" di samping kiri pil yang
+            // kelihatan mengambang di samping tab Unduhan itu tombol
+            // ini. Mundur tetap bisa lewat geser tepi / shortcut /
+            // navbar Mac. Sheet riwayat-mundur (showingBackHistory)
+            // tetap ada di kode dan bisa diekspos lagi lewat menu
+            // kalau nanti dibutuhkan; long-press pemicunya ikut
+            // terhapus bersama tombol ini.
             addressPill
                 .matchedGeometryEffect(id: "chromePill", in: pillMorphNamespace)
 

@@ -53,6 +53,23 @@ extension EnvironmentValues {
     }
 }
 
+/// Tinggi layout chrome bawah Bening mentah (v1.2.44): dipakai
+/// BrowserView untuk menurunkan pil saat tab bar disembunyikan
+/// (drop = tinggi ini, supaya pil duduk di tepi bawah seperti
+/// tanpa tab bar). Nol di luar cabang Bening. Dipisah dari
+/// clearance di atas (yang sudah dikurangi offset + celah) karena
+/// drop butuh tinggi layout penuhnya.
+struct MJRBottomChromeHeightKey: EnvironmentKey {
+    static var defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var mjrBottomChromeHeight: CGFloat {
+        get { self[MJRBottomChromeHeightKey.self] }
+        set { self[MJRBottomChromeHeightKey.self] = newValue }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
     @StateObject private var player = MediaPlayer()
@@ -177,6 +194,8 @@ struct ContentView: View {
                 // aplikasi (v1.2.42): detail view membacanya lewat
                 // environment, dock Unduhan memakainya langsung.
                 .environment(\.mjrBottomChromeClearance, bottomChromeClearance)
+                // Tinggi layout mentah untuk drop pil (v1.2.44).
+                .environment(\.mjrBottomChromeHeight, bottomChromeHeight)
                 .safeAreaInset(edge: .bottom) {
                     // v1.2.43: AnyView di sini (pola perbaikan crash
                     // v1.2.31) — isi inset Bening (GeometryReader

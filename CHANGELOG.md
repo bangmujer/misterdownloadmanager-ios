@@ -1,3 +1,8 @@
+## [1.2.44] - 2026-12-09
+
+- Pil kecil ikut turun ke tepi bawah saat tab bar disembunyikan (khusus Bening + opsi sembunyikan-tab-bar nyala): sebelumnya tab bar meluncur turun tapi pil tetap di posisi semula karena inset layout tidak berubah; sekarang padding bawah chrome dikurangi sebesar tinggi layout chrome bawah yang terukur, jadi pil kecil duduk di tepi bawah seperti tanpa tab bar, dan begitu tab bar muncul lagi pil naik ke posisi semula di atas tab bar — dengan spring yang sama dengan pil menciut. Di Reguler tidak ada perubahan (tab bar sistem yang sembunyi sudah mengecilkan safe area, pil turun sendiri).
+- Tombol Back (cakram "<" di kiri pil, yang tampak mengambang di samping tab Unduhan) dihapus dari floating navbar iPhone/iPad atas permintaan user. Mundur tetap bisa lewat geser tepi / shortcut keyboard / navbar Mac; sheet riwayat-mundur tetap ada di kode dan bisa diekspos lagi lewat menu kalau dibutuhkan.
+
 ## [1.2.43] - 2026-12-09
 
 - Perbaikan crash saat aplikasi dibuka di 1.2.42 (force close <1 detik setelah launch, EXC_BAD_ACCESS di stack guard, log menunjukkan resolusi metadata Swift berekursi puluhan tingkat di decodeMangledType — persis crash v1.2.30): lapisan modifier yang ditambahkan 1.2.42 di inset bawah Bening (ukur tinggi + preference + environment + animasi sembunyi) membuat tipe generik body ContentView terlalu dalam dan meluap stack saat render pertama. Sekarang isi inset Bening dan baris kapsul/disc dibungkus AnyView, dan kelima halaman di TabView Reguler juga dibungkus AnyView — pola yang sama dengan perbaikan v1.2.31 — supaya komputasi metadata terpecah jadi bagian-bagian kecil. Tidak ada perubahan perilaku: semua fitur 1.2.42 (clearance otomatis, panel YouTube setinggi HP, opsi sembunyi tab bar, slider buram) tetap sama.
