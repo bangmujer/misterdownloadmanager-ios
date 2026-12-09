@@ -1,3 +1,7 @@
+## [1.2.50] - 2026-12-09
+
+- Perbaikan build: v1.2.49 gagal compile di target Catalyst (IPA + DMG, Native hijau) karena satu baris di prompt izin kamera/mikrofon memakai `session` tanpa `self.` eksplisit di dalam closure `Task` yang bersarang di closure `[weak self]` — Swift menuntut capture eksplisit di situ. Sekarang `self.session.pendingMediaPermission`. Error escape v1.2.47/48 sudah tidak muncul lagi. Tidak ada perubahan perilaku.
+
 ## [1.2.49] - 2026-12-09
 
 - Perbaikan build: v1.2.47 dan v1.2.48 gagal compile di semua target karena satu baris regex JS baru (dialog guard `isDialogLike`) memakai `\s` tunggal di dalam literal string Swift `"""` — Swift membacanya sebagai escape sequence tidak valid. Sekarang ditulis `\\s` seperti regex lain di literal yang sama. Tidak ada perubahan perilaku selain build yang jalan lagi.

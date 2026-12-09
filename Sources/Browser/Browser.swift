@@ -6987,7 +6987,7 @@ struct BrowserWebView: UIViewRepresentable {
                     session.pendingMediaPermission = nil
                     decide(granted)
                 }
-                Task { @MainActor in session.pendingMediaPermission = request }
+                Task { @MainActor in self.session.pendingMediaPermission = request }
             }
             if (!needsCamera || cameraStatus == .authorized) && (!needsMic || micStatus == .authorized) {
                 proceedAfterSystem()
