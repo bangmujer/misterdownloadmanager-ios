@@ -1,3 +1,7 @@
+## [1.2.48] - 2026-12-09
+
+- Cakram Back ("<") ditampilkan lagi di floating navbar browser atas permintaan user, membalik penghapusan di 1.2.44: cakram kaca 44pt di kiri pil alamat, hanya saat chrome expanded (collapsed tetap pil kecil). Ketuk untuk mundur (redup kalau tidak bisa mundur), tekan lama untuk membuka sheet riwayat-mundur; menu "Riwayat Mundur" tetap ada.
+
 ## [1.2.47] - 2026-12-09
 
 - Perbaikan sekaligus dari audit source code menyeluruh (121 temuan, 3 isu Critical unik): Zip Slip di impor ekstensi ditutup (jalur aman + tolak symlink + batas ukuran), probe unduhan tidak lagi menahan seluruh berkas di RAM, hapus unduhan di Mac native kini minta konfirmasi, error HTTP 403 latar tidak lagi dibaca sebagai jeda, validasi Range/206 mencegah segmen tercampur, nama berkas sama tidak lagi berbagi `.part`, checksum gagal mengkarantina berkas, agen AI minta izin sebelum tool yang mengubah (dan hasil storage/jaringan/HTML disunting), simpan login hanya dari frame utama + host cocok, halaman remote lolos dari injeksi lewat nama berkas, server remote berhenti saat app di background, izin kamera/mikrofon per origin, dialog JS diantrekan, HLS mengikuti master playlist + retry segmen, torrent dibatasi/dtimeout/diresume per piece, state disimpan lossy + terdebounce, dan puluhan perbaikan UX kecil (menit scheduler, konfirmasi hapus, riwayat-mundur lewat menu, slider skala antarmuka yang tidak berfungsi dihapus). Perilaku Bening yang sudah dihapus di 1.2.46 tidak dikembalikan; panel YouTube + sembunyikan tab bar tetap ada.

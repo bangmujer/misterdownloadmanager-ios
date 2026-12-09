@@ -8655,13 +8655,30 @@ struct BrowserView: View {
                 collapsedHostPill
                 Spacer()
             } else {
-            // v1.2.44: tombol Back (chevron kiri) dihapus atas
-            // permintaan user — cakram "<" di samping kiri pil yang
-            // kelihatan mengambang di samping tab Unduhan itu tombol
-            // ini. Mundur tetap bisa lewat geser tepi / shortcut /
-            // navbar Mac. Sheet riwayat-mundur dibuka lewat menu
-            // "Riwayat Mundur" (audit M1); long-press pemicunya ikut
-            // terhapus bersama tombol ini.
+            // v1.2.48: cakram Back ditampilkan lagi atas permintaan
+            // user (membalik penghapusan v1.2.44). Hanya di state
+            // expanded; collapsed tetap pil kecil saja. Ketuk =
+            // mundur; tekan lama = sheet riwayat-mundur (kalau
+            // riwayat kosong, tekan lama ikut mundur supaya ketukan
+            // lambat tidak hilang begitu saja).
+            Button { session.goBack() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .background { Circle().fill(.clear).mjrGlassDisc() }
+            }
+            .foregroundStyle(.primary)
+            .disabled(session.selectedTab?.canGoBack != true)
+            .opacity(session.selectedTab?.canGoBack == true ? 1 : 0.4)
+            .onLongPressGesture {
+                if session.backListItems().isEmpty {
+                    session.goBack()
+                } else {
+                    showingBackHistory = true
+                }
+            }
+            .transition(.scale(scale: 0.85).combined(with: .opacity).combined(with: .move(edge: .bottom)))
+
             addressPill
                 .matchedGeometryEffect(id: "chromePill", in: pillMorphNamespace)
 
