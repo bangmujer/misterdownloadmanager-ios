@@ -2,13 +2,14 @@
 // Adapted from CefSwift's Examples/Xcode/CefSwift.xcconfig (MIT).
 // docs/bundling.md#xcode describes each setting.
 //
-// The ARCHS line from upstream is INTENTIONALLY omitted: the workflow pins
-// ARCHS per job (arm64 / x86_64) and merges the two apps into one Universal
-// app with lipo. A single universal build breaks CefSwift's helper link
-// (Native run #6: `swift build --arch arm64 --arch x86_64` feeds the ld-only
-// flags -needed_library/-needed_framework to the clang driver, which rejects
-// them). Per-arch, the embed phase fetches that architecture's CEF
-// distribution (upstream comment).
+// The ARCHS line from upstream is INTENTIONALLY omitted: the workflow
+// pins ARCHS per job (arm64 / x86_64) and ships TWO per-arch DMGs (no
+// lipo Universal merge since v1.1.21). A single universal build breaks
+// CefSwift's helper link (Native run #6: `swift build --arch arm64
+// --arch x86_64` feeds the ld-only flags -needed_library/
+// -needed_framework to the clang driver, which rejects them). Per-arch,
+// the embed phase fetches that architecture's CEF distribution
+// (upstream comment).
 
 // The CefSwift build phase (Scripts/xcode-embed.sh) runs SwiftPM and writes
 // the helper apps into the app, which a sandboxed script phase cannot do.

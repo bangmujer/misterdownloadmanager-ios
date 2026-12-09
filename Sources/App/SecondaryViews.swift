@@ -171,6 +171,7 @@ struct SettingsView: View {
     @State private var editingDebrid: DebridService?
     @State private var debridDraft = ""
     @State private var debridTick = 0
+    @State private var debridDeleteCandidate: DebridService?
     @State private var remoteToken = ""
     @State private var tokenCopied = false
     @State private var showingRegenerateConfirm = false
@@ -224,11 +225,35 @@ struct SettingsView: View {
                 Section("Queue & Scheduler") {
                     Toggle("Queue enabled", isOn: $store.settings.queueEnabled)
                     Toggle("Scheduler enabled", isOn: $store.settings.schedulerEnabled)
-                    Picker("Start", selection: $store.settings.schedulerStartHour) {
-                        ForEach(0..<24, id: \.self) { Text("\($0):\(String(format: "%02d", store.settings.schedulerStartMinute))").tag($0) }
+                    HStack {
+                        Text("Start")
+                        Spacer()
+                        Picker("Jam mulai", selection: $store.settings.schedulerStartHour) {
+                            ForEach(0..<24, id: \.self) { Text("\($0)").tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        Text(":")
+                        Picker("Menit mulai", selection: $store.settings.schedulerStartMinute) {
+                            ForEach(0..<60, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
                     }
-                    Picker("Stop", selection: $store.settings.schedulerStopHour) {
-                        ForEach(0..<24, id: \.self) { Text("\($0):\(String(format: "%02d", store.settings.schedulerStopMinute))").tag($0) }
+                    HStack {
+                        Text("Stop")
+                        Spacer()
+                        Picker("Jam berhenti", selection: $store.settings.schedulerStopHour) {
+                            ForEach(0..<24, id: \.self) { Text("\($0)").tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        Text(":")
+                        Picker("Menit berhenti", selection: $store.settings.schedulerStopMinute) {
+                            ForEach(0..<60, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
                     }
                     Text("iOS cannot wake the phone or shut it down like the desktop scheduler. The window only gates starting/pausing while the app runs, and background downloads are limited by iOS.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -273,7 +298,6 @@ struct SettingsView: View {
                         Text("English").tag("en"); Text("Bahasa Indonesia").tag("id"); Text("العربية (RTL)").tag("ar"); Text("Français").tag("fr"); Text("Deutsch").tag("de"); Text("日本語").tag("ja")
                     }
                     Text("The main UI follows the Language choice. Some deep or technical screens are still English; more strings are translated over time.").font(.caption).foregroundStyle(.secondary)
-                    HStack { Text("Interface scale"); Slider(value: $store.settings.interfaceScale, in: 0.8...2.0, step: 0.1); Text("\(Int(store.settings.interfaceScale * 100))%") }
                 }
                 Section("Notifications & Clipboard") {
                     Toggle("Download notifications", isOn: $store.settings.notificationsEnabled)
@@ -641,13 +665,21 @@ struct SettingsView: View {
                     Spacer()
                     if hasKey {
                         Button("Hapus", role: .destructive) {
-                            MJRSecrets.deleteDebridKey(for: service)
-                            editingDebrid = nil; debridTick += 1
+                            debridDeleteCandidate = service
                         }
                     }
                 }
                 .font(.subheadline)
             }
+        }
+        .confirmationDialog("Hapus kunci \(debridDeleteCandidate?.rawValue ?? "")?", isPresented: Binding(get: { debridDeleteCandidate != nil }, set: { if !$0 { debridDeleteCandidate = nil } }), presenting: debridDeleteCandidate) { service in
+            Button("Hapus", role: .destructive) {
+                MJRSecrets.deleteDebridKey(for: service)
+                editingDebrid = nil; debridTick += 1
+            }
+            Button("Batal", role: .cancel) {}
+        } message: { service in
+            Text("Kunci \(service.rawValue) akan dihapus dari Keychain dan tidak bisa dikembalikan.")
         }
     }
 }
@@ -1922,6 +1954,7 @@ struct TorrentAddView: View {
     @State private var message = ""
     @State private var busy = false
     @State private var progress: Double = 0
+    @State private var downloadTask: Task<Void, Never>?
     @State private var showImporter = false
     @State private var selectedFiles: Set<UUID> = []
 
@@ -1958,7 +1991,14 @@ struct TorrentAddView: View {
                     }
                     Section("Download") {
                         if progress > 0 { ProgressView(value: progress) }
-                        Button("Download via peers (experimental, sequential)") { Task { await download() } }.disabled(busy || !info.isSingleFile)
+                        Button("Download via peers (experimental, sequential)") { downloadTask = Task { await download() } }.disabled(busy || !info.isSingleFile)
+                        // Batal membersihkan koneksi peer lewat
+                        // pembatalan Task (audit M12): file parsial
+                        // tetap di disk dan dilanjutkan dari piece
+                        // terverifikasi saat Download ditekan lagi.
+                        if busy {
+                            Button("Batalkan Download", role: .destructive) { downloadTask?.cancel() }.disabled(downloadTask == nil)
+                        }
                         if !info.isSingleFile { Text("Multi-file byte download is not supported in this port; file list + metadata above are the honest scope.").font(.caption).foregroundStyle(.secondary) }
                     }
                 }
@@ -2012,6 +2052,12 @@ struct TorrentAddView: View {
             item.completedAt = Date()
             store.items.insert(item, at: 0); store.save()
             message = "Torrent selesai: \(info.name)"
-        } catch { message = "Torrent gagal: \(error.localizedDescription)" }
+        } catch {
+            if Task.isCancelled {
+                message = "Dibatalkan — piece yang sudah terverifikasi tersimpan; tekan Download lagi untuk melanjutkan."
+            } else {
+                message = "Torrent gagal: \(error.localizedDescription)"
+            }
+        }
     }
 }

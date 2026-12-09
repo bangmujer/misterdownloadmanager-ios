@@ -11,18 +11,8 @@ import AVFoundation
 // configured with a base URL, a model name and an API key. Chats persist
 // in sessions grouped into projects, Kimi-style, via AIChatStore.
 
-/// Inset bawah safe area kolom chat, diukur lewat PreferenceKey.
-/// (Dulu dipakai memarkir composer di atas kapsul tab bar kustom
-/// Bening; sejak v1.2.46 TabView sistem yang meng-inset, pengukuran
-/// ini tidak lagi dipakai untuk padding composer.)
-private struct AIChatBottomInsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
 struct AIChatView: View {
     @EnvironmentObject var store: DownloadStore
-    @State private var bottomSafeInset: CGFloat = 0
     @StateObject private var chatStore = AIChatStore()
     @State private var showingSidebar = false
     @State private var sidebarSearch = ""
@@ -61,6 +51,13 @@ struct AIChatView: View {
     @State private var viewerImage: ViewableImage?
     @State private var usageMessage: AIChatMessage?
     @State private var requestTask: Task<Void, Never>?
+    /// Persetujuan tool agen (audit v1.2.46 M1): nama + argumen
+    /// tool mutasi yang menunggu jawaban pengguna, dan continuation
+    /// yang dilanjutkan tombol Izinkan/Tolak di alert.
+    @State private var toolApprovalName = ""
+    @State private var toolApprovalArgs = ""
+    @State private var showingToolApproval = false
+    @State private var toolApprovalContinuation: CheckedContinuation<Bool, Never>?
     @StateObject private var transcriber = SpeechTranscriber()
     @State private var dictationBase = ""
     @State private var showingImageGen = false
@@ -110,7 +107,7 @@ struct AIChatView: View {
                     Spacer()
                     VStack(spacing: 2) {
                         Text("AI Asisten").font(.headline)
-                        Text("Model: \(modelDisplayName) • \(keySaved ? "Online" : "Kunci belum diisi")")
+                        Text("Model: \(modelDisplayName) • \(keySaved ? "Kunci terisi" : "Kunci belum diisi")")
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
@@ -344,12 +341,6 @@ struct AIChatView: View {
             // padding tetap 12 seperti semula.
             .padding(.bottom, 12)
             .background(Color.mjrBackground)
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(key: AIChatBottomInsetKey.self, value: proxy.safeAreaInsets.bottom)
-                }
-            )
-            .onPreferenceChange(AIChatBottomInsetKey.self) { bottomSafeInset = $0 }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingSettings) {
                 AIChatSettingsView(provider: $provider, model: $model, endpoint: $endpoint, apiKey: $apiKey, keySaved: $keySaved)
@@ -436,16 +427,8 @@ struct AIChatView: View {
         .onChange(of: messages) { _ in
             if !isLoading { persist() }
         }
-        .onChange(of: store.aiHandoff) { handoff in
-            guard let handoff else { return }
-            // Never swap the chat under a running stream: the tokens
-            // would land in the imported chat as a stray answer.
-            if isLoading {
-                pendingHandoff = handoff
-            } else {
-                importHandoff(handoff)
-            }
-        }
+        .onChange(of: store.aiHandoff) { _ in consumeHandoffIfPresent() }
+        .onAppear { consumeHandoffIfPresent() }
         .onChange(of: isLoading) { loading in
             if !loading, let handoff = pendingHandoff {
                 pendingHandoff = nil
@@ -495,6 +478,21 @@ struct AIChatView: View {
             Button("Batal", role: .cancel) { deletingProject = nil }
         } message: {
             Text("Chat di dalamnya tidak ikut terhapus, hanya pindah ke Obrolan.")
+        }
+        .alert("Izinkan AI menjalankan tool ini?", isPresented: $showingToolApproval) {
+            Button("Izinkan") {
+                toolApprovalContinuation?.resume(returning: true)
+                toolApprovalContinuation = nil
+            }
+            Button("Tolak", role: .cancel) {
+                toolApprovalContinuation?.resume(returning: false)
+                toolApprovalContinuation = nil
+            }
+        } message: {
+            // Argumen ditampilkan apa adanya supaya pengguna bisa
+            // melihat persis apa yang akan dijalankan — termasuk
+            // script JS atau URL yang diminta model.
+            Text("\(toolApprovalName)\n\(toolApprovalArgs)")
         }
             if showingSidebar {
                 Color.black.opacity(0.3)
@@ -558,7 +556,7 @@ struct AIChatView: View {
             }
             VStack(spacing: 4) {
                 Text("Mister AI").font(.title3).fontWeight(.bold)
-                Text(keySaved ? "Online • Siap membantu" : "Kunci API belum diisi")
+                Text(keySaved ? "Kunci terisi • Siap membantu" : "Kunci API belum diisi")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             Text("Halo! Ada yang bisa saya bantu hari ini?")
@@ -776,6 +774,34 @@ struct AIChatView: View {
         chatStore.save()
     }
 
+    /// Consumes a pending Ask-AI handoff, if one is waiting. Called
+    /// from onChange AND onAppear: onChange alone misses a handoff
+    /// that was set before this view mounted (audit shell M1) — the
+    /// tab switch mounts the view, but onChange never fires for the
+    /// value that was already there, so the handoff sat unconsumed
+    /// until the next one arrived.
+    /// Total pemakaian sesi ini (audit M5): jumlah semua pesan yang
+    /// providernya melaporkan pemakaian, plus hitungan jawaban
+    /// tanpa laporan. Nil kalau tidak ada satu pun pesan yang
+    /// melaporkannya.
+    private var sessionUsageTotals: (total: AIUsage?, unreported: Int) {
+        let reported = messages.compactMap(\.usage).filter(\.hasData)
+        let total = reported.isEmpty ? nil : reported.reduce(AIUsage(inputTokens: 0, outputTokens: 0, requests: 0), +)
+        let unreported = messages.filter { $0.role == "assistant" && !($0.usage?.hasData ?? false) }.count
+        return (total, unreported)
+    }
+
+    private func consumeHandoffIfPresent() {
+        guard let handoff = store.aiHandoff else { return }
+        // Never swap the chat under a running stream: the tokens
+        // would land in the imported chat as a stray answer.
+        if isLoading {
+            pendingHandoff = handoff
+        } else {
+            importHandoff(handoff)
+        }
+    }
+
     /// Takes a conversation handed over from the Ask AI sheet and
     /// opens it as the current saved session.
     private func importHandoff(_ handoff: AIChatHandoff) {
@@ -904,7 +930,9 @@ struct AIChatView: View {
                 }
                 // Token usage the provider reported, when it reported
                 // any: a chip under the bubble, tapping opens the
-                // breakdown.
+                // breakdown. When the provider reported nothing (and
+                // the answer is finished streaming), say so honestly
+                // instead of showing nothing (audit M5).
                 if message.role == "assistant", let usage = message.usage, usage.hasData {
                     Button { usageMessage = message } label: {
                         HStack(spacing: 4) {
@@ -917,6 +945,11 @@ struct AIChatView: View {
                         .background(Color.mjrSurfaceMuted, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                } else if message.role == "assistant", !message.text.isEmpty, streamingID != message.id, !(message.usage?.hasData ?? false) {
+                    Text("Pemakaian token tidak dilaporkan provider")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
                 }
                 // Tombol fungsional di bawah jawaban: salin, buat
                 // ulang, bagikan, dan dengarkan (text-to-speech).
@@ -961,7 +994,11 @@ struct AIChatView: View {
         .fullScreenCover(item: $viewerImage) { ChatImageViewer(viewable: $0) }
         .sheet(item: $usageMessage) { msg in
             if let usage = msg.usage {
-                MessageUsageView(modelName: msg.modelName, usage: usage)
+                MessageUsageView(
+                    modelName: msg.modelName, usage: usage,
+                    sessionTotal: sessionUsageTotals.total,
+                    unreportedAnswers: sessionUsageTotals.unreported
+                )
                     .mjrSheetGlass()
                     .scrollContentBackground(.hidden)
             }
@@ -1221,7 +1258,20 @@ struct AIChatView: View {
                     }
                 },
                 onDone: onDone,
-                onUsage: onUsage
+                onUsage: onUsage,
+                onToolApproval: { name, argumentsJSON in
+                    // Persetujuan per panggilan tool mutasi (audit
+                    // M1): tampilkan alert di MainActor, tunggu
+                    // jawaban pengguna lewat continuation.
+                    await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                        Task { @MainActor in
+                            toolApprovalName = name
+                            toolApprovalArgs = argumentsJSON
+                            toolApprovalContinuation = cont
+                            showingToolApproval = true
+                        }
+                    }
+                }
             )
         } else {
             requestTask = AIClient.askChat(
@@ -1242,6 +1292,13 @@ struct AIChatView: View {
         requestTask = nil
         isLoading = false
         streamingID = nil
+        // Persetujuan tool yang sedang menunggu ikut ditolak supaya
+        // loop agen tidak menggantung di alert yang sudah ditutup.
+        if showingToolApproval {
+            showingToolApproval = false
+            toolApprovalContinuation?.resume(returning: false)
+            toolApprovalContinuation = nil
+        }
     }
 
     /// Re-sends a failed message with its original attachment. Any
@@ -1408,6 +1465,7 @@ private struct AIChatSettingsView: View {
     @State private var fetchingModels = false
     @State private var fetchStatus: String?
     @State private var newCustomModel = ""
+    @State private var pendingDeleteModel: String?
 
     /// API providers only: Meta has no public API, so it cannot chat
     /// from inside the app and is not offered here.
@@ -1492,10 +1550,16 @@ private struct AIChatSettingsView: View {
                         HStack {
                             Text(id).font(.subheadline)
                             Spacer()
-                            Button(role: .destructive) { removeCustomModel(id) } label: {
+                            Button(role: .destructive) { pendingDeleteModel = id } label: {
                                 Image(systemName: "trash").font(.subheadline)
                             }
                             .buttonStyle(.plain)
+                            .confirmationDialog("Hapus model kustom?", isPresented: Binding(get: { pendingDeleteModel != nil }, set: { if !$0 { pendingDeleteModel = nil } }), presenting: pendingDeleteModel) { modelID in
+                                Button("Hapus", role: .destructive) { removeCustomModel(modelID) }
+                                Button("Batal", role: .cancel) {}
+                            } message: { modelID in
+                                Text("Model \"\(modelID)\" akan dihapus dari daftar kustom provider ini.")
+                            }
                         }
                     }
                 }
@@ -1645,6 +1709,7 @@ private struct ModelPickerSheet: View {
     @State private var fetchingModels = false
     @State private var fetchStatus: String?
     @State private var newCustomModel = ""
+    @State private var pendingDeleteModel: String?
 
     /// API providers only: Meta has no public API, so it cannot chat
     /// from inside the app and is not offered here.
@@ -1682,10 +1747,16 @@ private struct ModelPickerSheet: View {
                         ForEach(customs, id: \.self) { id in
                             HStack {
                                 modelRow(id: id, name: id)
-                                Button(role: .destructive) { removeCustomModel(id) } label: {
+                                Button(role: .destructive) { pendingDeleteModel = id } label: {
                                     Image(systemName: "trash").font(.subheadline)
                                 }
                                 .buttonStyle(.plain)
+                                .confirmationDialog("Hapus model kustom?", isPresented: Binding(get: { pendingDeleteModel != nil }, set: { if !$0 { pendingDeleteModel = nil } }), presenting: pendingDeleteModel) { modelID in
+                                    Button("Hapus", role: .destructive) { removeCustomModel(modelID) }
+                                    Button("Batal", role: .cancel) {}
+                                } message: { modelID in
+                                    Text("Model \"\(modelID)\" akan dihapus dari daftar kustom provider ini.")
+                                }
                             }
                         }
                     }
@@ -1828,6 +1899,10 @@ private struct ModelPickerSheet: View {
 struct MessageUsageView: View {
     var modelName: String
     var usage: AIUsage
+    /// Jumlah pemakaian seluruh pesan sesi ini yang melaporkannya
+    /// (audit M5), plus berapa jawaban yang tidak melaporkannya.
+    var sessionTotal: AIUsage?
+    var unreportedAnswers: Int = 0
     @Environment(\.dismiss) private var dismiss
 
     private func row(_ label: String, _ value: String) -> some View {
@@ -1880,6 +1955,15 @@ struct MessageUsageView: View {
                     Text("Tidak tersedia")
                     Text("Provider yang dipakai aplikasi ini tidak mengembalikan data biaya.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                if let sessionTotal {
+                    Section("Sesi ini") {
+                        row("Total token sesi", AIUsage.formatted(sessionTotal.totalTokens))
+                        row("Permintaan sesi", "\(sessionTotal.requests)")
+                        row("Jawaban tanpa laporan", "\(unreportedAnswers)")
+                        Text("Total sesi hanya menjumlah pesan yang providernya melaporkan pemakaian; pesan tanpa laporan tidak ditebak angkanya.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             .navigationTitle("Penggunaan pesan")

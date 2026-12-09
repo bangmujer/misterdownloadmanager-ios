@@ -51,6 +51,7 @@ struct NativeAIView: View {
     @State private var stashedDraft = ""
     @State private var showingImageGen = false
     @State private var didLoad = false
+    @State private var showingDeleteKey = false
     @State private var requestTask: Task<Void, Never>?
     @State private var usageMessage: AIChatMessage?
 
@@ -99,6 +100,15 @@ struct NativeAIView: View {
                 deletingProject = nil
             }
             Button("Batal", role: .cancel) { deletingProject = nil }
+        }
+        .alert("Hapus kunci \(provider.displayName)?", isPresented: $showingDeleteKey) {
+            Button("Hapus", role: .destructive) {
+                apiKey = ""
+                saveSettings()
+            }
+            Button("Batal", role: .cancel) {}
+        } message: {
+            Text("API key \(provider.displayName) akan dihapus dari Keychain dan tidak bisa dikembalikan.")
         }
         .alert("Project baru", isPresented: $showingNewProject) {
             TextField("Nama project", text: $newProjectName)
@@ -289,6 +299,7 @@ struct NativeAIView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                     if !message.generatedPrompt.isEmpty {
                         Text(message.generatedPrompt).font(.caption).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
                     }
                 }
                 if !message.text.isEmpty {
@@ -297,6 +308,7 @@ struct NativeAIView: View {
                 }
                 ForEach(message.toolLog, id: \.self) { line in
                     Text(line).font(.caption).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
                 HStack(spacing: 8) {
                     if let usage = message.usage, usage.hasData {
@@ -598,8 +610,7 @@ struct NativeAIView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     if keySaved {
                         Button("Hapus kunci tersimpan", role: .destructive) {
-                            apiKey = ""
-                            saveSettings()
+                            showingDeleteKey = true
                         }
                     }
                 }

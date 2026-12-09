@@ -94,6 +94,21 @@ enum DevToolsBridge {
         post({kind: 'console', level: 'error', text: 'Unhandled rejection: ' + fmt(e.reason)});
       });
       var origFetch = window.fetch;
+      // Body collection gate (audit v1.2.46 M2): response bodies are
+      // only cloned while the native DevTools panel is open
+      // (window.__mjrDevToolsCollect, planted by native on panel
+      // open/tab switch/navigation), and never for media/binary
+      // content types. Metadata (method/URL/status/duration) is
+      // always reported — it costs nothing and the network list
+      // stays useful with the panel closed.
+      function collecting() { return !!window.__mjrDevToolsCollect; }
+      function bodyWorthy(mime) {
+        if (!mime) return true;
+        var m = String(mime).toLowerCase();
+        if (m.indexOf('video/') === 0 || m.indexOf('audio/') === 0 || m.indexOf('image/') === 0) return false;
+        if (m.indexOf('font/') === 0 || m.indexOf('application/octet-stream') === 0 || m.indexOf('application/wasm') === 0) return false;
+        return true;
+      }
       window.fetch = function() {
         var url = '', method = 'GET', reqHeaders = {}, reqBody = '';
         try {
@@ -121,6 +136,7 @@ enum DevToolsBridge {
           try { res.headers.forEach(function(v, k) { h[k] = v; }); } catch (e2) {}
           var mime = '';
           try { mime = res.headers.get('content-type') || ''; } catch (e3) {}
+          if (!collecting() || !bodyWorthy(mime)) { send(res.status, h, '', mime); return res; }
           var done = false;
           try {
             var p = res.clone().text();
@@ -159,10 +175,12 @@ enum DevToolsBridge {
               if (i > 0) resHeaders[line.slice(0, i).trim()] = line.slice(i + 1).trim();
             });
           } catch (e2) {}
-          var resBody = '';
-          try { resBody = String(xhr.responseText || '').slice(0, 20000); } catch (e3) {}
           var mime = '';
           try { mime = xhr.getResponseHeader('Content-Type') || ''; } catch (e4) {}
+          var resBody = '';
+          if (collecting() && bodyWorthy(mime)) {
+            try { resBody = String(xhr.responseText || '').slice(0, 20000); } catch (e3) {}
+          }
           post({kind: 'network', method: xhr.__mjrMethod || 'GET', url: String(xhr.__mjrURL || ''), status: xhr.status || 0, duration: Math.round(performance.now() - start), reqHeaders: xhr.__mjrReqHeaders || {}, reqBody: xhr.__mjrReqBody || '', resHeaders: resHeaders, resBody: resBody, mime: mime});
         }
         xhr.addEventListener('load', done);

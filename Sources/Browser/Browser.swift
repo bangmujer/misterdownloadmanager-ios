@@ -623,6 +623,27 @@ struct BrowserSettings: Codable {
     // "*banner*", or a raw regex between /.../. Lines starting with "@@" are allowlist entries.
     var customBlockFilters: [String] = ["||doubleclick.net", "||googlesyndication.com", "*popunder*", "*pop-up*"]
     var customAllowFilters: [String] = []
+    /// Keputusan "selalu izinkan" kamera/mikrofon per situs (audit
+    /// v1.2.46 browser M5). Kunci "<host>#camera" / "<host>#mic",
+    /// nilai true = selalu izinkan. Penolakan TIDAK diingat — situs
+    /// yang ditolak bertanya lagi tiap permintaan, supaya keputusan
+    /// tolak tidak terkunci tanpa permukaan pengaturan untuk
+    /// mencabutnya. Tab samaran tidak membaca/menulis peta ini.
+    var mediaPermissions: [String: Bool] = [:]
+
+    /// Grant yang diingat mencakup SEMUA jenis yang diminta saat ini.
+    func isMediaGranted(host: String, camera: Bool, mic: Bool) -> Bool {
+        let h = PasswordStore.normalizeHost(host)
+        if camera, mediaPermissions["\(h)#camera"] != true { return false }
+        if mic, mediaPermissions["\(h)#mic"] != true { return false }
+        return camera || mic
+    }
+
+    mutating func rememberMediaGranted(host: String, camera: Bool, mic: Bool) {
+        let h = PasswordStore.normalizeHost(host)
+        if camera { mediaPermissions["\(h)#camera"] = true }
+        if mic { mediaPermissions["\(h)#mic"] = true }
+    }
     var extensions: [BrowserExtension] = BrowserExtension.builtins
     /// Builtin-extension seeding marker. 0 = saved settings predate
     /// builtin seeding: loadBrowserSettings appends any builtin
@@ -1386,6 +1407,17 @@ final class BrowserSession: ObservableObject {
     var onTeraboxShare: ((String) -> Void)?
     @Published var pendingSavePrompt: SaveLoginPrompt?
     @Published var autofillOffer: AutofillOffer?
+    /// Permintaan kamera/mikrofon yang menunggu jawaban pengguna
+    /// (audit v1.2.46 browser M5): view menampilkannya sebagai
+    /// alert; jawaban mengalir lewat `answer` di request, tepat
+    /// satu kali, ke decisionHandler WebKit.
+    @Published var pendingMediaPermission: MediaPermissionRequest?
+    /// Dibaca coordinator: apakah host ini sudah diingat selalu
+    /// diizinkan untuk jenis yang diminta (diisi view dari settings).
+    var mediaPermissionGranted: ((String, Bool, Bool) -> Bool)?
+    /// Dipanggil saat pengguna memilih "Selalu Izinkan" (diisi view,
+    /// menulis ke settings + simpan).
+    var onMediaPermissionRemember: ((String, Bool, Bool) -> Void)?
     /// True after the user fills from, or dismisses, the autofill offer
     /// for the current page: later `detected` reports (every focus into
     /// a login field re-fires one) must not bring the suggestion back.
@@ -1808,7 +1840,29 @@ final class BrowserSession: ObservableObject {
     /// (webView per tab dipertahankan session selama tab hidup).
     private var lastLiftPush: [ObjectIdentifier: (pill: CGFloat, lift: CGFloat)] = [:]
 
+    /// DevTools body collection flag (audit v1.2.46 M2): the in-page
+    /// bridge only clones response bodies while the DevTools panel is
+    /// open. A fresh document resets window properties, so the flag
+    /// is re-planted on every navigation finish/commit.
+    var devToolsCollect = false
+
+    func pushDevToolsCollect(to webView: WKWebView) {
+        webView.evaluateJavaScript("window.__mjrDevToolsCollect = \(devToolsCollect ? "true" : "false");", completionHandler: nil)
+    }
+
+    func pushDevToolsCollectToSelected() {
+        if let webView = webViews[selectedID] { pushDevToolsCollect(to: webView) }
+    }
+
     func pushBottomBarLift(to webView: WKWebView, force: Bool = false) {
+        #if targetEnvironment(macCatalyst)
+        // Mac (Catalyst) tidak punya pil mengambang: lift harus 0.
+        // Tanpa gate ini, default chromeLiftPx = 120 yang tidak
+        // pernah diukur di Mac ditanam ke setiap halaman (audit
+        // v1.2.46 browser M1). Script-nya sendiri default 0.
+        webView.evaluateJavaScript("window.__mjrPillTop = 0; window.__mjrChromeBottom = 0;", completionHandler: nil)
+        return
+        #endif
         // Plant the value as a plain var FIRST: if the lift script is
         // not installed yet, the guarded setter call below is a
         // no-op and the value would otherwise be lost — the script
@@ -1839,6 +1893,10 @@ final class BrowserSession: ObservableObject {
     /// never get the lift until a reload — this heals that on tab
     /// attach and on finished navigation.
     func installBottomBarLift(to webView: WKWebView) {
+        #if targetEnvironment(macCatalyst)
+        pushBottomBarLift(to: webView)
+        return
+        #endif
         pushBottomBarLift(to: webView)
         webView.evaluateJavaScript(BrowserSession.bottomBarLiftScript, completionHandler: nil)
         pushBottomBarLift(to: webView, force: true)
@@ -2371,6 +2429,34 @@ final class BrowserSession: ObservableObject {
     @Published var blobProgress: [String: Double] = [:]
     private var mediaScanGeneration = 0
     private var blobFetches: [String: BlobFetchState] = [:]
+    private var dashFetches: [String: DashFetchState] = [:]
+
+    /// One in-flight DASH manifest fetch, delivered from the page
+    /// through the mjrDashManifest message handler (audit M7).
+    private final class DashFetchState {
+        var continuation: CheckedContinuation<[MediaDetector.DashRepresentation], Never>?
+        var finished = false
+        let lock = NSLock()
+        init(continuation: CheckedContinuation<[MediaDetector.DashRepresentation], Never>) {
+            self.continuation = continuation
+        }
+        func resume(with reps: [MediaDetector.DashRepresentation]) {
+            lock.lock()
+            guard !finished, let cont = continuation else { lock.unlock(); return }
+            finished = true
+            continuation = nil
+            lock.unlock()
+            cont.resume(returning: reps)
+        }
+    }
+
+    /// One parsed DASH manifest, posted from the page through the
+    /// mjrDashManifest handler.
+    func onDashManifestMessage(_ body: [String: Any]) {
+        guard let id = body["id"] as? String, let state = dashFetches[id] else { return }
+        dashFetches[id] = nil
+        state.resume(with: MediaDetector.parseManifest(body["result"]))
+    }
 
     /// One in-flight blob: fetch, chunked from the page through the
     /// mjrMediaBlob message handler.
@@ -2528,11 +2614,20 @@ final class BrowserSession: ObservableObject {
 
     /// Parses a DASH manifest in-page and returns its direct media
     /// URLs (see MediaDetector.dashManifestScript). Empty when the
-    /// manifest has no BaseURL entries or the fetch failed.
+    /// manifest has no BaseURL entries or the fetch failed/timed out.
     func fetchDashRepresentations(_ media: GrabbedMedia) async -> [MediaDetector.DashRepresentation] {
-        await withCheckedContinuation { (cont: CheckedContinuation<[MediaDetector.DashRepresentation], Never>) in
-            evaluateJS(MediaDetector.dashManifestScript(url: media.url)) { result, _ in
-                cont.resume(returning: MediaDetector.parseManifest(result))
+        let id = UUID().uuidString
+        return await withCheckedContinuation { (cont: CheckedContinuation<[MediaDetector.DashRepresentation], Never>) in
+            let state = DashFetchState(continuation: cont)
+            dashFetches[id] = state
+            evaluateJS(MediaDetector.dashManifestScript(url: media.url, id: id))
+            // 15s timeout, sama seperti XHR lama: tanpa pesan balasan
+            // (halaman ditutup, handler belum terpasang), pemanggil
+            // tidak boleh menggantung.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                dashFetches[id] = nil
+                state.resume(with: [])
             }
         }
     }
@@ -2742,7 +2837,6 @@ final class BrowserSession: ObservableObject {
   var BODY_PAD_ATTR = 'data-mjr-orig-body-pad';
   var SHEET_STRETCHED = 'data-mjr-sheet';
   var COVERED = 'data-mjr-covered';
-  var GLASS_STYLE_ID = 'mjr-glass-dialog';
   var lastScrollAt = 0;
   var lastPostedClearance = null;
   var noBarPosted = false;
@@ -2758,6 +2852,10 @@ final class BrowserSession: ObservableObject {
   }
   var ORIG_BG = 'data-mjr-orig-bg';
   var ORIG_SHADOW = 'data-mjr-orig-shadow';
+  var ORIG_PIVOT = 'data-mjr-pivot';
+  var ORIG_PIVOT_FW = 'data-mjr-orig-pivot-fw';
+  var ORIG_PIVOT_RADIUS = 'data-mjr-orig-pivot-radius';
+  var ORIG_PIVOT_BG = 'data-mjr-orig-pivot-bg';
   var ORIG_GLASS = 'data-mjr-glass';
   var ORIG_BF = 'data-mjr-orig-bf';
   var ORIG_WBF = 'data-mjr-orig-wbf';
@@ -2772,6 +2870,11 @@ final class BrowserSession: ObservableObject {
   var lastApply = 0;
   var hadBar = false;
   var probe = null;
+  // Per-pass memo for contentGeometry (audit M8): one descendant
+  // scan per bar per apply() pass instead of 2-3. Cleared at the
+  // start and end of every apply() so no stale geometry survives
+  // into the next pass.
+  var vcbMemo = new Map();
   function log(msg) { try { console.log('[MJR lift] ' + msg); } catch (e) {} }
   function describe(el) {
     var s = el.tagName ? el.tagName.toLowerCase() : '?';
@@ -2940,49 +3043,20 @@ final class BrowserSession: ObservableObject {
     if (r.bottom < vh - 8) return false;
     return true;
   }
-  // v1.1.12: dialog Summary GitHub dibuat lebih tinggi (92vh) + Liquid
-  // Glass. Hanya dialog Overlay GitHub yang disentuh; lembar situs lain
-  // tetap seperti semula. Tanpa backslash/regex (aturan literal Swift).
-  function isGitHubDialog(el) {
-    var h = '';
-    try { h = location.hostname || ''; } catch (e) {}
-    if (!(h === 'github.com' || h.slice(-11) === '.github.com')) return false;
-    var cn = (typeof el.className === 'string') ? el.className : '';
-    return cn.indexOf('Overlay') !== -1 || (el.tagName || '').toUpperCase() === 'DIALOG';
-  }
-  function stretchDockedSheet(el) {
-    if (!isGitHubDialog(el)) return false;
+  // Lembar dialog yang menempel di bawah (docked sheet) dibuat
+  // lebih tinggi (92vh) supaya isinya tidak terpotong pil bawah.
+  // Umum untuk semua situs (audit M10): gerbangnya geometri
+  // isDockedSheet, bukan host/class situs. Tanpa !important —
+  // inline style biasa sudah mengalahkan aturan class situs, dan
+  // situs tetap bisa merebut tingginya kembali sendiri.
+  function stretchDockedSheet(el, z) {
+    if (!isDockedSheet(el, z)) return false;
     try {
-      el.style.setProperty('height', '92vh', 'important');
-      el.style.setProperty('max-height', '92vh', 'important');
+      el.style.height = '92vh';
+      el.style.maxHeight = '92vh';
       el.setAttribute(SHEET_STRETCHED, '1');
       return true;
     } catch (e) { return false; }
-  }
-  // v1.1.12: Liquid Glass iOS 26 untuk dialog Overlay GitHub - kaca
-  // buram (latar tembus + blur + saturasi), sudut atas membulat, garis
-  // tepi terang. Terang/gelap ikut data-color-mode GitHub (auto ikut
-  // sistem). Dipasang sekali; apply() memanggilnya tiap pass.
-  function installGlassDialogStyle() {
-    try {
-      if (document.getElementById(GLASS_STYLE_ID)) return;
-      var h = '';
-      try { h = location.hostname || ''; } catch (e) {}
-      if (!(h === 'github.com' || h.slice(-11) === '.github.com')) return;
-      var dark = false;
-      try {
-        var mode = document.documentElement.getAttribute('data-color-mode') || '';
-        if (mode === 'dark') dark = true;
-        else if (mode === 'light') dark = false;
-        else dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      } catch (e) {}
-      var bg = dark ? 'rgba(13, 17, 23, 0.68)' : 'rgba(255, 255, 255, 0.72)';
-      var bd = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.55)';
-      var st = document.createElement('style');
-      st.id = GLASS_STYLE_ID;
-      st.textContent = '.Overlay { background: ' + bg + ' !important; backdrop-filter: blur(24px) saturate(1.6) !important; -webkit-backdrop-filter: blur(24px) saturate(1.6) !important; border: 1px solid ' + bd + ' !important; border-radius: 24px 24px 0 0 !important; box-shadow: 0 -8px 40px rgba(0, 0, 0, 0.18) !important; } .Overlay-body { background: transparent !important; }';
-      (document.head || document.documentElement).appendChild(st);
-    } catch (e) {}
   }
   function isOccludedDialog(el, px, z) {
     if (!(el instanceof HTMLElement)) return false;
@@ -3703,10 +3777,30 @@ final class BrowserSession: ObservableObject {
       var cls = (typeof cn === 'string') ? cn : '';
       var active = it.hasAttribute('active') || it.getAttribute('aria-selected') === 'true' || it.getAttribute('aria-current') === 'true' || cls.indexOf('active') >= 0 || cls.indexOf('selected') >= 0;
       var targetBg = active ? 'rgba(127, 127, 127, 0.22)' : 'transparent';
+      // Save originals ONCE (audit M3): without the marker guard,
+      // every re-pass would save the styled values as "originals"
+      // and restore() could never put the site's own look back.
+      // Background: prefer ORIG_BG when clearBarBackground already
+      // saved the pre-clear value — it is the true original.
+      if (!it.hasAttribute(ORIG_PIVOT)) {
+        it.setAttribute(ORIG_PIVOT_FW, it.style.fontWeight || '');
+        it.setAttribute(ORIG_PIVOT_RADIUS, it.style.borderRadius || '');
+        it.setAttribute(ORIG_PIVOT_BG, it.hasAttribute(ORIG_BG) ? (it.getAttribute(ORIG_BG) || '') : (it.style.background || ''));
+        it.setAttribute(ORIG_PIVOT, '1');
+      }
       if (it.style.fontWeight !== '600') it.style.fontWeight = '600';
       if (it.style.borderRadius !== '999px') it.style.borderRadius = '999px';
       if (it.style.background !== targetBg) it.style.background = targetBg;
     }
+  }
+  function restorePivotOne(it) {
+    it.style.fontWeight = it.getAttribute(ORIG_PIVOT_FW) || '';
+    it.style.borderRadius = it.getAttribute(ORIG_PIVOT_RADIUS) || '';
+    it.style.background = it.getAttribute(ORIG_PIVOT_BG) || '';
+    it.removeAttribute(ORIG_PIVOT);
+    it.removeAttribute(ORIG_PIVOT_FW);
+    it.removeAttribute(ORIG_PIVOT_RADIUS);
+    it.removeAttribute(ORIG_PIVOT_BG);
   }
   function restoreBgOne(t) {
     t.style.background = t.getAttribute(ORIG_BG) || '';
@@ -3751,24 +3845,42 @@ final class BrowserSession: ObservableObject {
     for (var i = 0; i < cleared.length; i++) restoreBgOne(cleared[i]);
     if (el.hasAttribute(ORIG_BG)) restoreBgOne(el);
     restoreGlass(el);
+    // Pivot items last: their saved background is the true original
+    // (possibly via ORIG_BG), so it must win over the bg restore.
+    var pivoted = el.querySelectorAll('[' + ORIG_PIVOT + ']');
+    for (var p = 0; p < pivoted.length; p++) restorePivotOne(pivoted[p]);
+    if (el.hasAttribute(ORIG_PIVOT)) restorePivotOne(el);
   }
-  // Bottom of the bar's visible content: a bar container often carries
-  // empty space below its icons (e.g. an empty mini-player slot), and
-  // lifting the whole container by the full chrome height floats the
-  // icons far above the pill. The lift only needs to clear the pill
-  // for the visible content, so the empty tail is subtracted.
-  function visibleContentBottom(el, z) {
+  // Bottom of the bar's visible content + button anchor, from ONE
+  // descendant scan (audit M8): visibleContentBottom and
+  // anchorTopForButtons used to each run querySelectorAll('*') +
+  // getComputedStyle per element, so one bar cost 2-3 full scans
+  // per pass. contentGeometry scans once, collects the visible
+  // rows, and derives both answers; the result is memoized for
+  // the current apply() pass. Rect is checked before computed
+  // style: zero-size subtrees skip the style recalc entirely, and
+  // the visible set is identical (display:none yields a zero rect).
+  function contentGeometry(el, z) {
+    var memo = vcbMemo.get(el);
+    if (memo && memo.z === z) return memo.geom;
     var maxBottom = -Infinity;
+    var rows = [];
     var all = el.querySelectorAll('*');
     for (var i = 0; i < all.length; i++) {
       var c = all[i];
-      var cs = window.getComputedStyle(c);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
       var r = cssRect(c, z);
       if (r.height <= 0 || r.width <= 0) continue;
+      var cs = window.getComputedStyle(c);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
       if (r.bottom > maxBottom) maxBottom = r.bottom;
+      rows.push(r);
     }
-    return maxBottom;
+    var geom = { bottom: maxBottom, rows: rows };
+    vcbMemo.set(el, { z: z, geom: geom });
+    return geom;
+  }
+  function visibleContentBottom(el, z) {
+    return contentGeometry(el, z).bottom;
   }
   // Top edge the floating buttons hug. A lifted element can be a
   // tall bottom container (nav + mini-player/playlist slot) whose
@@ -3779,17 +3891,13 @@ final class BrowserSession: ObservableObject {
   // reach the content bottom — the nav items themselves. Fall back to
   // the top of the bottom 110px band, then to the element's own top.
   function anchorTopForButtons(el, z, tr) {
-    var cb = visibleContentBottom(el, z);
+    var geom = contentGeometry(el, z);
+    var cb = geom.bottom;
     if (cb === -Infinity) return tr.top;
     var best = Infinity;
     var bandTop = Infinity;
-    var all = el.querySelectorAll('*');
-    for (var i = 0; i < all.length; i++) {
-      var c = all[i];
-      var cs = window.getComputedStyle(c);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
-      var r = cssRect(c, z);
-      if (r.height <= 0 || r.width <= 0) continue;
+    for (var i = 0; i < geom.rows.length; i++) {
+      var r = geom.rows[i];
       if (r.bottom >= cb - 110 && r.top < bandTop) bandTop = r.top;
       if (r.bottom < cb - 4) continue;
       if (r.height > 90) continue;
@@ -4088,7 +4196,7 @@ final class BrowserSession: ObservableObject {
     return covered >= 2;
   }
   function apply() {
-    installGlassDialogStyle();
+    vcbMemo.clear();
     var px = window.__mjrChromeBottom || 0;
     var z = zoom();
     var vh = window.innerHeight;
@@ -4140,7 +4248,7 @@ final class BrowserSession: ObservableObject {
       var pd = paddedDrawers[d];
       var dcs = window.getComputedStyle(pd);
       if (pd.isConnected && dcs.display !== 'none' && dcs.visibility !== 'hidden' && (isDrawerPanelGeometry(pd, z) || isDockedSheet(pd, z))) {
-        padDrawer(pd, px, z); stretchDockedSheet(pd); fixDrawerTop(pd, z); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
+        padDrawer(pd, px, z); stretchDockedSheet(pd, z); fixDrawerTop(pd, z); pd.removeAttribute(RELEASE_VOTES); keptDrawers.push(pd);
       }
       else if (voteToRelease(pd)) { restoreDrawerPad(pd); log('unpad drawer ' + describe(pd)); }
       else { keptDrawers.push(pd); }
@@ -4186,7 +4294,7 @@ final class BrowserSession: ObservableObject {
         var drawer = drawerFromHit(hit, px, z);
         if (drawer && paddedDrawers.indexOf(drawer) === -1) { paddedDrawers.push(drawer); var padAmt = padDrawer(drawer, px, z); var topShift = fixDrawerTop(drawer, z); log('padDrawer ' + describe(drawer) + ' px=' + px + ' pad=' + padAmt + ' topShift=' + topShift); }
         var sheet = sheetFromHit(hit, px, z);
-        if (sheet && paddedDrawers.indexOf(sheet) === -1) { var padAmt2 = padDrawer(sheet, px, z); if (padAmt2 > 0) { stretchDockedSheet(sheet); fixDrawerTop(sheet, z); paddedDrawers.push(sheet); log('padSheet ' + describe(sheet) + ' px=' + px + ' pad=' + padAmt2); } }
+        if (sheet && paddedDrawers.indexOf(sheet) === -1) { var padAmt2 = padDrawer(sheet, px, z); if (padAmt2 > 0) { stretchDockedSheet(sheet, z); fixDrawerTop(sheet, z); paddedDrawers.push(sheet); log('padSheet ' + describe(sheet) + ' px=' + px + ' pad=' + padAmt2); } }
       }
     }
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
@@ -4239,6 +4347,7 @@ final class BrowserSession: ObservableObject {
     // page mutations that land after this flush still schedule
     // normally, and the 1s tick bounds staleness.
     if (mo && typeof mo.takeRecords === 'function') { mo.takeRecords(); }
+    vcbMemo.clear();
   }
   // Fast visual-viewport sync: while the visual viewport moves
   // (iOS rubber-band / keyboard), re-apply the lift transform from
@@ -5830,6 +5939,30 @@ final class BrowserSession: ObservableObject {
         } catch (e) {}
         return false;
       }
+      // Dialog guard (audit v1.2.46 M9): the same protection the
+      // lift script and sweepNags have. A legitimate fullscreen
+      // dialog that merely CONTAINS an ad node (or a "vignette"
+      // class) must never be permanently removed, and body scroll
+      // locks must not be reset for nothing. Checked on the node
+      // itself and up to 4 ancestors, so ad nodes inside a dialog
+      // are still removable but the dialog itself is not.
+      function isDialogLike(el) {
+        if (!el || !el.tagName) return false;
+        var tag = (el.tagName || '').toUpperCase();
+        if (tag === 'DIALOG') return true;
+        var role = ((el.getAttribute && el.getAttribute('role')) || '').toLowerCase();
+        if (role === 'dialog' || role === 'alertdialog' || role === 'alert') return true;
+        if (el.getAttribute && el.getAttribute('aria-modal') === 'true') return true;
+        var cn = (typeof el.className === 'string') ? el.className : '';
+        if (/(^|\s)(modal|dialog|popup|popover)(\s|$)/i.test(cn)) return true;
+        var n = el.parentElement;
+        for (var d = 0; d < 4 && n; d++) {
+          var nr = ((n.getAttribute && n.getAttribute('role')) || '').toLowerCase();
+          if ((n.tagName || '').toUpperCase() === 'DIALOG' || nr === 'dialog' || nr === 'alertdialog' || (n.getAttribute && n.getAttribute('aria-modal') === 'true')) return true;
+          n = n.parentElement;
+        }
+        return false;
+      }
       function isAppRoot(el) {
         if (!el) return true;
         var rid = (el.id || '').toLowerCase();
@@ -5844,6 +5977,7 @@ final class BrowserSession: ObservableObject {
         try {
           var text = (el.innerText || '').trim().toLowerCase();
           if (text !== 'advertisement' && text !== 'iklan') return;
+          if (isDialogLike(el)) return;
           if (el.querySelector('input, button, a[href], form')) return;
           if (isAppRoot(el)) return;
           el.style.display = 'none';
@@ -5961,6 +6095,7 @@ final class BrowserSession: ObservableObject {
           for (var i = 0; i < all.length; i++) {
             var el = all[i];
             if (!el.isConnected) continue;
+            if (isDialogLike(el)) continue;
             if (isAdNode(el)) {
               var parent = el.parentElement;
               if (el.parentNode) el.parentNode.removeChild(el);
@@ -5972,6 +6107,7 @@ final class BrowserSession: ObservableObject {
             for (var j = 0; j < labels.length; j++) hideIfLabelOnly(labels[j]);
           }
           var fixed = document.querySelectorAll('div, section, aside');
+          var removedOverlay = false;
           for (var k = 0; k < fixed.length; k++) {
             var f = fixed[k];
             if (!f.isConnected) continue;
@@ -5982,7 +6118,13 @@ final class BrowserSession: ObservableObject {
             if (r.width < window.innerWidth * 0.9 || r.height < window.innerHeight * 0.8) continue;
             if (!hasAdEvidence(f)) continue;
             if (isAppRoot(f)) continue;
+            if (isDialogLike(f)) continue;
             if (f.parentNode) f.parentNode.removeChild(f);
+            removedOverlay = true;
+          }
+          // Reset scroll locks only when this sweep actually removed
+          // a fullscreen overlay — never indiscriminately (M9).
+          if (removedOverlay) {
             try { document.body.style.overflow = ''; document.documentElement.style.overflow = ''; } catch (e3) {}
           }
         } catch (e) {}
@@ -6249,6 +6391,7 @@ struct BrowserWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "mjrDevTools")
         // Blob media chunks for the automatic media detector.
         config.userContentController.add(context.coordinator, name: "mjrMediaBlob")
+        config.userContentController.add(context.coordinator, name: "mjrDashManifest")
         // Live media reports from the page's own fetch/XHR hooks.
         config.userContentController.add(context.coordinator, name: "mjrLiveMedia")
         // Login capture: handler + document-end script, added before the
@@ -6437,6 +6580,7 @@ struct BrowserWebView: UIViewRepresentable {
             // value instead of the script default.
             session.clearLiftGeometry(for: tabID)
             session.installBottomBarLift(to: webView)
+            session.pushDevToolsCollect(to: webView)
             session.installPinchZoom(to: webView)
         }
 
@@ -6463,6 +6607,7 @@ struct BrowserWebView: UIViewRepresentable {
             session.applyZoom(to: webView)
             session.reapplyForensicsFlag(to: webView)
             session.installBottomBarLift(to: webView)
+            session.pushDevToolsCollect(to: webView)
             session.scheduleMediaScan()
         }
 
@@ -6667,39 +6812,108 @@ struct BrowserWebView: UIViewRepresentable {
         // "no", and did nothing. Browsers show native dialogs, so
         // this app does the same, and always calls the completion
         // handler exactly once.
+        //
+        // Dialog queue (audit v1.2.46 browser M4): a second dialog
+        // arriving while one is on screen used to present on top of
+        // the presented controller and silently fail, leaving its
+        // completion handler uncalled and the page hung. Dialogs
+        // from one tab now run strictly FIFO through this queue, and
+        // a dialog whose tab is not selected when its turn comes is
+        // answered with the safe default instead of appearing over
+        // the foreground tab.
+        private var jsDialogQueue: [() -> Void] = []
+        private var jsDialogActive = false
+
+        private func enqueueJSDialog(_ present: @escaping () -> Void) {
+            jsDialogQueue.append(present)
+            drainJSDialogQueue()
+        }
+
+        private func drainJSDialogQueue() {
+            guard !jsDialogActive, !jsDialogQueue.isEmpty else { return }
+            jsDialogActive = true
+            jsDialogQueue.removeFirst()()
+        }
+
+        private func jsDialogFinished() {
+            jsDialogActive = false
+            drainJSDialogQueue()
+        }
+
         func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
             presentJSDialog(on: webView, title: nil, message: message, actions: [
-                UIAlertAction(title: "OK", style: .default) { _ in completionHandler() }
+                ("OK", .default, { completionHandler() })
             ], onNoPresenter: completionHandler)
         }
 
         func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
             presentJSDialog(on: webView, title: nil, message: message, actions: [
-                UIAlertAction(title: "Batal", style: .cancel) { _ in completionHandler(false) },
-                UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) }
+                ("Batal", .cancel, { completionHandler(false) }),
+                ("OK", .default, { completionHandler(true) })
             ], onNoPresenter: { completionHandler(false) })
         }
 
         func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
-            let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
-            alert.addTextField { $0.text = defaultText }
-            alert.addAction(UIAlertAction(title: "Batal", style: .cancel) { _ in completionHandler(nil) })
-            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
-            guard let presenter = topViewController(for: webView) else {
-                completionHandler(nil)
-                return
+            enqueueJSDialog { [weak self] in
+                guard let self else { completionHandler(nil); return }
+                guard tabID == session.selectedID else {
+                    jsDialogFinished()
+                    completionHandler(nil)
+                    return
+                }
+                guard let presenter = topViewController(for: webView) else {
+                    jsDialogFinished()
+                    completionHandler(nil)
+                    return
+                }
+                let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+                alert.addTextField { $0.text = defaultText }
+                alert.addAction(UIAlertAction(title: "Batal", style: .cancel) { _ in
+                    self.jsDialogFinished()
+                    completionHandler(nil)
+                })
+                alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
+                    self.jsDialogFinished()
+                    completionHandler(alert.textFields?.first?.text)
+                })
+                presenter.present(alert, animated: true) {
+                    // Presentasi gagal (presenter hilang): jangan
+                    // gantung halaman — jawab default.
+                    if alert.presentingViewController == nil {
+                        self.jsDialogFinished()
+                        completionHandler(nil)
+                    }
+                }
             }
-            presenter.present(alert, animated: true)
         }
 
-        private func presentJSDialog(on webView: WKWebView, title: String?, message: String, actions: [UIAlertAction], onNoPresenter: @escaping () -> Void) {
-            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-            actions.forEach(alert.addAction)
-            guard let presenter = topViewController(for: webView) else {
-                onNoPresenter()
-                return
+        private func presentJSDialog(on webView: WKWebView, title: String?, message: String, actions: [(String, UIAlertAction.Style, () -> Void)], onNoPresenter: @escaping () -> Void) {
+            enqueueJSDialog { [weak self] in
+                guard let self else { onNoPresenter(); return }
+                guard tabID == session.selectedID else {
+                    jsDialogFinished()
+                    onNoPresenter()
+                    return
+                }
+                guard let presenter = topViewController(for: webView) else {
+                    jsDialogFinished()
+                    onNoPresenter()
+                    return
+                }
+                let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+                for (title, style, handler) in actions {
+                    alert.addAction(UIAlertAction(title: title, style: style) { _ in
+                        self.jsDialogFinished()
+                        handler()
+                    })
+                }
+                presenter.present(alert, animated: true) {
+                    if alert.presentingViewController == nil {
+                        self.jsDialogFinished()
+                        onNoPresenter()
+                    }
+                }
             }
-            presenter.present(alert, animated: true)
         }
 
         private func topViewController(for webView: WKWebView) -> UIViewController? {
@@ -6717,18 +6931,25 @@ struct BrowserWebView: UIViewRepresentable {
 
         // Media capture (getUserMedia): without this delegate method
         // WebKit denies every camera/microphone request from a page.
-        // The system authorization prompt appears on first use; a
-        // denial at the system level denies the page request too.
+        // Per-origin prompt (audit v1.2.46 browser M5): izin sistem
+        // saja tidak cukup — SETIAP origin harus disetujui pengguna,
+        // kecuali grant "selalu izinkan" yang sudah diingat untuk
+        // origin itu. Penolakan tidak diingat. Tab samaran selalu
+        // bertanya dan tidak pernah mengingat.
         func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
             guard type == .camera || type == .microphone || type == .cameraAndMicrophone else {
                 decisionHandler(.deny)
                 return
             }
+            let host = origin.host
             let needsCamera = (type == .camera || type == .cameraAndMicrophone)
             let needsMic = (type == .microphone || type == .cameraAndMicrophone)
+            let isIncognito = session.tabs.first(where: { $0.id == tabID })?.isIncognito == true
             let decide: (Bool) -> Void = { granted in
                 DispatchQueue.main.async { decisionHandler(granted ? .grant : .deny) }
             }
+            // Langkah 1 — otorisasi sistem: penolakan di level sistem
+            // menolak permintaan apa pun, tanpa prompt origin.
             let cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
             let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
             if (needsCamera && (cameraStatus == .denied || cameraStatus == .restricted))
@@ -6736,12 +6957,44 @@ struct BrowserWebView: UIViewRepresentable {
                 decide(false)
                 return
             }
+            let proceedAfterSystem: () -> Void = { [weak self] in
+                guard let self else { decide(false); return }
+                let camOK = !needsCamera || AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+                let micOK = !needsMic || AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                guard camOK && micOK else { decide(false); return }
+                // Langkah 2 — grant yang diingat untuk origin ini.
+                if !isIncognito, session.mediaPermissionGranted?(host, needsCamera, needsMic) == true {
+                    decide(true)
+                    return
+                }
+                // Langkah 3 — prompt per origin. Hanya tab terpilih
+                // yang boleh bertanya; tab latar ditolak diam-diam,
+                // dan satu prompt yang sedang menunggu menolak
+                // pendatang baru supaya decisionHandler pendahulu
+                // tidak pernah menggantung.
+                guard tabID == session.selectedID, session.pendingMediaPermission == nil else {
+                    decide(false)
+                    return
+                }
+                let request = MediaPermissionRequest(host: host, needsCamera: needsCamera, needsMic: needsMic, isIncognito: isIncognito) { [weak self] granted, remember in
+                    guard let self else { decide(false); return }
+                    if granted, remember {
+                        session.onMediaPermissionRemember?(host, needsCamera, needsMic)
+                    }
+                    // Hanya satu permintaan yang bisa tertunda (guard
+                    // di atas), jadi yang tertunda pasti permintaan
+                    // ini — tidak perlu membandingkan id.
+                    session.pendingMediaPermission = nil
+                    decide(granted)
+                }
+                Task { @MainActor in session.pendingMediaPermission = request }
+            }
             if (!needsCamera || cameraStatus == .authorized) && (!needsMic || micStatus == .authorized) {
-                decide(true)
+                proceedAfterSystem()
                 return
             }
-            // Something is still undecided: ask the system once per
-            // device type, then decide from the resulting statuses.
+            // Ada yang masih belum diputuskan: tanya sistem sekali
+            // per jenis perangkat, lalu lanjut ke langkah 2/3.
             let group = DispatchGroup()
             if needsCamera && cameraStatus == .notDetermined {
                 group.enter()
@@ -6751,11 +7004,7 @@ struct BrowserWebView: UIViewRepresentable {
                 group.enter()
                 AVCaptureDevice.requestAccess(for: .audio) { _ in group.leave() }
             }
-            group.notify(queue: .main) {
-                let camOK = !needsCamera || AVCaptureDevice.authorizationStatus(for: .video) == .authorized
-                let micOK = !needsMic || AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-                decide(camOK && micOK)
-            }
+            group.notify(queue: .main, execute: proceedAfterSystem)
         }
 
         // Link long-press menu (Safari/Chrome parity): open, open in a
@@ -6820,6 +7069,11 @@ struct BrowserWebView: UIViewRepresentable {
                 session.onBlobMessage(body)
                 return
             }
+            if message.name == "mjrDashManifest" {
+                guard let body = message.body as? [String: Any] else { return }
+                session.onDashManifestMessage(body)
+                return
+            }
             if message.name == "mjrBlockStats" {
                 guard let body = message.body as? [String: Any] else { return }
                 session.onBlockStatsMessage?(tabID, body)
@@ -6828,6 +7082,9 @@ struct BrowserWebView: UIViewRepresentable {
             if message.name == "mjrLogin" {
                 guard let body = message.body as? [String: Any] else { return }
                 if session.tabs.first(where: { $0.id == tabID })?.isIncognito == true { return }
+                // Hanya dari frame utama: pesan dari iframe tidak
+                // boleh memicu prompt simpan login (audit M3).
+                guard message.frameInfo.isMainFrame else { return }
                 session.onLoginMessage?(tabID, body)
                 return
             }
@@ -6859,9 +7116,32 @@ struct BrowserWebView: UIViewRepresentable {
 struct FaviconView: View {
     var host: String
     var size: CGFloat = 28
+    /// Tab samaran: JANGAN pernah meminta favicon ke Google — host
+    /// yang dikunjungi secara privat tidak boleh bocor ke pihak
+    /// ketiga (audit v1.2.46 M7). Begitu juga host lokal/LAN.
+    var isPrivate: Bool = false
+
+    /// Host lokal atau alamat IP privat: favicon-nya tidak ada di
+    /// layanan Google, dan mengirim host LAN ke Google adalah
+    /// kebocoran informasi jaringan lokal.
+    private var isLocalHost: Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if h.isEmpty || h == "localhost" || h == "::1" || h.hasSuffix(".local") { return true }
+        if h.contains(":") { return true } // literal IPv6
+        if !h.contains(".") { return true } // nama host label tunggal (LAN)
+        let parts = h.split(separator: ".")
+        guard parts.count == 4 else { return false }
+        let octets = parts.compactMap { Int($0) }
+        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else { return false }
+        if octets[0] == 10 || octets[0] == 127 { return true }
+        if octets[0] == 192 && octets[1] == 168 { return true }
+        if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
+        if octets[0] == 169 && octets[1] == 254 { return true }
+        return false
+    }
 
     var body: some View {
-        if host.isEmpty {
+        if host.isEmpty || isPrivate || isLocalHost {
             Image(systemName: "globe")
                 .font(.system(size: size * 0.6))
                 .foregroundStyle(.secondary)
@@ -7352,7 +7632,7 @@ struct BrowserView: View {
                             HStack(spacing: 8) {
                                 Button { session.selectedID = tab.id } label: {
                                     HStack(spacing: 8) {
-                                        FaviconView(host: tab.host, size: 16)
+                                        FaviconView(host: tab.host, size: 16, isPrivate: tab.isIncognito)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(tab.displayTitle)
                                                 .font(.subheadline)
@@ -7561,6 +7841,10 @@ struct BrowserView: View {
             MenuGridItem(label: "Mode Malam", systemImage: isNightMode ? "moon.fill" : "moon", isActive: isNightMode) { toggleNightMode() },
             MenuGridItem(label: "Bookmark", systemImage: "bookmark") { showingBookmarks = true },
             MenuGridItem(label: "Riwayat", systemImage: "clock") { showingHistory = true },
+            // Riwayat mundur (audit M1): pemicu sheet back-history
+            // setelah tombol Back mengambang dihapus di v1.2.44 —
+            // long-press pemicunya ikut terhapus bersama tombol itu.
+            MenuGridItem(label: "Riwayat Mundur", systemImage: "chevron.left.2", isEnabled: !session.backListItems().isEmpty) { showingBackHistory = true },
             MenuGridItem(label: "Download", systemImage: "arrow.down.circle") {
                 if let exit = onExitToDownloads { exit() } else { dismiss() }
             },
@@ -7962,6 +8246,18 @@ struct BrowserView: View {
             guard let session else { return }
             DevToolsRouter.handle(session: session, tabID: tabID, body: body)
         }
+        // Izin kamera/mikrofon per origin (audit v1.2.46 browser M5):
+        // coordinator bertanya ke settings lewat closure ini, dan
+        // "Selalu Izinkan" disimpan kembali ke settings.
+        session.mediaPermissionGranted = { [weak store] host, camera, mic in
+            guard let store else { return false }
+            return store.browserSettings.isMediaGranted(host: host, camera: camera, mic: mic)
+        }
+        session.onMediaPermissionRemember = { [weak store] host, camera, mic in
+            guard let store else { return }
+            store.browserSettings.rememberMediaGranted(host: host, camera: camera, mic: mic)
+            store.saveBrowserSettings()
+        }
         session.onLoginMessage = { [weak session, weak store] tabID, body in
             guard let session, let store else { return }
             // Only the selected tab may prompt or offer; background
@@ -7981,11 +8277,18 @@ struct BrowserView: View {
             guard type == "submitted",
                   let username = body["username"] as? String,
                   let password = body["password"] as? String, !password.isEmpty else { return }
+            // Host yang dilaporkan halaman HARUS cocok dengan host tab
+            // yang sebenarnya dimuat (status native, bukan klaim
+            // halaman): skrip halaman/XSS tidak boleh meminta
+            // penyimpanan kredensial penyerang atas nama host korban
+            // yang nantinya terisi-otomatis di situs asli (audit M3).
+            // Pola yang sama dengan jalur "detected" di atas.
+            guard PasswordStore.hostMatches(page: PasswordStore.normalizeHost(session.selectedTab?.host ?? ""), saved: host) else { return }
             // The form was submitted: the fill suggestion has done
             // its job (or the user typed by hand). Drop it so it
             // never sits on top of the logged-in page.
             session.autofillOffer = nil
-            let key = "\(host)\n\(username)\n\(password)"
+            let key = PasswordStore.declinedKey(host: host, username: username, password: password)
             guard !session.declinedSaveKeys.contains(key) else { return }
             if let existing = store.passwords.logins.first(where: { PasswordStore.normalizeHost($0.host) == host && $0.username == username }),
                store.passwords.password(for: existing) == password { return }
@@ -8135,6 +8438,23 @@ struct BrowserView: View {
     // The sheet presentations, extracted from body (v1.1.18, third fix).
     private func browserSheets<V: View>(_ view: V) -> some View {
         view
+        .onChange(of: showingDevTools) { open in
+            // Panel DevTools dibuka/ditutup: beri tahu bridge di
+            // halaman apakah body respons boleh di-clone (audit M2).
+            session.devToolsCollect = open
+            session.pushDevToolsCollectToSelected()
+        }
+        .onChange(of: session.selectedID) { _ in session.pushDevToolsCollectToSelected() }
+        .alert("Izinkan kamera / mikrofon?", isPresented: Binding(get: { session.pendingMediaPermission != nil }, set: { if !$0 { session.pendingMediaPermission?.answer(granted: false, remember: false) } }), presenting: session.pendingMediaPermission) { request in
+            Button("Izinkan Sekali") { request.answer(granted: true, remember: false) }
+            if !request.isIncognito {
+                Button("Selalu Izinkan Situs Ini") { request.answer(granted: true, remember: true) }
+            }
+            Button("Tolak", role: .cancel) { request.answer(granted: false, remember: false) }
+        } message: { request in
+            let kinds = [request.needsCamera ? "kamera" : nil, request.needsMic ? "mikrofon" : nil].compactMap { $0 }.joined(separator: " dan ")
+            Text("\(request.host) meminta akses \(kinds).\(request.isIncognito ? " Tab samaran: keputusan tidak diingat." : "")")
+        }
         .sheet(item: $macPanel) { panel in
             NavigationStack {
                 Group {
@@ -8339,9 +8659,8 @@ struct BrowserView: View {
             // permintaan user — cakram "<" di samping kiri pil yang
             // kelihatan mengambang di samping tab Unduhan itu tombol
             // ini. Mundur tetap bisa lewat geser tepi / shortcut /
-            // navbar Mac. Sheet riwayat-mundur (showingBackHistory)
-            // tetap ada di kode dan bisa diekspos lagi lewat menu
-            // kalau nanti dibutuhkan; long-press pemicunya ikut
+            // navbar Mac. Sheet riwayat-mundur dibuka lewat menu
+            // "Riwayat Mundur" (audit M1); long-press pemicunya ikut
             // terhapus bersama tombol ini.
             addressPill
                 .matchedGeometryEffect(id: "chromePill", in: pillMorphNamespace)
@@ -9093,7 +9412,7 @@ struct BrowserView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 Button("Jangan") {
-                    session.declinedSaveKeys.insert("\(prompt.host)\n\(prompt.username)\n\(prompt.password)")
+                    session.declinedSaveKeys.insert(PasswordStore.declinedKey(host: prompt.host, username: prompt.username, password: prompt.password))
                     session.pendingSavePrompt = nil
                 }
                 .buttonStyle(.bordered)
@@ -10498,7 +10817,7 @@ struct HistoryView: View {
                                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                 }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     Button(role: .destructive) { store.removeHistoryEntry(id: entry.id) } label: {
                                         Label("Hapus", systemImage: "trash")
                                     }
@@ -10566,7 +10885,7 @@ struct BookmarksView: View {
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
                                 store.browserSettings.bookmarks.removeAll { $0.id == mark.id }
                                 store.saveBrowserSettings()
@@ -10863,7 +11182,7 @@ struct ReadingListView: View {
                                 }
                             }
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) { store.removeReadingList(id: item.id) } label: {
                                 Label("Hapus", systemImage: "trash")
                             }
@@ -11289,7 +11608,7 @@ struct TabCardView: View {
                     .padding(6)
                 }
                 HStack(spacing: 6) {
-                    FaviconView(host: tab.host, size: 18)
+                    FaviconView(host: tab.host, size: 18, isPrivate: tab.isIncognito)
                     Text(tab.displayTitle).font(.subheadline).lineLimit(1)
                     if let g = session.group(of: tab) {
                         Circle().fill(g.color).frame(width: 8, height: 8)
@@ -11386,7 +11705,7 @@ struct GroupFolderCardView: View {
                 } else {
                     HStack(spacing: 10) {
                         ForEach(members.prefix(4)) { tab in
-                            FaviconView(host: tab.host, size: 30)
+                            FaviconView(host: tab.host, size: 30, isPrivate: tab.isIncognito)
                         }
                     }
                 }
@@ -11471,7 +11790,7 @@ struct GroupRowView: View {
     func collageCell(tab: BrowserTabState?, cell: CGFloat) -> some View {
         Group {
             if let tab {
-                FaviconView(host: tab.host, size: cell * 0.7)
+                FaviconView(host: tab.host, size: cell * 0.7, isPrivate: tab.isIncognito)
             } else {
                 Image(systemName: "globe").foregroundStyle(.secondary).font(.caption)
             }
@@ -11510,7 +11829,7 @@ struct GroupDetailView: View {
                         VStack(spacing: 8) {
                             HStack(spacing: 10) {
                                 ForEach(session.tabs(in: group).prefix(5)) { tab in
-                                    FaviconView(host: tab.host, size: 34)
+                                    FaviconView(host: tab.host, size: 34, isPrivate: tab.isIncognito)
                                 }
                                 if session.tabs(in: group).count > 5 {
                                     Text("+\(session.tabs(in: group).count - 5)")
@@ -11619,7 +11938,7 @@ struct GroupDetailView: View {
                             ForEach(session.normalTabs.filter { $0.groupID == nil }) { tab in
                                 Button { session.setTabGroup(tab.id, groupID: group.id) } label: {
                                     HStack {
-                                        FaviconView(host: tab.host, size: 24)
+                                        FaviconView(host: tab.host, size: 24, isPrivate: tab.isIncognito)
                                         VStack(alignment: .leading) {
                                             Text(tab.displayTitle).lineLimit(1)
                                             Text(tab.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -11677,7 +11996,7 @@ struct InactiveTabsView: View {
                         onSelectTab(tab.id)
                     } label: {
                         HStack(spacing: 10) {
-                            FaviconView(host: tab.host, size: 26)
+                            FaviconView(host: tab.host, size: 26, isPrivate: tab.isIncognito)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tab.displayTitle).lineLimit(1)
                                 Text("Terakhir dibuka \(RelativeTime.ago(tab.lastUsedAt))")

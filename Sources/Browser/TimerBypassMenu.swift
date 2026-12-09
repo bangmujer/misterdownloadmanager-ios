@@ -45,6 +45,9 @@ import SwiftUI
 /// diketuk SENDIRI oleh Ruslim (auto-klik default OFF — hanya diklik
 /// otomatis kalau toggle "Otomatis klik Get Link" dihidupkan).
 enum TimerBypassMode: String, Codable, CaseIterable, Identifiable {
+    // Judul diselaraskan dengan kembaran native di
+    // NativeUserScripts.TimerBypassMode (audit v1.2.46): kasus/raw
+    // value sama; kalau menambah kasus, ubah di kedua tempat.
     case virtualClock
     case resolver
     case both

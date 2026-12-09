@@ -24,6 +24,7 @@ struct NativeForensicsView: View {
     @State private var showingScans = false
     @State private var diff: ForensicDiff?
     @State private var showingDiff = false
+    @State private var showingClearHost = false
     @State private var exportMessage: String?
     @State private var lastExportURL: URL?
 
@@ -112,7 +113,7 @@ struct NativeForensicsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     Toggle("DRM saja", isOn: $store.drmOnly)
-                    Button("Hapus") { store.clear(host: activeHost) }
+                    Button("Hapus") { showingClearHost = true }
                         .help("Hapus rekaman situs ini")
                     Spacer()
                     Text("\(hostEvents.count) event")
@@ -241,6 +242,12 @@ struct NativeForensicsView: View {
                 if let diff {
                     NativeForensicDiffView(diff: diff)
                 }
+            }
+            .alert("Hapus rekaman situs ini?", isPresented: $showingClearHost) {
+                Button("Hapus", role: .destructive) { store.clear(host: activeHost) }
+                Button("Batal", role: .cancel) {}
+            } message: {
+                Text("Seluruh event forensik yang terekam untuk \(activeHost) akan dihapus dan tidak bisa dikembalikan.")
             }
         }
         .frame(minWidth: 900, minHeight: 600)
@@ -875,6 +882,7 @@ private struct NativeInterceptRulesView: View {
     @State private var newAction: InterceptAction = .block
     @State private var newValue = ""
     @State private var newHeader = ""
+    @State private var pendingDeleteRule: InterceptRule?
 
     var body: some View {
         NavigationStack {
@@ -893,10 +901,16 @@ private struct NativeInterceptRulesView: View {
                                         .font(.caption2).foregroundStyle(.secondary)
                                 }
                             }
-                            Button(role: .destructive) { delete(rule) } label: {
+                            Button(role: .destructive) { pendingDeleteRule = rule } label: {
                                 Image(systemName: "trash")
                             }
                             .buttonStyle(.plain)
+                            .confirmationDialog("Hapus aturan ini?", isPresented: Binding(get: { pendingDeleteRule != nil }, set: { if !$0 { pendingDeleteRule = nil } }), presenting: pendingDeleteRule) { rule in
+                                Button("Hapus", role: .destructive) { delete(rule) }
+                                Button("Batal", role: .cancel) {}
+                            } message: { rule in
+                                Text("Aturan \"\(rule.name.isEmpty ? rule.match : rule.name)\" akan dihapus dan berhenti berlaku untuk request yang cocok.")
+                            }
                         }
                     }
                 }

@@ -13,6 +13,7 @@ struct NativeUserScriptsView: View {
     let tabs: [NativeTab]
 
     @State private var importError: String?
+    @State private var pendingDeleteScript: NativeUserScripts.Entry?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -75,9 +76,17 @@ struct NativeUserScriptsView: View {
                         }
                         .contextMenu {
                             Button("Hapus", role: .destructive) {
+                                pendingDeleteScript = entry
+                            }
+                        }
+                        .confirmationDialog("Hapus script ini?", isPresented: Binding(get: { pendingDeleteScript != nil }, set: { if !$0 { pendingDeleteScript = nil } }), presenting: pendingDeleteScript) { entry in
+                            Button("Hapus", role: .destructive) {
                                 store.deleteScript(entry)
                                 store.applyToTabs(tabs)
                             }
+                            Button("Batal", role: .cancel) {}
+                        } message: { entry in
+                            Text("Script \"\(entry.name)\" akan dihapus dan berhenti berjalan di halaman yang cocok.")
                         }
                     }
                 }

@@ -1,9 +1,16 @@
 name: MJRBrowser
+# Versioning: MARKETING_VERSION carries the release identity (1.2.x,
+# bumped per release on all three app targets; Live Activity stays
+# 1.0.17). CURRENT_PROJECT_VERSION is intentionally fixed at "1" on
+# every target — unsigned distribution identifies artifacts by
+# MARKETING_VERSION alone (audit v1.2.46).
+# xcodeVersion follows the CI runners' Xcode (workflows select the
+# latest installed Xcode); update it when the runner image moves.
 options:
   bundleIdPrefix: com.bangmujer
   deploymentTarget:
     iOS: "16.0"
-  xcodeVersion: "16.0"
+  xcodeVersion: "26.0"
 packages:
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation.git
@@ -137,7 +144,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
-        MARKETING_VERSION: "1.2.46"
+        MARKETING_VERSION: "1.2.47"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
@@ -242,7 +249,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
-        MARKETING_VERSION: "1.2.46"
+        MARKETING_VERSION: "1.2.47"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.10"
@@ -318,7 +325,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser Native"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser.native
-        MARKETING_VERSION: "1.2.46"
+        MARKETING_VERSION: "1.2.47"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         MACOSX_DEPLOYMENT_TARGET: "14.0"

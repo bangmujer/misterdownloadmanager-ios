@@ -1,4 +1,5 @@
 import Combine
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -57,6 +58,36 @@ struct SaveLoginPrompt: Equatable {
 struct AutofillOffer: Equatable {
     let host: String
     let logins: [SavedLogin]
+}
+
+/// Satu permintaan kamera/mikrofon (getUserMedia) yang menunggu
+/// keputusan pengguna (audit v1.2.46 browser M5). `answer` hanya
+/// berlaku sekali — decisionHandler WebKit harus dipanggil tepat
+/// satu kali, dan alert yang sudah dijawab tidak boleh menjawab
+/// lagi. `remember` hanya berarti untuk tab non-samaran.
+final class MediaPermissionRequest: Identifiable {
+    let id = UUID()
+    let host: String
+    let needsCamera: Bool
+    let needsMic: Bool
+    let isIncognito: Bool
+    private var decide: ((Bool, Bool) -> Void)?
+
+    init(host: String, needsCamera: Bool, needsMic: Bool, isIncognito: Bool, decide: @escaping (Bool, Bool) -> Void) {
+        self.host = host
+        self.needsCamera = needsCamera
+        self.needsMic = needsMic
+        self.isIncognito = isIncognito
+        self.decide = decide
+    }
+
+    /// granted = izinkan permintaan ini; remember = ingat selalu
+    /// izinkan host ini (diabaikan untuk tab samaran).
+    func answer(granted: Bool, remember: Bool) {
+        guard let decide else { return }
+        self.decide = nil
+        decide(granted, remember && !isIncognito)
+    }
 }
 
 final class PasswordStore: ObservableObject {
@@ -157,6 +188,15 @@ final class PasswordStore: ObservableObject {
         return page == saved || page.hasSuffix("." + saved) || saved.hasSuffix("." + page)
     }
 
+    /// Kunci "jangan tanya lagi" untuk prompt simpan login, sebagai
+    /// hash SHA-256 — password plaintext TIDAK PERNAH disimpan di
+    /// memori dalam bentuk kunci (audit v1.2.46 m13). Hash-nya cukup
+    /// untuk mengenali pasangan yang sama saat ditolak.
+    static func declinedKey(host: String, username: String, password: String) -> String {
+        let raw = "\(host)\n\(username)\n\(password)"
+        return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     // MARK: - Metadata persistence
 
     private func persist() {
@@ -181,7 +221,8 @@ final class PasswordStore: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
-    private static func keychainSave(account: String, value: String) {
+    @discardableResult
+    private static func keychainSave(account: String, value: String) -> Bool {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -189,11 +230,25 @@ final class PasswordStore: ObservableObject {
             kSecAttrAccount as String: account,
         ]
         if SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess {
-            SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            // Best-effort: ketatkan aksesibilitas item lama juga
+            // (AfterFirstUnlockThisDeviceOnly, audit v1.2.46 M6).
+            SecItemUpdate(query as CFDictionary, [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly] as CFDictionary)
+            if status != errSecSuccess {
+                MJRLog("[KEY] simpan login gagal status=\(status)")
+                return false
+            }
+            return true
         } else {
             var add = query
             add[kSecValueData as String] = data
-            SecItemAdd(add as CFDictionary, nil)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let status = SecItemAdd(add as CFDictionary, nil)
+            if status != errSecSuccess {
+                MJRLog("[KEY] simpan login gagal status=\(status)")
+                return false
+            }
+            return true
         }
     }
 

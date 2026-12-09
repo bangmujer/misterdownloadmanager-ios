@@ -392,14 +392,45 @@ enum MegaClient {
             var req = URLRequest(url: url, timeoutInterval: 120)
             req.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
             do {
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                guard let http = resp as? HTTPURLResponse else { throw MegaError.badResponse }
+                // Unduhan ber-batas (audit v1.2.46 M2/M9): badan ke
+                // berkas temp di disk, respons diperiksa DULU.
+                // Request ber-Range HANYA menerima 206 dengan
+                // Content-Range yang cocok — 200 berarti server
+                // mengabaikan Range dan byte-nya akan didekripsi
+                // dengan offset CTR yang salah (kecuali offset 0,
+                // di mana 200 memang mulai dari awal).
+                let (tmpFile, response) = try await BoundedDownload.downloadToFile(session: URLSession.shared, request: req)
+                defer { try? FileManager.default.removeItem(at: tmpFile) }
+                guard let http = response as? HTTPURLResponse else { throw MegaError.badResponse }
                 if http.statusCode == 509 { throw MegaError.outOfBandwidth }
-                guard (200...299).contains(http.statusCode) || http.statusCode == 206 else { throw MegaError.http(http.statusCode) }
-                var bytes = [UInt8](data)
-                MegaCrypto.ctrXOR(key: node.aesKey, iv8: iv8, startOffset: offset, data: &bytes)
-                handle.write(Data(bytes))
-                offset += UInt64(bytes.count)
+                guard http.statusCode == 206 || (http.statusCode == 200 && offset == 0) else { throw MegaError.http(http.statusCode) }
+                if http.statusCode == 206, let cr = http.value(forHTTPHeaderField: "Content-Range") {
+                    // "bytes <start>-<end>/<total>"
+                    let head = cr.split(separator: " ").last ?? ""
+                    let startText = head.split(separator: "-").first ?? ""
+                    guard let rangeStart = UInt64(startText), rangeStart == offset else { throw MegaError.badResponse }
+                }
+                // Dekripsi streaming per 256 KB dari berkas temp:
+                // tulis throwing ke posisi eksplisit, jadi tulis
+                // yang gagal tidak pernah diam-diam hilang.
+                let source = try FileHandle(forReadingFrom: tmpFile)
+                defer { try? source.close() }
+                try handle.seek(toOffset: offset)
+                var chunkBytes: UInt64 = 0
+                let wanted = end - offset + 1
+                while chunkBytes < wanted {
+                    let piece = try source.read(upToCount: 256 * 1024) ?? Data()
+                    if piece.isEmpty { break }
+                    if chunkBytes + UInt64(piece.count) > wanted {
+                        throw MegaError.badResponse
+                    }
+                    var bytes = [UInt8](piece)
+                    MegaCrypto.ctrXOR(key: node.aesKey, iv8: iv8, startOffset: offset + chunkBytes, data: &bytes)
+                    try handle.write(contentsOf: Data(bytes))
+                    chunkBytes += UInt64(bytes.count)
+                }
+                guard chunkBytes > 0 else { throw MegaError.badResponse }
+                offset += chunkBytes
                 progress?(Double(offset) / Double(size))
                 retries = 0
             } catch let e as MegaError {
@@ -410,6 +441,9 @@ enum MegaClient {
                 try await Task.sleep(nanoseconds: 1_000_000_000 * UInt64(retries))
             }
         }
+        // Potong tepat ke ukuran: kelebihan byte dari server yang
+        // tidak patuh Range tidak boleh bertahan di berkas akhir.
+        try? handle.truncate(atOffset: size)
         return dest
     }
 

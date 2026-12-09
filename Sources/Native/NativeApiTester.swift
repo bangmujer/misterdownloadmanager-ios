@@ -14,6 +14,15 @@ import UniformTypeIdentifiers
 // Yang TIDAK ikut: token auth TIDAK disimpan (hanya di memori selama app
 // jalan — masukkan ulang tiap buka app), dan tidak ada integrasi mode agen
 // AI (butuh DownloadStore — sisa slice 3).
+//
+// PARITAS YANG DISENGAJA (audit v1.2.46 M8 — didokumentasikan, bukan
+// disatukan; penyatuan butuh Keychain + DownloadStore di target native):
+// - Auth: iOS menyimpan rahasia di Keychain; native hanya memori.
+// - Cookie: iOS punya toggle kirim/terima (default ON, shared jar);
+//   native selalu memakai URLSession.shared = perilaku default iOS.
+// - Riwayat: iOS menyimpan request + respons terakhir per request;
+//   native menyimpan 20 request terakhir TANPA auth di UserDefaults.
+// - Agen AI: iOS bisa membaca/mengirim request tersimpan; native tidak.
 
 struct NativeApiTesterView: View {
     @State private var method = NativeApiMethod.get

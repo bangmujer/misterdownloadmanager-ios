@@ -672,21 +672,23 @@ enum MediaDetector {
     /// Fetches a DASH manifest INSIDE the page (so the page's own
     /// cookies/credentials travel with the request, like the console
     /// script's fetch with credentials:include) and parses its
-    /// Representations' BaseURL entries. Synchronous XHR on purpose:
-    /// the manifest is a few KB and evaluateJavaScript must return a
-    /// plain string, not a pending promise.
-    static func dashManifestScript(url: String) -> String {
+    /// Representations' BaseURL entries. Async fetch + delivery
+    /// through the mjrDashManifest message handler (audit M7):
+    /// the old synchronous XHR froze the tab's main thread for up
+    /// to 15s on a slow manifest. Same 15s timeout, enforced with
+    /// AbortController in-page and a native timeout task.
+    static func dashManifestScript(url: String, id: String) -> String {
         let safeURL = url.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        let safeID = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
         return """
         (function() {
           var url = '\(safeURL)';
-          try {
-            var xhr = new XMLHttpRequest();
-            xhr.open('GET', url, false);
-            xhr.timeout = 15000;
-            xhr.send(null);
-            if (xhr.status < 200 || xhr.status >= 300) return JSON.stringify({error: 'HTTP ' + xhr.status});
-            var xml = new DOMParser().parseFromString(xhr.responseText, 'application/xml');
+          var id = '\(safeID)';
+          function post(result) {
+            try { window.webkit.messageHandlers.mjrDashManifest.postMessage({id: id, result: result}); } catch (e) {}
+          }
+          function parse(text) {
+            var xml = new DOMParser().parseFromString(text, 'application/xml');
             var reps = xml.getElementsByTagName('Representation');
             var out = [];
             for (var i = 0; i < reps.length; i++) {
@@ -702,7 +704,16 @@ enum MediaDetector {
               out.push({url: u, mimeType: mime, codecs: rep.getAttribute('codecs') || (parent && parent.getAttribute('codecs')) || '', bandwidth: parseInt(rep.getAttribute('bandwidth') || '0', 10) || 0, width: parseInt(rep.getAttribute('width') || '0', 10) || 0, height: parseInt(rep.getAttribute('height') || '0', 10) || 0, contentType: ctype});
             }
             return JSON.stringify(out);
-          } catch (e) { return JSON.stringify({error: String((e && e.message) || e)}); }
+          }
+          var ctrl = null;
+          try {
+            ctrl = new AbortController();
+            setTimeout(function() { try { ctrl.abort(); } catch (e) {} }, 15000);
+          } catch (e) {}
+          fetch(url, {credentials: 'include', signal: ctrl ? ctrl.signal : undefined})
+            .then(function(res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); })
+            .then(function(text) { post(parse(text)); })
+            .catch(function(e) { post(JSON.stringify({error: String((e && e.message) || e)})); });
         })()
         """
     }

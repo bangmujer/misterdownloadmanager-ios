@@ -2,7 +2,7 @@
 
 ## What stays on the device
 
-Downloads, browsing history, bookmarks, saved logins, and settings stay on the device. There is no account, no analytics, no telemetry, and no tracking. The app contains no analytics SDK; its only third-party packages are ZIPFoundation and YouTubeKit.
+Downloads, browsing history, bookmarks, saved logins, and settings stay on the device. There is no account, no analytics, no telemetry, and no tracking. The app contains no analytics SDK; its only third-party packages are ZIPFoundation and YouTubeKit on iOS/Catalyst, plus CefSwift (Chromium/CEF) in the separate native macOS target, which renders web pages with Chromium instead of WebKit.
 
 ## Keychain
 

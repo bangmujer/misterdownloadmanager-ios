@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// Sidebar bersama iPad + Mac (v1.1.9): tampilannya BEDA dari iOS —
-/// bukan tab bar bawah, melainkan sidebar berseksi ala Mail/Finder
-/// dengan badge jumlah unduhan aktif. Dipakai ContentView (iPad) dan
-/// cabang Mac di ContentView (Catalyst). iPhone tetap pakai TabView.
+/// Sidebar iPad (v1.1.9): tampilannya BEDA dari iOS — bukan tab bar
+/// bawah, melainkan sidebar berseksi ala Mail/Finder dengan badge
+/// jumlah unduhan aktif. Dipakai ContentView cabang iPad saja; cabang
+/// Mac (Catalyst) memakai MacAppSidebar di MacAppShell, iPhone tetap
+/// pakai TabView (audit v1.2.46 m7: komentar lama yang mengklaim Mac
+/// memakai sidebar ini sudah basi sejak MacAppShell v1.1.20).
 struct MJRSidebar: View {
     @EnvironmentObject var store: DownloadStore
     @Binding var selectedTab: AppTab

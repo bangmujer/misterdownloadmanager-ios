@@ -1,20 +1,20 @@
 // TimerBypassScript.swift
 //
-// Pengganti `static let timerBypassScript` di Browser.swift (v1.0.69).
-// Sekarang FUNGSI bermode, supaya menu "Lewati Timer" bisa memilih mode
-// dan toggle auto-klik Get Link. Ditempel ke dalam
-// `extension BrowserSession` (atau ganti definisi lama di Browser.swift
-// baris ~3549 dengan isi file ini — lihat README-TERAPKAN.md).
+// Sumber timer-bypass untuk iOS/Catalyst (v1.0.69): FUNGSI bermode
+// supaya menu "Lewati Timer" bisa memilih mode dan toggle auto-klik
+// Get Link. File INI adalah sumber JS-nya — tidak ada lagi
+// timer-resolver.js / regenerate-timer-script.py / README-TERAPKAN.md
+// terpisah (header lama yang menyebutkannya sudah basi, audit
+// v1.2.46). Kembaran native-nya ada di
+// Sources/Native/NativeUserScripts.swift (literal terpisah, diverifikasi
+// identik kecuali dua interpolasi MDN_TIMER_MODE / MDN_AUTO_GET_LINK);
+// kalau mengubah JS di sini, samakan juga di sana.
 //
-// JS di bawah ini PERSIS timer-resolver.js di folder ini (yang sudah lolos
-// `node --check`), dibungkus raw string Swift #"""..."""# supaya backslash
-// regex JS tidak perlu di-escape ulang. Satu-satunya interpolasi Swift
-// adalah MDN_TIMER_MODE dan MDN_AUTO_GET_LINK. Jangan edit JS di sini
-// langsung — edit timer-resolver.js, cek node, lalu regenerate dengan
-// script ini.
-//
-// Regenerate: python3 regenerate-timer-script.py (lihat README).
-//
+// JS dibungkus raw string Swift #"""..."""# supaya backslash regex JS
+// tidak perlu di-escape ulang. Satu-satunya interpolasi Swift adalah
+// MDN_TIMER_MODE dan MDN_AUTO_GET_LINK. Validasi JS hasil ekstrak
+// dengan `node --check` sebelum push (lihat AGENTS.md soal literal
+// Swift multiline).
 // Revisi 2026-12-02: TANPA bridge mjrTimerResolver, TANPA panel, TANPA
 // clipboard, TANPA log link. Setelah timer dilewati, tombol "Get Link"
 // diketuk SENDIRI oleh Ruslim (auto-klik default OFF; hanya diklik
@@ -283,11 +283,22 @@ extension BrowserSession {
           // halaman — klik prematur saat timer masih jalan bisa me-restart /
           // memindah alur halaman, dan countdown setelahnya jalan normal
           // karena jam virtual sudah dimatikan. Gagal aman: user ketuk manual.
-          function hasCountdownText() {
+          // Countdown TERLINGKUP (audit v1.2.46 M6): hanya teks di
+          // dalam elemen widget timer/countdown (id/class timer,
+          // countdown, golink) — BUKAN innerText seluruh body.
+          // Teks artikel/komentar ("30 seconds") sebelumnya ikut
+          // meng-arm jam virtual untuk seluruh halaman. Pola widget
+          // terpisah tetap didukung (v1.0.75); teks bebas di badan
+          // halaman tidak lagi dihitung sebagai countdown.
+          var TIMER_WIDGET_SELECTORS = '[id*="timer" i], [class*="timer" i], [id*="countdown" i], [class*="countdown" i], [id*="golink" i], [class*="golink" i], [id*="go-link" i], [class*="go-link" i]';
+          function hasScopedCountdownText() {
             try {
-              if (!document.body) return false;
-              var t = document.body.innerText || '';
-              return COUNT_RE.test(t) || WAIT_RE.test(t);
+              var widgets = document.querySelectorAll(TIMER_WIDGET_SELECTORS);
+              for (var i = 0; i < widgets.length; i++) {
+                var t = widgets[i].innerText || widgets[i].textContent || '';
+                if (COUNT_RE.test(t) || WAIT_RE.test(t)) return true;
+              }
+              return false;
             } catch (e) { return false; }
           }
           function tryClickGetLink(now) {
@@ -300,7 +311,7 @@ extension BrowserSession {
             if (now < clickGraceUntil) return false;
             var btn = findGetLinkButton();
             if (!btn) return false;
-            if (hasCountdownText()) return false;
+            if (hasScopedCountdownText()) return false;
             try {
               autoClicking = true; // v1.0.74: klik ini tidak boleh re-arm episode
               btn.click();
@@ -385,9 +396,11 @@ extension BrowserSession {
                 episodeStart = 0;
               }
               var gatedSeen = false;
-              // v1.0.75: teks countdown di mana pun di halaman sudah cukup —
-              // countdown tidak harus menempel di tombol (pola situs lain).
-              var pageCountdown = hasCountdownText();
+              // v1.0.75 dipersempit (audit M6): countdown di widget
+              // timer terpisah masih cukup, tapi teks countdown harus
+              // berasal dari widget/tombolnya — bukan dari teks
+              // sembarang di badan halaman.
+              var scopedCountdown = hasScopedCountdownText();
               // v1.0.75: catat kalau trigger sempat terkunci saat episode
               // (tombol yang sama berubah wujud tapi teksnya tetap "Download").
               if (initialTrigger) {
@@ -403,7 +416,7 @@ extension BrowserSession {
                 var gated = el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('disabled') || isHidden(el);
                 if (!gated) continue;
                 var near = nearbyText(el);
-                if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near) || pageCountdown)) continue;
+                if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near) || scopedCountdown)) continue;
                 gatedSeen = true;
                 if (stoodDown) continue;
                 if (!episodeStart) episodeStart = now;

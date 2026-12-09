@@ -72,7 +72,12 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         let fileHandle: FileHandle
         let onBytes: ((Int64) -> Void)?
         let limiter: SpeedLimiter?
-        let writeLock = NSLock()
+        /// Kunci nama berkas tujuan (lihat lockForDestination).
+        let fileKey: String
+        /// Awal Range yang diminta (nil = unduh utuh): dipakai
+        /// memvalidasi respons di didFinishDownloadingTo sebelum
+        /// byte ditempel (audit v1.2.46 M3).
+        let rangeStart: Int64?
         var continuation: CheckedContinuation<Int64, Error>?
         var bytesWritten: Int64 = 0
         var responseError: Error?
@@ -87,10 +92,12 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         /// dipakai menghitung delta per callback.
         var lastTotalWritten: Int64 = 0
 
-        init(fileHandle: FileHandle, onBytes: ((Int64) -> Void)?, limiter: SpeedLimiter?) {
+        init(fileHandle: FileHandle, onBytes: ((Int64) -> Void)?, limiter: SpeedLimiter?, rangeStart: Int64? = nil, fileKey: String = "") {
             self.fileHandle = fileHandle
             self.onBytes = onBytes
             self.limiter = limiter
+            self.rangeStart = rangeStart
+            self.fileKey = fileKey
         }
     }
 
@@ -205,15 +212,58 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             MJRLog("[DL] SEGMENT status=\(http.statusCode) mime=\(http.mimeType ?? "-")")
             let responseError = NSError(domain: "MJRDownload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(http.statusCode)"])
+            // Catat di record SEBELUM finishRecord: didCompleteWithError
+            // yang datang sesudahnya membaca record.responseError dan
+            // harus memenangkannya atas error task (-999). Sebelum
+            // perbaikan ini field-nya tidak pernah diisi, jadi 403
+            // (signed URL kedaluwarsa) sampai ke pemanggil sebagai
+            // "dibatalkan user" dan refresh URL tidak pernah jalan
+            // (audit v1.2.46, M1).
+            lock.lock()
+            record.responseError = responseError
+            lock.unlock()
             try? record.fileHandle.close()
             finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: responseError, bytes: 0)
             return
+        }
+        // Validasi Range (jalur background, audit v1.2.46 M3):
+        // request ber-Range harus dijawab 206 + Content-Range yang
+        // cocok. 200 = server mengabaikan Range: JANGAN tempel
+        // badan penuh ke posisi resume — laporkan sebagai error
+        // Range-diabaikan supaya pemanggil bisa restart utuh.
+        if let start = record.rangeStart {
+            let http = downloadTask.response as? HTTPURLResponse
+            let rangeOK: Bool
+            if http?.statusCode == 206 {
+                if let cr = http?.value(forHTTPHeaderField: "Content-Range") {
+                    let head = cr.split(separator: " ").last ?? ""
+                    let startText = head.split(separator: "-").first ?? ""
+                    rangeOK = UInt64(startText) == UInt64(start)
+                } else {
+                    rangeOK = true
+                }
+            } else {
+                rangeOK = false
+            }
+            if !rangeOK {
+                MJRLog("[DL] SEGMENT Range diabaikan server: status=\(http?.statusCode ?? -1) start=\(start)")
+                let rangeError = DownloadEngine.rangeIgnoredError()
+                lock.lock()
+                record.responseError = rangeError
+                lock.unlock()
+                try? record.fileHandle.close()
+                finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: rangeError, bytes: 0)
+                return
+            }
         }
         // Salin file temp ke file segmen (append), streaming 1 MB
         // per baca supaya RAM tidak menampung satu segmen utuh.
         var copied: Int64 = 0
         var copyError: Error?
-        record.writeLock.lock()
+        // Kunci per berkas tujuan (sama dengan jalur orphan): dua
+        // penulis ke satu file segmen saling mengunci (audit M7).
+        let fileLock = BackgroundDownloadDelegate.lockForDestination(record.fileKey)
+        fileLock.lock()
         do {
             let source = try FileHandle(forReadingFrom: location)
             defer { try? source.close() }
@@ -225,7 +275,7 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         } catch {
             copyError = error
         }
-        record.writeLock.unlock()
+        fileLock.unlock()
         try? record.fileHandle.close()
         if let copyError {
             finishRecord(record, taskIdentifier: downloadTask.taskIdentifier, error: copyError, bytes: copied)
@@ -234,9 +284,22 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    /// Salinan temp untuk tugas yatim: kunci statis supaya dua
-    /// salinan ke file yang sama tidak saling selip.
-    private static let orphanCopyLock = NSLock()
+    /// Kunci per berkas tujuan, dipakai BERSAMA oleh jalur record dan
+    /// jalur orphan: dua penulis ke satu file segmen harus saling
+    /// mengunci dengan kunci yang SAMA. Sebelumnya jalur record
+    /// memakai kunci per-record dan jalur orphan memakai kunci
+    /// global yang berbeda — keduanya bisa seekToEnd + tulis
+    /// bersamaan dan merusak segmen (audit v1.2.46 M7).
+    private static var fileLocks: [String: NSLock] = [:]
+    private static let fileLocksGuard = NSLock()
+    static func lockForDestination(_ fileName: String) -> NSLock {
+        fileLocksGuard.lock()
+        defer { fileLocksGuard.unlock() }
+        if let existing = fileLocks[fileName] { return existing }
+        let created = NSLock()
+        fileLocks[fileName] = created
+        return created
+    }
 
     /// Tempel hasil tugas yatim (proses baru tanpa record — app
     /// dibunuh lalu dibangunkan sistem di background): tujuan
@@ -264,7 +327,11 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
             : DownloadStore.segmentsDirectory().appendingPathComponent(name)
         var copied: Int64 = 0
         var copyError: Error?
-        BackgroundDownloadDelegate.orphanCopyLock.lock()
+        // Kunci per berkas tujuan yang SAMA dengan jalur record
+        // (audit M7): penempelan orphan dan penulisan segmen baru
+        // tidak boleh seekToEnd + tulis bersamaan.
+        let orphanFileLock = BackgroundDownloadDelegate.lockForDestination(name)
+        orphanFileLock.lock()
         do {
             let source = try FileHandle(forReadingFrom: location)
             defer { try? source.close() }
@@ -281,7 +348,7 @@ final class BackgroundDownloadDelegate: NSObject, URLSessionDownloadDelegate {
         } catch {
             copyError = error
         }
-        BackgroundDownloadDelegate.orphanCopyLock.unlock()
+        orphanFileLock.unlock()
         if let copyError {
             MJRLog("[DL] orphan tempel gagal \(name): \(copyError.localizedDescription)")
         } else {
@@ -504,6 +571,11 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
     private var task: URLSessionDataTask?
     private(set) var bytesWritten: Int64 = 0
     private var responseError: Error?
+    /// Awal Range yang diminta (nil = unduh utuh). Dipakai memvalidasi
+    /// respons: request ber-Range HARUS dijawab 206 + Content-Range
+    /// yang cocok — 200 berarti server mengabaikan Range (audit
+    /// v1.2.46 M3).
+    private var expectedRangeStart: Int64?
 
     init(fileHandle: FileHandle, onBytes: ((Int64) -> Void)?, limiter: SpeedLimiter?) {
         self.fileHandle = fileHandle
@@ -512,7 +584,12 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
     }
 
     func run(session: URLSession, request: URLRequest) async throws -> Int64 {
-        try await withTaskCancellationHandler {
+        if let rangeValue = request.value(forHTTPHeaderField: "Range"),
+           rangeValue.hasPrefix("bytes=") {
+            let startText = rangeValue.dropFirst("bytes=".count).split(separator: "-").first ?? ""
+            expectedRangeStart = Int64(startText)
+        }
+        return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
                 self.continuation = cont
                 let task = session.dataTask(with: request)
@@ -534,6 +611,30 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
             responseError = NSError(domain: "MJRDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
             completionHandler(.cancel)
             return
+        }
+        // Validasi Range: 200 untuk request ber-Range = server
+        // mengabaikan Range — badan penuh akan menempel di posisi
+        // resume dan merusak berkas. Batalkan sebelum satu byte pun
+        // tertulis; pemanggil memutuskan restart utuh atau gagal.
+        if let start = expectedRangeStart {
+            let rangeOK: Bool
+            if http.statusCode == 206 {
+                if let cr = http.value(forHTTPHeaderField: "Content-Range") {
+                    let head = cr.split(separator: " ").last ?? ""
+                    let startText = head.split(separator: "-").first ?? ""
+                    rangeOK = UInt64(startText) == UInt64(start)
+                } else {
+                    rangeOK = true // 206 tanpa Content-Range: statusnya sudah membuktikan Range ditepati.
+                }
+            } else {
+                rangeOK = false
+            }
+            if !rangeOK {
+                MJRLog("[DL] SEGMENT Range diabaikan server: status=\(http.statusCode) start=\(start)")
+                responseError = DownloadEngine.rangeIgnoredError()
+                completionHandler(.cancel)
+                return
+            }
         }
         completionHandler(.allow)
     }
@@ -582,7 +683,146 @@ final class RangeDownloadDelegate: NSObject, URLSessionDataDelegate {
     }
 }
 
+ /// Delegate probe ber-batas: mengumpulkan header respons + paling
+ /// banyak 64 byte pertama badan, lalu membatalkan task. Probe
+ /// TIDAK PERNAH menampung badan respons utuh — server yang
+ /// mengabaikan Range dan menjawab 200 + badan penuh tidak lagi
+ /// membuat seluruh file (mis. 2,64 GB) masuk ke RAM (audit
+ /// v1.2.46, C1). Pembatalan setelah byte pertama menghasilkan
+ /// NSURLErrorCancelled di didComplete, yang sengaja diabaikan
+ /// karena header + head sudah didapat.
+ private final class CappedProbeDelegate: NSObject, URLSessionDataDelegate {
+     private var response: HTTPURLResponse?
+     private var head = Data()
+     private var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+     private var finished = false
+
+     func run(session: URLSession, request: URLRequest) async throws -> (Data, URLResponse) {
+         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<(Data, URLResponse), Error>) in
+             self.continuation = cont
+             let task = session.dataTask(with: request)
+             task.resume()
+         }
+     }
+
+     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+         self.response = response as? HTTPURLResponse
+         completionHandler(.allow)
+     }
+
+     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+         if head.count < 64 { head.append(data.prefix(64 - head.count)) }
+         // Header + byte pertama cukup: hentikan transfer sekarang.
+         if !finished {
+             finished = true
+             dataTask.cancel()
+         }
+     }
+
+     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+         guard let cont = continuation else { return }
+         continuation = nil
+         if let resp = response {
+             cont.resume(returning: (head, resp))
+         } else {
+             cont.resume(throwing: error ?? NSError(domain: "MJRDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Probe gagal tanpa respons"]))
+         }
+     }
+ }
+
+ /// Kotak tugas untuk pembatalan: onCancel bisa datang sebelum
+ /// task sempat dibuat — tandanya disimpan dan task dibatalkan
+ /// begitu dipasang.
+ private final class DownloadTaskBox {
+     private let lock = NSLock()
+     private var task: URLSessionTask?
+     private var cancelled = false
+     func set(_ task: URLSessionTask) {
+         lock.lock(); self.task = task; let c = cancelled; lock.unlock()
+         if c { task.cancel() }
+     }
+     func cancel() {
+         lock.lock(); cancelled = true; let t = task; lock.unlock()
+         t?.cancel()
+     }
+ }
+
+ /// Unduhan ber-batas ke berkas (audit v1.2.46 M2): badan respons
+ /// ditulis daemon ke berkas sementara di disk, bukan ditampung di
+ /// RAM. Pemanggil memeriksa respons DULU, baru menyalin isi berkas
+ /// ke tujuannya — server yang mengabaikan Range dan menjawab 200
+ /// + badan penuh tidak lagi meledakkan memori.
+ enum BoundedDownload {
+     /// Unduh `request` ke berkas sementara milik pemanggil. Berkas
+     /// dipindahkan ke jalur milik sendiri DI DALAM completion
+     /// handler (aturan lifetime berkas temp URLSession); pemanggil
+     /// wajib menghapusnya setelah disalin.
+     static func downloadToFile(session: URLSession, request: URLRequest) async throws -> (fileURL: URL, response: URLResponse) {
+         let box = DownloadTaskBox()
+         return try await withTaskCancellationHandler {
+             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<(URL, URLResponse), Error>) in
+                 let task = session.downloadTask(with: request) { tempURL, response, error in
+                     do {
+                         if let error { throw error }
+                         guard let tempURL, let response else {
+                             throw NSError(domain: "MJRDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unduhan gagal tanpa respons"])
+                         }
+                         let owned = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mjrpart")
+                         try FileManager.default.moveItem(at: tempURL, to: owned)
+                         cont.resume(returning: (owned, response))
+                     } catch {
+                         cont.resume(throwing: error)
+                     }
+                 }
+                 box.set(task)
+                 task.resume()
+             }
+         } onCancel: {
+             box.cancel()
+         }
+     }
+
+     /// Salin isi `file` ke `handle` dalam potongan 256 KB. Kalau
+     /// `maxBytes` diisi dan isi berkas melebihinya, lempar SEBELUM
+     /// kelebihan itu tertulis, dan potong handle kembali ke posisi
+     /// awal (posisi tulis yang salah setelah retry adalah audit
+     /// v1.2.46 M10). Mengembalikan byte yang tersalin.
+     static func copyFileToHandle(_ file: URL, handle: FileHandle, maxBytes: Int64?) throws -> Int64 {
+         let startOffset = (try? handle.offset()) ?? 0
+         do {
+             let source = try FileHandle(forReadingFrom: file)
+             defer { try? source.close() }
+             var written: Int64 = 0
+             while let chunk = try source.read(upToCount: 256 * 1024), !chunk.isEmpty {
+                 if let maxBytes, written + Int64(chunk.count) > maxBytes {
+                     throw NSError(domain: "MJRDownload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Server mengirim lebih banyak byte dari Range yang diminta"])
+                 }
+                 try handle.write(contentsOf: chunk)
+                 written += Int64(chunk.count)
+             }
+             return written
+         } catch {
+             try? handle.truncate(atOffset: startOffset)
+             try? handle.seek(toOffset: startOffset)
+             throw error
+         }
+     }
+ }
+
 enum DownloadEngine {
+    /// Error "server mengabaikan Range": request ber-Range dijawab
+    /// 200 (atau 206 dengan Content-Range yang tidak cocok). Domain
+    /// + kode khusus supaya pemanggil bisa membedakannya dari
+    /// kegagalan jaringan biasa dan memutuskan restart utuh.
+    static func rangeIgnoredError() -> NSError {
+        NSError(domain: "MJRDownload", code: -3, userInfo: [NSLocalizedDescriptionKey: "Server mengabaikan Range yang diminta; unduhan harus dimulai ulang dari awal."])
+    }
+
+    static func isRangeIgnoredError(_ error: Error) -> Bool {
+        let nsErr = error as NSError
+        return nsErr.domain == "MJRDownload" && nsErr.code == -3
+    }
+
     static func sessionConfiguration(settings: AppSettings) -> URLSessionConfiguration {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 60
@@ -649,13 +889,37 @@ enum DownloadEngine {
     }
 
     static func probe(url: URL, settings: AppSettings, referer: String?) async throws -> ProbeResult {
-        // Try a 1-byte range probe first: it reveals total size + resume support without downloading.
+        // Probe TIDAK PERNAH menampung badan respons utuh (audit
+        // v1.2.46 C1): server yang mengabaikan Range dan menjawab
+        // 200 + badan penuh dulu membuat seluruh file (mis. GGUF
+        // 2,64 GB) masuk RAM lewat data(for:) dan aplikasi dibunuh
+        // sistem sebelum unduhan dimulai.
+        // Langkah 1: HEAD — menurut definisi tanpa badan, jadi
+        // data(for:) di sini aman. Header-nya sudah cukup untuk
+        // total + dukungan Range + nama berkas.
+        let config = sessionConfiguration(settings: settings)
+        do {
+            let headSession = URLSession(configuration: config)
+            defer { headSession.invalidateAndCancel() }
+            var headReq = makeRequest(url: url, settings: settings, referer: referer, range: nil)
+            headReq.httpMethod = "HEAD"
+            let (_, headResponse) = try await headSession.data(for: headReq)
+            if let http = headResponse as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                return probeResult(from: http, head: Data(), url: url)
+            }
+        } catch {
+            // Server menolak HEAD / jaringan gagal: lanjut ke GET
+            // ber-batas di bawah, yang akan melempar error aslinya.
+        }
+        // Langkah 2 (fallback untuk server yang menolak HEAD): GET
+        // Range 0...0 lewat delegate ber-batas — transfer dibatalkan
+        // begitu header + 64 byte pertama diterima.
+        let delegate = CappedProbeDelegate()
+        let getSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { getSession.invalidateAndCancel() }
         var req = makeRequest(url: url, settings: settings, referer: referer, range: 0...0)
         req.httpMethod = "GET"
-        let config = sessionConfiguration(settings: settings)
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await delegate.run(session: getSession, request: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             // Diagnostics only: the exact status + mime the CDN answered
@@ -664,6 +928,13 @@ enum DownloadEngine {
             MJRLog("[DL] PROBE status=\(code) mime=\((response as? HTTPURLResponse)?.mimeType ?? "-")")
             throw NSError(domain: "MJRDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(code)"])
         }
+        return probeResult(from: http, head: data, url: url)
+    }
+
+    /// Parsing header probe bersama untuk jalur HEAD dan GET
+    /// ber-batas: total dari Content-Range dulu, lalu Content-Length
+    /// hanya untuk 200 (aturan lama, dipertahankan).
+    private static func probeResult(from http: HTTPURLResponse, head: Data, url: URL) -> ProbeResult {
         var total: Int64?
         if let cr = http.value(forHTTPHeaderField: "Content-Range") {
             // "bytes 0-0/12345"
@@ -679,12 +950,12 @@ enum DownloadEngine {
         if let cd = http.value(forHTTPHeaderField: "Content-Disposition"), let name = fileNameFromContentDisposition(cd) {
             fileName = name
         }
-        // Diagnostics only (see the failure branch above): a 200 with
-        // an HTML body means the CDN refused with a page, not a file.
-        // The 1-byte probe body is already in hand; sniffing its head
-        // costs nothing and changes nothing about the download.
-        let head = String(data: data.prefix(64), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        MJRLog("[DL] PROBE status=\(http.statusCode) mime=\(http.mimeType ?? "-") total=\(total.map(String.init) ?? "-") acceptRanges=\(accept) htmlBody=\(head.hasPrefix("<"))")
+        // Diagnostics only: a 200 with an HTML body means the CDN
+        // refused with a page, not a file. The probe head is at most
+        // 64 bytes; sniffing it costs nothing and changes nothing
+        // about the download.
+        let headText = String(data: head.prefix(64), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        MJRLog("[DL] PROBE status=\(http.statusCode) mime=\(http.mimeType ?? "-") total=\(total.map(String.init) ?? "-") acceptRanges=\(accept) htmlBody=\(headText.hasPrefix("<"))")
         return ProbeResult(totalBytes: total, acceptRanges: accept, fileName: fileName, mimeType: http.mimeType, finalURL: http.url ?? url)
     }
 
@@ -728,30 +999,61 @@ enum DownloadEngine {
     /// memanggil `task.cancel()`, delegate menyelesaikan
     /// continuation dengan NSURLErrorCancelled, dan retry tidak
     /// pernah mengulang pembatalan.
-    static func downloadRange(url: URL, range: ClosedRange<Int64>?, destination: URL, settings: AppSettings, referer: String?, limiter: SpeedLimiter?, onBytes: ((Int64) -> Void)?) async throws -> Int64 {
+    /// - `restartWholeOnRangeIgnored`: kalau server mengabaikan Range
+    ///   (jawab 200 untuk request ber-Range), potong berkas tujuan
+    ///   sampai kosong dan unduh ulang utuh sekali. Hanya untuk
+    ///   jalur single-stream (.part): segmen TIDAK BOLEH restart
+    ///   utuh — segmen yang Range-nya diabaikan adalah pelanggaran
+    ///   protokol dan harus gagal terlihat (default: throw).
+    static func downloadRange(url: URL, range: ClosedRange<Int64>?, destination: URL, settings: AppSettings, referer: String?, limiter: SpeedLimiter?, onBytes: ((Int64) -> Void)?, restartWholeOnRangeIgnored: Bool = false) async throws -> Int64 {
         try Task.checkCancellation()
         if !FileManager.default.fileExists(atPath: destination.path) {
             FileManager.default.createFile(atPath: destination.path, contents: nil)
         }
-        let handle = try FileHandle(forWritingTo: destination)
-        let landed: Int64
-        if settings.useFastDownloadMode {
-            landed = try await downloadRangeForeground(url: url, range: range, handle: handle, settings: settings, referer: referer, limiter: limiter, onBytes: onBytes)
-        } else {
-            landed = try await downloadRangeBackground(url: url, range: range, destination: destination, handle: handle, settings: settings, referer: referer, limiter: limiter, onBytes: onBytes)
+        var attemptRange = range
+        var restarted = false
+        while true {
+            // Handle baru per percobaan: delegate menutup handle di
+            // akhir tiap attempt (sukses/gagal), jadi handle lama
+            // tidak boleh dipakai ulang untuk restart.
+            let handle = try FileHandle(forWritingTo: destination)
+            do {
+                let landed: Int64
+                if settings.useFastDownloadMode {
+                    landed = try await downloadRangeForeground(url: url, range: attemptRange, handle: handle, settings: settings, referer: referer, limiter: limiter, onBytes: onBytes)
+                } else {
+                    landed = try await downloadRangeBackground(url: url, range: attemptRange, destination: destination, handle: handle, settings: settings, referer: referer, limiter: limiter, onBytes: onBytes)
+                }
+                // Tugas yang "selesai" tanpa satu byte pun menempel padahal
+                // Range-nya tidak kosong (server/daemon menjawab body kosong)
+                // harus dianggap gagal sementara, bukan segmen selesai: retry
+                // meminta ulang Range dari ukuran disk. Tanpa ini, segmen 0
+                // byte lolos sebagai sukses dan unduhan Failed di 100% (log
+                // perangkat 1 Des 2026: END bytes=0 done berulang, segmen
+                // 0/93224 byte). Range nil (unduh utuh) tidak kena aturan
+                // ini: file kosong yang sah tetap ditangani size guard.
+                if attemptRange != nil && landed == 0 {
+                    throw NSError(domain: "MJRDownload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Server menjawab 0 byte untuk rentang yang diminta; mencoba lagi."])
+                }
+                return landed
+            } catch {
+                // Server mengabaikan Range di jalur single-stream:
+                // satu-satunya respons yang benar adalah mulai dari
+                // nol dengan request tanpa Range — badan penuh yang
+                // dijawab server memang isi berkas utuh.
+                if restartWholeOnRangeIgnored, !restarted, isRangeIgnoredError(error) {
+                    restarted = true
+                    attemptRange = nil
+                    // Potong berkas tujuan dengan handle segar: handle
+                    // attempt yang gagal sudah ditutup oleh delegate.
+                    let truncHandle = try FileHandle(forWritingTo: destination)
+                    try truncHandle.truncate(atOffset: 0)
+                    try? truncHandle.close()
+                    continue
+                }
+                throw error
+            }
         }
-        // Tugas yang "selesai" tanpa satu byte pun menempel padahal
-        // Range-nya tidak kosong (server/daemon menjawab body kosong)
-        // harus dianggap gagal sementara, bukan segmen selesai: retry
-        // meminta ulang Range dari ukuran disk. Tanpa ini, segmen 0
-        // byte lolos sebagai sukses dan unduhan Failed di 100% (log
-        // perangkat 1 Des 2026: END bytes=0 done berulang, segmen
-        // 0/93224 byte). Range nil (unduh utuh) tidak kena aturan
-        // ini: file kosong yang sah tetap ditangani size guard.
-        if range != nil && landed == 0 {
-            throw NSError(domain: "MJRDownload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Server menjawab 0 byte untuk rentang yang diminta; mencoba lagi."])
-        }
-        return landed
     }
 
     /// Pola lama (pra-1.0.18, dipulihkan 1.0.37): sesi foreground
@@ -782,7 +1084,7 @@ enum DownloadEngine {
         // dari peluncuran sebelumnya) dibatalkan delegate saat
         // callback-nya tiba.
         task.taskDescription = "mjr:\(destination.lastPathComponent)"
-        let record = BackgroundDownloadDelegate.Record(fileHandle: handle, onBytes: onBytes, limiter: limiter)
+        let record = BackgroundDownloadDelegate.Record(fileHandle: handle, onBytes: onBytes, limiter: limiter, rangeStart: range?.lowerBound, fileKey: destination.lastPathComponent)
         BackgroundDownloadDelegate.shared.attach(taskIdentifier: task.taskIdentifier, record: record)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
@@ -794,24 +1096,41 @@ enum DownloadEngine {
         }
     }
 
+    /// Hash streaming per potongan 4 MB: berkas multi-GB tidak lagi
+    /// di-map sekaligus tanpa progres/pembatalan (audit v1.2.46 m1).
+    /// `sha256Hex` memakai jalur yang sama.
     static func verifyChecksum(file: URL, type: String, expected: String) throws -> Bool {
-        let data = try Data(contentsOf: file, options: .mappedIfSafe)
         let computed: String
         switch type.uppercased() {
         case "SHA256":
-            computed = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            var hasher = SHA256()
+            try hashFileStreaming(file: file, update: { hasher.update(data: $0) })
+            computed = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         case "SHA1":
-            computed = Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            var hasher = Insecure.SHA1()
+            try hashFileStreaming(file: file, update: { hasher.update(data: $0) })
+            computed = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         case "MD5":
-            computed = Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            var hasher = Insecure.MD5()
+            try hashFileStreaming(file: file, update: { hasher.update(data: $0) })
+            computed = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         default:
             return false
         }
         return computed.lowercased() == expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    private static func hashFileStreaming(file: URL, update: (Data) -> Void) throws {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
+            update(chunk)
+        }
+    }
+
     static func sha256Hex(of file: URL) throws -> String {
-        let data = try Data(contentsOf: file, options: .mappedIfSafe)
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        var hasher = SHA256()
+        try hashFileStreaming(file: file, update: { hasher.update(data: $0) })
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

@@ -324,6 +324,7 @@ private struct NativeToolSearchView: View {
 struct NativeDiagnosticLogView: View {
     @StateObject private var log = NativeLogStore.shared
     @State private var copied = false
+    @State private var showingClearLog = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -356,10 +357,16 @@ struct NativeDiagnosticLogView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                     }
                     .disabled(log.lines.isEmpty)
-                    Button("Hapus", role: .destructive) { log.clear() }
+                    Button("Hapus", role: .destructive) { showingClearLog = true }
                         .disabled(log.lines.isEmpty)
                 }
             }
+        }
+        .confirmationDialog("Hapus semua log?", isPresented: $showingClearLog) {
+            Button("Hapus", role: .destructive) { log.clear() }
+            Button("Batal", role: .cancel) {}
+        } message: {
+            Text("Seluruh baris log diagnostik akan dihapus dan tidak bisa dikembalikan.")
         }
     }
 }

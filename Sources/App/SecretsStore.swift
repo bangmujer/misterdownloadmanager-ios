@@ -25,10 +25,17 @@ enum MJRSecrets {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(_ value: String, account: String) {
+    /// Menyimpan secret. Item baru dibuat dengan aksesibilitas
+    /// AfterFirstUnlockThisDeviceOnly: secret tidak ikut backup/
+    /// restore ke perangkat lain (audit v1.2.46 M6). Kegagalan tulis
+    /// DILAPORKAN (return false + log), tidak lagi ditelan diam-diam
+    /// — tulis yang gagal sebelumnya bisa menghilangkan secret
+    /// tanpa jejak dan merusak asumsi migrasi plaintext.
+    @discardableResult
+    static func save(_ value: String, account: String) -> Bool {
         if value.isEmpty {
             delete(account: account)
-            return
+            return true
         }
         let data = Data(value.utf8)
         let query: [String: Any] = [
@@ -37,11 +44,24 @@ enum MJRSecrets {
             kSecAttrAccount as String: account,
         ]
         if SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess {
-            SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            // Best-effort: ketatkan aksesibilitas item lama juga.
+            SecItemUpdate(query as CFDictionary, [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly] as CFDictionary)
+            if status != errSecSuccess {
+                MJRLog("[KEY] simpan gagal account=\(account) status=\(status)")
+                return false
+            }
+            return true
         } else {
             var add = query
             add[kSecValueData as String] = data
-            SecItemAdd(add as CFDictionary, nil)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let status = SecItemAdd(add as CFDictionary, nil)
+            if status != errSecSuccess {
+                MJRLog("[KEY] simpan gagal account=\(account) status=\(status)")
+                return false
+            }
+            return true
         }
     }
 

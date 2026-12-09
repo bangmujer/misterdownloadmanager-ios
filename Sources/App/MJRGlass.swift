@@ -1,10 +1,16 @@
 import SwiftUI
 
-// MARK: - Kaca Liquid Glass bersama (iOS / Catalyst / Mac native)
+// MARK: - Kaca Liquid Glass bersama (iOS / Catalyst)
 //
-// mjrGlassCard/mjrGlassPanel dipakai semua target — termasuk Mac native
-// (MJRBrowserNative) yang sources-nya eksplisit di project.yml. File ini
-// sengaja SwiftUI murni (tanpa UIKit): DesignSystem.swift tidak bisa
+// mjrGlassCard/mjrGlassPanel dipakai target MJRBrowser + MJRBrowserMac.
+// Target Mac NATIVE (MJRBrowserNative) TIDAK mengompilasi file ini —
+// sources-nya eksplisit di project.yml dan tidak memasukkan
+// MJRGlass.swift; salinan native-nya hidup di
+// Sources/Native/NativeDesign.swift (audit v1.2.46: komentar lama yang
+// mengklaim file ini dipakai semua target itu salah, dan drift antar
+// salinan pernah mematahkan build di v1.2.22 — kalau mengubah helper
+// di sini, samakan juga salinan native-nya).
+// File ini sengaja SwiftUI murni (tanpa UIKit): DesignSystem.swift tidak bisa
 // masuk target native karena `import UIKit` + UIColor di baris atasnya
 // (v1.2.12, native run #124: "some View has no member 'mjrGlassCard'").
 // Guard ketersediaan menyebut iOS DAN macOS: glassEffect butuh

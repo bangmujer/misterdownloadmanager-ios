@@ -94,7 +94,14 @@ enum MediaMuxer {
             if let referer, !referer.isEmpty { request.setValue(referer, forHTTPHeaderField: "Referer") }
 
             do {
-                let (data, response) = try await Self.segmentSession.data(for: request)
+                // Unduhan ber-batas (audit v1.2.46 M2/M10): badan
+                // ditulis daemon ke berkas temp di disk, respons
+                // diperiksa DULU, baru isinya disalin ke handle —
+                // server yang mengabaikan Range tidak lagi membuat
+                // seluruh track masuk RAM, dan refresh 403 tidak
+                // lagi menempelkan halaman error ke dalam track.
+                let (tmpFile, response) = try await BoundedDownload.downloadToFile(session: Self.segmentSession, request: request)
+                defer { try? FileManager.default.removeItem(at: tmpFile) }
                 let http = response as? HTTPURLResponse
                 if let m = http?.mimeType { mimeType = m }
                 let status = http?.statusCode ?? -1
@@ -119,13 +126,19 @@ enum MediaMuxer {
                         NSLocalizedDescriptionKey: "Segment HTTP \(status)."
                     ])
                 }
-                guard !data.isEmpty else {
+                // Posisi tulis eksplisit: retry setelah tulis gagal
+                // tidak lagi menempel di posisi file yang salah.
+                try handle.seek(toOffset: UInt64(offset))
+                // 206 = Range ditepati: lebih dari yang diminta adalah
+                // pelanggaran protokol, tolak sebelum tertulis. 200 =
+                // server mengabaikan Range: seluruh badan adalah track.
+                let written = try BoundedDownload.copyFileToHandle(tmpFile, handle: handle, maxBytes: status == 206 ? (end - offset + 1) : nil)
+                guard written > 0 else {
                     throw NSError(domain: "MJRMuxer", code: status, userInfo: [
                         NSLocalizedDescriptionKey: "Segment kosong."
                     ])
                 }
-                try handle.write(contentsOf: data)
-                offset += Int64(data.count)
+                offset += written
                 if status == 200 {
                     total = offset
                 } else if total < 0,

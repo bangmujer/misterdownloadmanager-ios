@@ -98,13 +98,22 @@ final class DownloadStore: ObservableObject {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mjr-browser-settings.json")
     }
     func saveBrowserSettings() {
-        if let data = try? JSONEncoder().encode(browserSettings) {
-            try? data.write(to: browserSettingsURL, options: .atomic)
+        settingsSaveTask?.cancel()
+        let snapshot = browserSettings
+        settingsSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: browserSettingsURL, options: .atomic)
+            }
         }
     }
     private func loadBrowserSettings() {
-        guard let data = try? Data(contentsOf: browserSettingsURL),
-              var decoded = try? JSONDecoder().decode(BrowserSettings.self, from: data) else { return }
+        guard let data = try? Data(contentsOf: browserSettingsURL) else { return }
+        guard var decoded = try? JSONDecoder().decode(BrowserSettings.self, from: data) else {
+            quarantineCorruptFile(at: browserSettingsURL, label: "pengaturan browser")
+            return
+        }
         // One-time migration: the old "Desktop site" switch becomes the
         // Safari Mac template; afterwards the preset is the only source.
         if decoded.desktopMode && decoded.userAgentPreset == UserAgentPreset.default.rawValue {
@@ -202,11 +211,21 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 6
             seeded = true
         }
+        // Seed-ladder numbering (audit v1.2.46 m1): versions 7–9 have
+        // no blocks — v7/v8 were never assigned, v9's Gallery Unlock
+        // refresh was subsumed into the v10 block below, which jumps
+        // the marker straight from 6 to 10. The gap is intentional;
+        // do not "fill" it with no-op blocks.
         // Inspection auto-on for gallery too (v0.6.153): the gallery
         // switch now defaults off and only extends the hijack to
         // other sites — the LAN page always gets it. The saved
         // copy's `enabled` is forced back on, because the old
-        // toggle semantics stored off there. Push the bundle to the
+        // toggle semantics stored off there. This does NOT override
+        // a user choice: the builtin default is enabled:true and the
+        // real user-facing switches live INSIDE the script
+        // (galleryUnlockCompress/galleryUnlockAllSites flags baked
+        // into the source); `enabled` only controls whether the
+        // script is installed at all. Push the bundle to the
         // saved copy, keeping the toggles. (Subsumes the v9 block.)
         if decoded.builtinSeedVersion < 10,
            let builtin = BrowserExtension.builtins.first(where: { $0.name == "Gallery Unlock (Pick File)" }) {
@@ -417,9 +436,13 @@ final class DownloadStore: ObservableObject {
         }
     }
     private func loadBrowserHistory() {
-        guard let data = try? Data(contentsOf: browserHistoryURL),
-              let decoded = try? JSONDecoder().decode([BrowserHistoryEntry].self, from: data) else { return }
-        browserHistory = decoded
+        guard let data = try? Data(contentsOf: browserHistoryURL) else { return }
+        guard let (good, bad) = Self.decodeLossyArray(BrowserHistoryEntry.self, from: data) else {
+            quarantineCorruptFile(at: browserHistoryURL, label: "riwayat browser")
+            return
+        }
+        if bad > 0 { MJRLog("[STATE] \(bad) entri riwayat rusak dilewati") }
+        browserHistory = good
     }
     func recordHistory(title: String, urlString: String) {
         if let last = browserHistory.last, last.urlString == urlString { return }
@@ -447,9 +470,13 @@ final class DownloadStore: ObservableObject {
         }
     }
     private func loadReadingList() {
-        guard let data = try? Data(contentsOf: readingListURL),
-              let decoded = try? JSONDecoder().decode([ReadingListItem].self, from: data) else { return }
-        readingList = decoded
+        guard let data = try? Data(contentsOf: readingListURL) else { return }
+        guard let (good, bad) = Self.decodeLossyArray(ReadingListItem.self, from: data) else {
+            quarantineCorruptFile(at: readingListURL, label: "daftar bacaan")
+            return
+        }
+        if bad > 0 { MJRLog("[STATE] \(bad) item daftar bacaan rusak dilewati") }
+        readingList = good
     }
     /// Returns false when the URL is already saved.
     @discardableResult
@@ -520,17 +547,89 @@ final class DownloadStore: ObservableObject {
 
     // MARK: - Persistence
     struct SavedState: Codable { var items: [DownloadItem]; var settings: AppSettings }
+
+    /// Tugas tulis tertunda untuk debounce save(): ticker progres
+    /// 250ms memanggil save() lewat updateItem, dan tanpa debounce
+    /// JSON state penuh di-encode + ditulis di main thread 4x/detik
+    /// per unduhan (audit shell M2).
+    private var saveTask: Task<Void, Never>?
+    private var settingsSaveTask: Task<Void, Never>?
+
     func save() {
+        saveTask?.cancel()
+        let snapshot = SavedState(items: items, settings: settings)
+        saveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: stateURL, options: .atomic)
+            }
+        }
+    }
+
+    /// Tulis sinkron segera (dipanggil saat app ke background):
+    /// debounce di atas bisa kehilangan mutasi terakhir kalau proses
+    /// ditangguhkan sebelum jeda 0,5 dtk habis.
+    func saveNow() {
+        saveTask?.cancel()
+        saveTask = nil
         let state = SavedState(items: items, settings: settings)
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)
         }
     }
+
+    /// Decode toleran per elemen: satu entri rusak dilewati, sisanya
+    /// selamat (audit shell M3). Mengembalikan nil kalau tingkat
+    /// atasnya bukan array JSON sama sekali (file terpotong/rusak).
+    private static func decodeLossyElements<T: Decodable>(_ type: T.Type, _ raw: [Any]) -> (good: [T], bad: Int) {
+        var good: [T] = []
+        var bad = 0
+        let decoder = JSONDecoder()
+        for element in raw {
+            guard let elData = try? JSONSerialization.data(withJSONObject: element),
+                  let decoded = try? decoder.decode(T.self, from: elData) else {
+                bad += 1
+                continue
+            }
+            good.append(decoded)
+        }
+        return (good, bad)
+    }
+
+    private static func decodeLossyArray<T: Decodable>(_ type: T.Type, from data: Data) -> (good: [T], bad: Int)? {
+        guard let raw = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return nil }
+        return decodeLossyElements(type, raw)
+    }
+
+    /// Pindahkan file state yang rusak total ke nama karantina
+    /// bertanda waktu, supaya save() berikutnya tidak menimpa bukti
+    /// kerusakannya tanpa jejak (audit shell M3).
+    private func quarantineCorruptFile(at url: URL, label: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let dest = url.deletingPathExtension().appendingPathExtension("corrupt-\(stamp).json")
+        try? FileManager.default.moveItem(at: url, to: dest)
+        MJRLog("[STATE] \(label) rusak total, dikarantina ke \(dest.lastPathComponent); mulai kosong")
+    }
+
     private func load() {
-        guard let data = try? Data(contentsOf: stateURL),
-              let state = try? JSONDecoder().decode(SavedState.self, from: data) else { return }
-        items = state.items
-        settings = state.settings
+        guard let data = try? Data(contentsOf: stateURL) else { return }
+        guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            quarantineCorruptFile(at: stateURL, label: "state unduhan")
+            return
+        }
+        if let rawItems = top["items"] as? [Any] {
+            let (good, bad) = Self.decodeLossyElements(DownloadItem.self, rawItems)
+            if bad > 0 { MJRLog("[STATE] \(bad) item unduhan rusak dilewati, \(good.count) selamat") }
+            items = good
+        }
+        if let rawSettings = top["settings"],
+           let settingsData = try? JSONSerialization.data(withJSONObject: rawSettings),
+           let decoded = try? JSONDecoder().decode(AppSettings.self, from: settingsData) {
+            settings = decoded
+        } else if top["settings"] != nil {
+            MJRLog("[STATE] settings dalam state rusak, pakai default")
+        }
         // S4: plaintext debrid keys from older installs move to the
         // Keychain once; the settings fields stay empty afterwards.
         if MJRSecrets.migrateDebridKeys(settings: &settings) { save() }
@@ -610,6 +709,9 @@ final class DownloadStore: ObservableObject {
         if explicitName == nil, let cdName = DownloadStore.fileNameFromResponseDispositionQuery(url) {
             name = DownloadStore.cleanFileName(cdName)
         }
+        // Unik sejak awal (antre + disk): dua unduhan bernama sama
+        // tidak boleh berbagi .part / target merge (audit M4).
+        name = uniqueDownloadFileName(name)
         let cat = category ?? DownloadCategory.from(fileName: name, mime: nil)
         var item = DownloadItem(url: trimmed, fileName: name, category: cat, state: settings.startPaused ? .paused : .queued, connections: connections ?? settings.maxConnections, referer: referer, userAgent: settings.userAgent, checksumType: checksumType, checksumValue: checksumValue, site: url.host, sourceURL: trimmed)
         item.userAgent = settings.userAgent
@@ -645,12 +747,17 @@ final class DownloadStore: ObservableObject {
     }
 
     /// File name in the Downloads folder that does not collide with an
-    /// existing file ("video (2).mp4" style).
+    /// existing file ("video (2).mp4" style) — or with another queued
+    /// item's name. Two downloads sharing one name used to share one
+    /// `.part` file and one merge target and corrupt each other
+    /// (audit v1.2.46 M4); uniqueness must hold from `addItem` on,
+    /// not only at finish time.
     func uniqueDownloadFileName(_ name: String) -> String {
         let clean = DownloadStore.cleanFileName(name)
         var candidate = clean
         var n = 2
-        while FileManager.default.fileExists(atPath: downloadsDir.appendingPathComponent(candidate).path) {
+        let takenNames = Set(items.map { $0.fileName })
+        while FileManager.default.fileExists(atPath: downloadsDir.appendingPathComponent(candidate).path) || takenNames.contains(candidate) {
             let stem = (clean as NSString).deletingPathExtension
             let ext = (clean as NSString).pathExtension
             candidate = ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)"
@@ -693,6 +800,13 @@ final class DownloadStore: ObservableObject {
         for item in items where item.state == .paused || item.state == .queued { start(id: item.id) }
     }
     func retry(id: UUID) {
+        // Batalkan dulu task yang masih jalan sebelum menghapus
+        // file segmen: retry lama menghapus segmen di bawah task
+        // aktif dan merusak unduhan (audit v1.2.46 M5). pause()
+        // membatalkan task-nya; retry ditolak kalau task masih
+        // tercatat aktif.
+        pause(id: id)
+        guard activeTasks[id] == nil else { return }
         updateItem(id) { $0.state = .queued; $0.errorMessage = nil; $0.downloadedBytes = 0; $0.segments = []; $0.checksumVerified = nil }
         removeSegmentFiles(id: id)
         start(id: id)
@@ -996,7 +1110,13 @@ final class DownloadStore: ObservableObject {
                     poToken = nil
                 }
             }
-            let url = URL(string: item.url)!.appendingPoToken(poToken)
+            guard let baseURL = URL(string: item.url) else {
+                // Satu URL rusak di state tersimpan tidak boleh
+                // men-crash seluruh aplikasi (audit v1.2.46 M13):
+                // gagalkan item ini dengan pesan yang jelas.
+                throw NSError(domain: "MJRDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "URL unduhan tidak valid dan tidak bisa diurai."])
+            }
+            let url = baseURL.appendingPoToken(poToken)
             // Probe once if we do not know the size yet.
             if item.totalBytes == nil {
                 let probe = try await DownloadEngine.probe(url: url, settings: settingsSnapshot, referer: item.referer)
@@ -1053,12 +1173,23 @@ final class DownloadStore: ObservableObject {
                     }
                 }
                 // Retry a dropped connection from the on-disk size, so a
-                // retry resumes instead of duplicating bytes.
+                // retry resumes instead of duplicating bytes. Total yang
+                // tidak diketahui + .part yang sudah terisi TIDAK BOLEH
+                // memakai range 1-byte (existingNow...existingNow):
+                // itu memotong hasil. Hapus .part dan unduh ulang
+                // utuh (audit v1.2.46 M3).
                 counter.reset(to: (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0)
                 try await DownloadStore.withDownloadRetry {
                     let existingNow = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
-                    let retryRange: ClosedRange<Int64>? = existingNow > 0 ? existingNow...(item.totalBytes ?? existingNow) : nil
-                    _ = try await DownloadEngine.downloadRange(url: effectiveURL, range: retryRange, destination: partURL, settings: settingsSnapshot, referer: item.referer, limiter: limiter, onBytes: { counter.add($0) })
+                    var retryRange: ClosedRange<Int64>?
+                    if existingNow > 0, let total = item.totalBytes {
+                        retryRange = existingNow...total
+                    } else if existingNow > 0 {
+                        try? FileManager.default.removeItem(at: partURL)
+                        counter.reset(to: 0)
+                        retryRange = nil
+                    }
+                    _ = try await DownloadEngine.downloadRange(url: effectiveURL, range: retryRange, destination: partURL, settings: settingsSnapshot, referer: item.referer, limiter: limiter, onBytes: { counter.add($0) }, restartWholeOnRangeIgnored: true)
                 }
                 try await finishDownload(id: id, partURL: partURL)
                 return .done
@@ -1083,7 +1214,7 @@ final class DownloadStore: ObservableObject {
             if isGoogleVideo && segments.count > connections {
                 // Segments built under the old 8-connection layout do
                 // not match the capped layout; drop them (and their
-                // files) so the download restarts cleanly with 2.
+                // files) so the download restarts cleanly with 1 stream.
                 removeSegmentFiles(id: id)
                 segments = []
             }
@@ -1198,9 +1329,17 @@ final class DownloadStore: ObservableObject {
             MJRLog("[DL] MERGE start segments=\(segments.count) total=\(total)")
             let mergeSegURLs = segments.map { segmentsDir.appendingPathComponent($0.fileName) }
             let mergeSegLens = segments.map { $0.end - $0.start + 1 }
-            try await Task.detached(priority: .userInitiated) {
+            // Teruskan pembatalan ke task detached: tanpa ini, Jeda
+            // saat merge tidak berpengaruh — merge tetap selesai dan
+            // item dinyatakan Completed (audit m2).
+            let mergeTask = Task.detached(priority: .userInitiated) {
                 try DownloadStore.mergeSegments(mergeSegURLs, lengths: mergeSegLens, into: partURL)
-            }.value
+            }
+            try await withTaskCancellationHandler {
+                try await mergeTask.value
+            } onCancel: {
+                mergeTask.cancel()
+            }
             MJRLog("[DL] MERGE done partBytes=\((try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? -1)")
             removeSegmentFiles(id: id)
             try await finishDownload(id: id, partURL: partURL)
@@ -1236,12 +1375,18 @@ final class DownloadStore: ObservableObject {
         FileManager.default.createFile(atPath: partURL.path, contents: nil)
         let outHandle = try FileHandle(forWritingTo: partURL)
         for (segURL, expected) in zip(segURLs, lengths) {
+            // Jeda saat merge harus dihormati (audit m2): periksa
+            // pembatalan per segmen dan per potongan — merge 2,64 GB
+            // tidak lagi jalan sampai selesai walau pengguna menekan
+            // Jeda (pemanggil meneruskan pembatalan ke task detached).
+            try Task.checkCancellation()
             let inHandle = try FileHandle(forReadingFrom: segURL)
             // Tulis tepat sepanjang segmen: file segmen yang
             // kebablasan (server mengabaikan Range) tidak boleh
             // menggandakan byte ke hasil gabungan.
             var remaining = expected
             while remaining > 0 {
+                try Task.checkCancellation()
                 let chunk = try inHandle.read(upToCount: Int(min(4_194_304, remaining))) ?? Data()
                 if chunk.isEmpty { break }
                 try outHandle.write(contentsOf: chunk)
@@ -1264,6 +1409,24 @@ final class DownloadStore: ObservableObject {
             guard size >= total else {
                 throw NSError(domain: "MJRDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "File tidak lengkap (\(size)/\(total) byte); unduhan gagal, bukan selesai."])
             }
+            if size > total {
+                // Kelebihan byte (server mengabaikan Range / segmen
+                // berlebih): potong tepat ke total sebelum selesai —
+                // berkas ganda tidak boleh dinyatakan Completed.
+                if let h = try? FileHandle(forWritingTo: partURL) {
+                    try? h.truncate(atOffset: UInt64(total))
+                    try? h.close()
+                }
+            }
+        } else {
+            // Total tidak diketahui dan berkas 0 byte = unduhan
+            // gagal, bukan selesai: server tanpa Content-Length yang
+            // menjawab badan kosong tidak boleh menghasilkan
+            // Completed 0 byte (audit v1.2.46 M3).
+            let size = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
+            guard size > 0 else {
+                throw NSError(domain: "MJRDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Server mengirim 0 byte tanpa ukuran yang diketahui; unduhan gagal, bukan selesai."])
+            }
         }
         let finalURL = downloadsDir.appendingPathComponent(item.fileName)
         // Avoid overwriting an existing file silently: add (1), (2), ...
@@ -1282,6 +1445,18 @@ final class DownloadStore: ObservableObject {
         if let type = item.checksumType, let expected = item.checksumValue, !expected.isEmpty {
             await MainActor.run { self.updateItem(id) { $0.state = .verifying } }
             verified = try DownloadEngine.verifyChecksum(file: dest, type: type, expected: expected)
+            if verified == false {
+                // Checksum tidak cocok = berkas TERBUKTI korup: jangan
+                // pernah nyatakan Completed. Berkas dikarantina
+                // (sufiks .checksum-failed) supaya tidak tertukar
+                // dengan hasil valid, lalu gagal dengan pesan jelas
+                // (audit v1.2.46 M6).
+                let badURL = downloadsDir.appendingPathComponent(dest.lastPathComponent + ".checksum-failed")
+                try? FileManager.default.removeItem(at: badURL)
+                try? FileManager.default.moveItem(at: dest, to: badURL)
+                await MainActor.run { self.updateItem(id) { $0.checksumVerified = false; $0.fileName = badURL.lastPathComponent } }
+                throw NSError(domain: "MJRDownload", code: -4, userInfo: [NSLocalizedDescriptionKey: "Checksum tidak cocok — berkas yang diunduh korup dan dikarantina sebagai \(badURL.lastPathComponent)."])
+            }
         }
         await MainActor.run {
             self.updateItem(id) {
@@ -1384,6 +1559,21 @@ final class DownloadStore: ObservableObject {
                 }
             }
         }
+        // Clipboard polling follows the switch live (audit m9): no
+        // 3s timer running forever while monitoring is off. The sink
+        // emits the current value immediately, so this also starts
+        // the timer on launch when monitoring is on.
+        $settings
+            .map(\.clipboardMonitor)
+            .removeDuplicates()
+            .sink { [weak self] enabled in self?.setClipboardPolling(enabled) }
+            .store(in: &cancellables)
+    }
+
+    private func setClipboardPolling(_ enabled: Bool) {
+        clipboardTimer?.invalidate()
+        clipboardTimer = nil
+        guard enabled else { return }
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in self.checkClipboard() }

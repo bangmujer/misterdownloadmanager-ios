@@ -148,7 +148,6 @@ struct AppSettings: Codable {
     var userAgent: String = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15"
     var language: String = "en"
     var themeName: String = "premiumDark"
-    var interfaceScale: Double = 1.0
     var notificationsEnabled: Bool = true
     var clipboardMonitor: Bool = true
     var proxyEnabled: Bool = false

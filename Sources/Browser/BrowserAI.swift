@@ -296,7 +296,8 @@ enum KeychainHelper {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(account: String, value: String) {
+    @discardableResult
+    static func save(account: String, value: String) -> Bool {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -304,11 +305,25 @@ enum KeychainHelper {
             kSecAttrAccount as String: account,
         ]
         if SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess {
-            SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            // Best-effort: ketatkan aksesibilitas item lama juga
+            // (AfterFirstUnlockThisDeviceOnly, audit v1.2.46 M6).
+            SecItemUpdate(query as CFDictionary, [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly] as CFDictionary)
+            if status != errSecSuccess {
+                MJRLog("[KEY] simpan kunci AI gagal status=\(status)")
+                return false
+            }
+            return true
         } else {
             var add = query
             add[kSecValueData as String] = data
-            SecItemAdd(add as CFDictionary, nil)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let status = SecItemAdd(add as CFDictionary, nil)
+            if status != errSecSuccess {
+                MJRLog("[KEY] simpan kunci AI gagal status=\(status)")
+                return false
+            }
+            return true
         }
     }
 
@@ -789,6 +804,13 @@ enum AIClient {
     /// every executed tool reports one line to onToolActivity for the
     /// bubble's tool log. OpenAI-shape providers only (ChatGPT,
     /// Custom, Balitech) — the caller gates the rest.
+    /// Mutating tools (write_file, download control, tab navigation,
+    /// arbitrary page JavaScript, authenticated API sends) require
+    /// per-call user approval through `onToolApproval` (audit v1.2.46
+    /// M1): a page the model read must never be able to make the app
+    /// overwrite state or send authenticated requests on its own
+    /// via prompt injection. Without an approver, mutating tools are
+    /// refused and the model is told so.
     /// If the first round fails while `tools` were sent (a gateway
     /// that rejects the tools field), the same turn is retried once
     /// as plain chat instead of surfacing a tools error.
@@ -803,7 +825,8 @@ enum AIClient {
         onToken: @escaping (String) -> Void,
         onToolActivity: @escaping (String) -> Void,
         onDone: @escaping (String?) -> Void,
-        onUsage: ((AIUsage) -> Void)? = nil
+        onUsage: ((AIUsage) -> Void)? = nil,
+        onToolApproval: ((String, String) async -> Bool)? = nil
     ) -> Task<Void, Never> {
         Task {
             let recent = Array(messages.suffix(20))
@@ -847,7 +870,26 @@ enum AIClient {
                 for call in outcome.toolCalls {
                     if Task.isCancelled { break }
                     let arguments = (try? JSONSerialization.jsonObject(with: Data(call.argumentsJSON.utf8)) as? [String: Any]) ?? [:]
-                    let result = await AgentToolRunner.run(name: call.name, arguments: arguments, store: store)
+                    let result: String
+                    if AgentTool.mutatingToolNames.contains(call.name) {
+                        // Persetujuan per panggilan untuk tool mutasi:
+                        // tanpa penyetuju, tolak; kalau pengguna
+                        // menolak, beri tahu model supaya loop-nya
+                        // lanjut dengan jawaban teks, bukan aksi.
+                        let approved: Bool
+                        if let approver = onToolApproval {
+                            approved = await approver(call.name, call.argumentsJSON)
+                        } else {
+                            approved = false
+                        }
+                        if approved {
+                            result = await AgentToolRunner.run(name: call.name, arguments: arguments, store: store)
+                        } else {
+                            result = "Tool \(call.name) ditolak: aksi yang mengubah status butuh persetujuan pengguna, dan persetujuan tidak diberikan."
+                        }
+                    } else {
+                        result = await AgentToolRunner.run(name: call.name, arguments: arguments, store: store)
+                    }
                     let line = toolActivityLine(name: call.name, result: result)
                     await MainActor.run { onToolActivity(line) }
                     apiMessages.append(["role": "tool", "tool_call_id": call.id, "content": result])
@@ -2031,6 +2073,7 @@ struct AskAIView: View {
                         attachmentChip(att)
                     }
                     Text(turn.question)
+                        .textSelection(.enabled)
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
                         .foregroundStyle(.white)

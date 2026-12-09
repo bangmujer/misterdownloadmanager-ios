@@ -296,7 +296,8 @@ enum KeychainHelper {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(account: String, value: String) {
+    @discardableResult
+    static func save(account: String, value: String) -> Bool {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -304,11 +305,25 @@ enum KeychainHelper {
             kSecAttrAccount as String: account,
         ]
         if SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess {
-            SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            // Best-effort: ketatkan aksesibilitas item lama juga
+            // (AfterFirstUnlockThisDeviceOnly, audit v1.2.46 M6).
+            SecItemUpdate(query as CFDictionary, [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly] as CFDictionary)
+            if status != errSecSuccess {
+                MJRLog("[KEY] simpan kunci AI gagal status=\(status)")
+                return false
+            }
+            return true
         } else {
             var add = query
             add[kSecValueData as String] = data
-            SecItemAdd(add as CFDictionary, nil)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let status = SecItemAdd(add as CFDictionary, nil)
+            if status != errSecSuccess {
+                MJRLog("[KEY] simpan kunci AI gagal status=\(status)")
+                return false
+            }
+            return true
         }
     }
 

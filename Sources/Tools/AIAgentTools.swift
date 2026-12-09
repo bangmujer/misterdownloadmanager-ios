@@ -15,6 +15,19 @@ struct AgentTool {
     let description: String
     let parameters: [String: Any]
 
+    /// Tool yang MENGUBAH status aplikasi/browser dan WAJIB
+    /// persetujuan pengguna per panggilan sebelum dijalankan
+    /// (audit v1.2.46 M1): menulis berkas, mengubah antrean unduhan,
+    /// menavigasi/menutup/mengganti tab, menjalankan JS arbitrer di
+    /// origin aktif, dan mengirim request ber-auth. Tool baca-saja
+    /// jalan tanpa konfirmasi. Tanpa penyetuju (pemanggil non-UI),
+    /// tool mutasi DITOLAK — default aman.
+    static let mutatingToolNames: Set<String> = [
+        "write_file", "manage_download", "add_download",
+        "open_url", "close_tab", "switch_tab",
+        "run_javascript", "send_api_request",
+    ]
+
     var schema: [String: Any] {
         ["type": "function",
          "function": ["name": name, "description": description, "parameters": parameters]]
@@ -452,10 +465,18 @@ enum AgentToolRunner {
             script: "(function(){ try { return document.documentElement.outerHTML || ''; } catch (e) { return 'Error: ' + e.message; } })()",
             store: store)
         guard !result.isEmpty, result != "null" else { return "Tab aktif belum memuat halaman." }
-        if result.count > 8000 {
-            return String(result.prefix(8000)) + "\n…(HTML dipotong, total \(result.count) karakter)"
+        // Isi <script> dihapus (best-effort): token/CSRF yang
+        // disematkan halaman tidak boleh mengalir ke model lewat
+        // HTML mentah (audit v1.2.46 M2). Struktur + teks halaman
+        // tetap utuh.
+        var stripped = result
+        if let scriptPattern = try? NSRegularExpression(pattern: "<script\\b[^>]*>[\\s\\S]*?</script>", options: [.caseInsensitive]) {
+            stripped = scriptPattern.stringByReplacingMatches(in: stripped, range: NSRange(stripped.startIndex..., in: stripped), withTemplate: "<script>[dihapus]</script>")
         }
-        return result
+        if stripped.count > 8000 {
+            return String(stripped.prefix(8000)) + "\n…(HTML dipotong, total \(stripped.count) karakter)"
+        }
+        return stripped
     }
 
     /// evaluateJavaScript on the selected tab, resumed through a
@@ -525,11 +546,10 @@ enum AgentToolRunner {
             return "Belum ada request jaringan yang terekam di tab aktif. Muat ulang halaman untuk merekam navigasi dan fetch/XHR."
         }
         var text = entries.map { entry -> String in
-            var line = "\(entry.method) \(entry.status) \(entry.url) (\(entry.durationMs) ms, \(entry.source))"
-            if !entry.responseBody.isEmpty {
-                line += "\n  Respon: \(String(entry.responseBody.prefix(400)))"
-            }
-            return line
+            // Hanya metadata request: badan respons TIDAK dikirim ke
+            // model — badan bisa berisi token/PII halaman (audit
+            // v1.2.46 M2). URL + status + durasi cukup untuk diagnosis.
+            "\(entry.method) \(entry.status) \(entry.url) (\(entry.durationMs) ms, \(entry.source))"
         }.joined(separator: "\n")
         if text.count > 8000 {
             text = String(text.prefix(8000)) + "\n…(dipotong)"
@@ -573,6 +593,9 @@ enum AgentToolRunner {
     /// same storageDump bridge the DevTools panel uses. The bridge
     /// also reads document.cookie, but that value is discarded here
     /// on purpose — cookie values are never sent to the model.
+    /// Storage VALUES are redacted the same way (audit v1.2.46 M2):
+    /// localStorage commonly holds auth tokens, so only key names
+    /// and value lengths travel to the model, never the values.
     private static func storage(store: DownloadStore) async -> String {
         await withCheckedContinuation { continuation in
             Task { @MainActor in
@@ -588,7 +611,8 @@ enum AgentToolRunner {
                     } else {
                         parts.append("localStorage:")
                         for key in local.keys.sorted() {
-                            parts.append("  \(key) = \(local[key] ?? "")")
+                            let count = (local[key] ?? "").count
+                            parts.append("  \(key) = ••• (nilai disembunyikan, \(count) karakter)")
                         }
                     }
                     if sess.isEmpty {
@@ -596,7 +620,8 @@ enum AgentToolRunner {
                     } else {
                         parts.append("sessionStorage:")
                         for key in sess.keys.sorted() {
-                            parts.append("  \(key) = \(sess[key] ?? "")")
+                            let count = (sess[key] ?? "").count
+                            parts.append("  \(key) = ••• (nilai disembunyikan, \(count) karakter)")
                         }
                     }
                     var text = parts.joined(separator: "\n")

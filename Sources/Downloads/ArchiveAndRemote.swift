@@ -17,19 +17,35 @@ enum ArchiveExtractor {
         // against the destination and skipped when the resolved path
         // leaves it (absolute paths, `..` segments); symlinks and other
         // non-file entries are skipped outright.
+        // Caps (audit v1.2.46 downloads m6): at most 5.000 entries and
+        // 500 MB extracted in total, measured on disk as files land;
+        // on failure the partial extraction is removed again.
         let basePath = destinationDir.standardized.path
         var extracted: [URL] = []
-        for entry in archive {
-            guard entry.type == .file || entry.type == .directory else { continue }
-            let dest = destinationDir.appendingPathComponent(entry.path).standardized
-            guard dest.path == basePath || dest.path.hasPrefix(basePath + "/") else { continue }
-            if entry.type == .directory {
-                try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
-            } else {
-                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                _ = try archive.extract(entry, to: dest)
-                extracted.append(dest)
+        var totalBytes: UInt64 = 0
+        do {
+            for entry in archive {
+                guard extracted.count < 5_000 else {
+                    throw NSError(domain: "MJRArchive", code: 0, userInfo: [NSLocalizedDescriptionKey: "Arsip ZIP melebihi batas 5.000 entri."])
+                }
+                guard entry.type == .file || entry.type == .directory else { continue }
+                let dest = destinationDir.appendingPathComponent(entry.path).standardized
+                guard dest.path == basePath || dest.path.hasPrefix(basePath + "/") else { continue }
+                if entry.type == .directory {
+                    try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+                } else {
+                    try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    _ = try archive.extract(entry, to: dest)
+                    totalBytes += (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.uint64Value ?? 0
+                    guard totalBytes <= 500_000_000 else {
+                        throw NSError(domain: "MJRArchive", code: 0, userInfo: [NSLocalizedDescriptionKey: "Arsip ZIP melebihi batas total ekstraksi 500 MB."])
+                    }
+                    extracted.append(dest)
+                }
             }
+        } catch {
+            for url in extracted { try? FileManager.default.removeItem(at: url) }
+            throw error
         }
         return extracted
     }
@@ -48,13 +64,24 @@ extension String {
     }
 
     /// Escape for interpolation into a single-quoted JavaScript string
-    /// literal in the remote pages (file names can contain quotes).
+    /// literal inside a DOUBLE-QUOTED HTML attribute (onclick) in the
+    /// remote pages (file names can contain quotes). Two layers, in
+    /// this order: JS-string escapes first, then HTML-attribute
+    /// escapes — a `"` in a file name used to close the attribute and
+    /// inject arbitrary attributes/JS (stored XSS, audit v1.2.46
+    /// M4: the pairing token sits in the same DOM). The browser
+    /// decodes the entities back before JS parses the string, so the
+    /// JS value is unchanged for benign names.
     var mjrJSEscaped: String {
         var out = self
         out = out.replacingOccurrences(of: "\\", with: "\\\\")
         out = out.replacingOccurrences(of: "'", with: "\\'")
         out = out.replacingOccurrences(of: "\r", with: "")
         out = out.replacingOccurrences(of: "\n", with: "")
+        out = out.replacingOccurrences(of: "&", with: "&amp;")
+        out = out.replacingOccurrences(of: "\"", with: "&quot;")
+        out = out.replacingOccurrences(of: "<", with: "&lt;")
+        out = out.replacingOccurrences(of: ">", with: "&gt;")
         return out
     }
 }

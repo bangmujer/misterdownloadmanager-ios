@@ -262,7 +262,7 @@ struct ToolsHubView: View {
         let hasSession = store.browserSession != nil
         return [
             HubCard(icon: "bolt.horizontal.circle", iconText: "HTTP", accent: .mjrAccent, title: "API Tester", subtitle: "Kirim & uji permintaan HTTP", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: .apiTester, sheet: nil, disabled: false),
-            HubCard(icon: "chevron.left.forwardslash.chevron.right", iconText: nil, accent: .mjrAccent2, title: "DevTools", subtitle: hasSession ? "Konsol, elemen, jaringan & penyimpanan" : "Buka tab Browser dulu", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: .devTools, sheet: nil, disabled: !hasSession),
+            HubCard(icon: "chevron.left.forwardslash.chevron.right", iconText: nil, accent: .mjrAccent2, title: "DevTools", subtitle: hasSession ? "Konsol, elemen, jaringan & penyimpanan" : "Buka tab Browser dulu", pill: nil, pillTint: .mjrAccent, fullWidth: false, destination: .devTools, sheet: nil, disabled: false),
             HubCard(icon: "list.bullet.rectangle", iconText: nil, accent: .mjrWarning, title: "Log Diagnostik", subtitle: "Baris log [TB]/[DL] dari diagnostik aplikasi", pill: nil, pillTint: .mjrAccent, fullWidth: true, destination: .diagnosticLog, sheet: nil, disabled: false),
         ]
     }

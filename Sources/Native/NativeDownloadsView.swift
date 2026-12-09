@@ -89,6 +89,11 @@ enum NativeDownloadSort: String, CaseIterable, Identifiable {
 /// Cmd+J (lihat NativeBrowserView).
 struct NativeDownloadsView: View {
     @StateObject private var model = NativeDownloadsModel()
+    /// Kandidat hapus yang menunggu konfirmasi: remove() menghapus
+    /// berkas tujuan dari disk, jadi tidak boleh jalan tanpa
+    /// konfirmasi (audit v1.2.46, Critical UI/UX).
+    @State private var deleteCandidate: NativeDownloadIntake.Record?
+    @State private var showingDeleteConfirm = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -116,6 +121,12 @@ struct NativeDownloadsView: View {
             footerBar
         }
         .frame(minWidth: 680, minHeight: 440)
+        .alert("Hapus unduhan ini?", isPresented: $showingDeleteConfirm, presenting: deleteCandidate) { record in
+            Button("Hapus", role: .destructive) { model.remove(id: record.id) }
+            Button("Batal", role: .cancel) { deleteCandidate = nil }
+        } message: { record in
+            Text("Berkas \"\(record.file)\" juga akan dihapus dari disk. Tindakan ini tidak bisa dibatalkan.")
+        }
         // Polling berhenti sendiri saat sheet ditutup (.task dibatalkan).
         .task {
             while !Task.isCancelled {
@@ -257,9 +268,10 @@ struct NativeDownloadsView: View {
         Divider()
         // Hapus di intake juga menghapus file tujuannya: label ikut niat
         // user — "Batalkan" untuk unduhan yang masih jalan, "Hapus" untuk
-        // yang sudah selesai/gagal.
+        // yang sudah selesai/gagal. Selalu lewat konfirmasi dulu.
         Button(record.status == "Downloading" || record.status == "Paused" ? "Batalkan" : "Hapus", role: .destructive) {
-            model.remove(id: record.id)
+            deleteCandidate = record
+            showingDeleteConfirm = true
         }
     }
 

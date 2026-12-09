@@ -12450,6 +12450,36 @@
           }
         }
       }
+    },
+    "Max connections per download": {
+      "localizations": {
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koneksi maks per unduhan"
+          }
+        }
+      }
+    },
+    "Max concurrent downloads": {
+      "localizations": {
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unduhan bersamaan maks"
+          }
+        }
+      }
+    },
+    "Stop": {
+      "localizations": {
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Berhenti"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

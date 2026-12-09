@@ -83,7 +83,7 @@ final class DownloadLiveActivityCenter {
             lastUpdate = now
             lastProgress = featured.progress
             lastState = featured.state
-            Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
+            Task { await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(120))) }
         } else {
             start(for: featured, state: state)
         }
@@ -122,7 +122,7 @@ final class DownloadLiveActivityCenter {
         do {
             let activity = try Activity.request(
                 attributes: DownloadActivityAttributes(downloadID: item.id),
-                content: ActivityContent(state: state, staleDate: nil),
+                content: ActivityContent(state: state, staleDate: Date().addingTimeInterval(120)),
                 pushType: nil
             )
             self.activity = activity

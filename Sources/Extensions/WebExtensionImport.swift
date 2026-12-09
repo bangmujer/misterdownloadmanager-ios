@@ -279,7 +279,15 @@ enum WebExtensionImporter {
 /// Minimal unzip without external dependencies: store (0) and
 /// deflate (8) only, no Zip64. Enough for WebExtension archives.
 enum WebExtZip {
-    enum ZipError: Error { case notZip, inflateFailed, badEntry }
+    enum ZipError: Error { case notZip, inflateFailed, badEntry, tooLarge }
+
+    /// Batas keamanan ekstraksi (anti Zip Slip / zip bomb): satu arsip
+    /// ekstensi tidak boleh mengembang melewati 50 MB total atau
+    /// 20 MB per berkas. Entri yang lolos dari folder tujuan, symlink,
+    /// atau absolut selalu dilewati — arsip berbahaya tidak boleh
+    /// menimpa berkas aplikasi di luar folder ekstensi (audit v1.2.46).
+    static let maxTotalExtractedBytes = 50_000_000
+    static let maxSingleFileBytes = 20_000_000
 
     static func unzip(data: Data, to dest: URL) throws {
         let d = data.startIndex == 0 ? data : Data(data)
@@ -287,6 +295,22 @@ enum WebExtZip {
         let count = Int(readU16(d, eocd + 10))
         var p = Int(readU32(d, eocd + 16))
         try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        let destPath = dest.standardized.path
+        var totalWritten = 0
+
+        /// Jalur aman di dalam `dest`, atau nil kalau entri lolos keluar
+        /// (Zip Slip), absolut, atau symlink. Standardisasi dulu, baru
+        /// periksa prefix — `appendingPathComponent` saja tidak cukup
+        /// karena `../` tetap lolos.
+        func safeURL(for name: String) -> URL? {
+            guard !name.isEmpty, !name.hasPrefix("/") else { return nil }
+            let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+            guard !parts.contains("..") else { return nil }
+            let url = dest.appendingPathComponent(name).standardized
+            let path = url.path
+            guard path == destPath || path.hasPrefix(destPath + "/") else { return nil }
+            return url
+        }
 
         for _ in 0..<count {
             guard p + 46 <= d.count, readU32(d, p) == 0x02014b50 else { break }
@@ -297,13 +321,22 @@ enum WebExtZip {
             let extraLen = Int(readU16(d, p + 30))
             let cmtLen = Int(readU16(d, p + 32))
             let localOff = Int(readU32(d, p + 42))
+            let externalAttrs = readU32(d, p + 38)
             let name = String(data: d.subdata(in: (p + 46)..<(p + 46 + fnLen)), encoding: .utf8) ?? ""
             p += 46 + fnLen + extraLen + cmtLen
 
+            // Symlink (mode Unix 0o120000 di 16 bit atas atribut
+            // eksternal) tidak pernah diekstrak: symlink bisa menunjuk
+            // keluar sandbox dan membuat tulis berikutnya lolos.
+            let unixMode = Int(externalAttrs >> 16) & 0o170000
+            guard unixMode != 0o120000 else { continue }
+            guard let fileURL = safeURL(for: name) else { continue }
+
             if name.isEmpty || name.hasSuffix("/") {
-                try? FileManager.default.createDirectory(at: dest.appendingPathComponent(name), withIntermediateDirectories: true)
+                try? FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: true)
                 continue
             }
+            guard uncomp <= maxSingleFileBytes else { continue }
             guard localOff + 30 <= d.count, readU32(d, localOff) == 0x04034b50 else { continue }
             let lfn = Int(readU16(d, localOff + 26))
             let lext = Int(readU16(d, localOff + 28))
@@ -316,7 +349,9 @@ enum WebExtZip {
             else if method == 8 { out = try inflate(comp, expected: uncomp) }
             else { continue }
 
-            let fileURL = dest.appendingPathComponent(name)
+            totalWritten += out.count
+            guard totalWritten <= maxTotalExtractedBytes else { throw ZipError.tooLarge }
+
             try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try out.write(to: fileURL)
         }
@@ -336,6 +371,9 @@ enum WebExtZip {
 
     private static func inflate(_ input: Data, expected: Int) throws -> Data {
         if expected == 0 { return Data() }
+        // Jangan alokasikan sesuai ukuran yang dideklarasikan zip tanpa
+        // batas: deklarasi raksasa = alokasi raksasa (zip bomb).
+        guard expected <= maxSingleFileBytes else { throw ZipError.tooLarge }
         var dst = Data(count: expected)
         let n = dst.withUnsafeMutableBytes { (dp: UnsafeMutableRawBufferPointer) -> Int in
             input.withUnsafeBytes { (sp: UnsafeRawBufferPointer) -> Int in

@@ -14,7 +14,6 @@ enum AppTab: Hashable {
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
     @StateObject private var player = MediaPlayer()
-    @Environment(\.mjrScale) var scale
     // v1.1.19: di Mac, tab awal adalah Browser (mock) — bukan Downloads.
     @State private var selectedTab: AppTab = MacSupport.isMac ? .browser : .downloads
     @State private var showingAdd = false
@@ -56,6 +55,13 @@ struct ContentView: View {
                 // MJRSidebar, iPhone keeps the tab bar.
                 MacAppShell(selectedTab: $selectedTab)
                     .safeAreaInset(edge: .bottom) { MiniPlayerView() }
+                    // Cmd+N / Cmd+, (audit shell M4): sheet Add dan
+                    // Settings sebelumnya hanya menempel di cabang
+                    // iPhone/iPad detailView, jadi di Mac perintah
+                    // menu mengubah state yang tidak punya sheet —
+                    // tombol mati. Tempelkan di cabang Mac juga.
+                    .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset).mjrSheetGlass().scrollContentBackground(.hidden) }
+                    .sheet(isPresented: $showingSettings) { SettingsView(showsDoneButton: true).mjrSheetGlass().scrollContentBackground(.hidden) }
             } else if UIDevice.current.userInterfaceIdiom == .pad {
                 // iPad (v1.1.9): sidebar berseksi (bukan daftar datar)
                 // dengan badge; detail Unduhan dua kolom (list + detail).
@@ -208,7 +214,25 @@ struct ContentView: View {
                         .navigationTitle(titleForCategory)
                         .toolbar { toolbarContent }
                         .navigationDestination(for: UUID.self) { id in
-                            if let item = store.item(id) { DownloadDetailView(item: item) }
+                            if let item = store.item(id) {
+                                DownloadDetailView(item: item)
+                            } else {
+                                // Item dihapus selagi detail terbuka
+                                // (audit m4): tampilkan empty state +
+                                // kembali, jangan halaman kosong.
+                                VStack(spacing: 8) {
+                                    Image(systemName: "trash")
+                                        .font(.largeTitle)
+                                        .foregroundStyle(.secondary)
+                                    Text("Unduhan dihapus")
+                                        .font(.headline)
+                                    Text("Unduhan ini sudah tidak ada di daftar.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .onAppear { downloadPath.removeAll { $0 == id } }
+                            }
                         }
                         .sheet(isPresented: $showingAdd) { AddURLView(presetURL: addURLPreset).mjrSheetGlass().scrollContentBackground(.hidden) }
                         .sheet(isPresented: $showingGrabber) { VideoGrabberView().mjrSheetGlass().scrollContentBackground(.hidden) }

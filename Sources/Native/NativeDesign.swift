@@ -24,13 +24,19 @@ extension Color {
 /// Models.swift (iOS) supaya angka di My Files native konsisten.
 
 // MARK: - Liquid Glass macOS
+//
+// Salinan native dari helper kaca iOS (MJRGlass.swift) — target native
+// tidak mengompilasi file itu, jadi salinannya hidup di sini (audit
+// v1.2.46: komentar lama yang mengatribusikannya ke "DesignSystem iOS"
+// itu salah; sumbernya MJRGlass.swift — kalau mengubah helper di sana,
+// samakan juga di sini).
 
 extension View {
     /// Kaca Liquid Glass untuk kartu/panel bersudut di target native:
-    /// pengganti mjrGlassCard() dari DesignSystem iOS yang tidak ada di
-    /// target ini. glassEffect asli di macOS 26+, material tipis + garis
-    /// sorot + bayangan di macOS lama. Jangan untuk latar layar penuh,
-    /// isi List yang panjang, atau chip/pil penanda status.
+    /// salinan mjrGlassCard() dari MJRGlass.swift. glassEffect asli di
+    /// macOS 26+, material tipis + garis sorot + bayangan di macOS lama.
+    /// Jangan untuk latar layar penuh, isi List yang panjang, atau
+    /// chip/pil penanda status.
     @ViewBuilder
     func mjrGlassCard(cornerRadius: CGFloat) -> some View {
         if #available(macOS 26.0, *) {
@@ -43,8 +49,8 @@ extension View {
         }
     }
 
-    /// Kaca Liquid Glass untuk panel persegi di target native: pengganti
-    /// mjrGlassPanel() dari DesignSystem iOS. Pola yang sama dengan
+    /// Kaca Liquid Glass untuk panel persegi di target native: salinan
+    /// mjrGlassPanel() dari MJRGlass.swift. Pola yang sama dengan
     /// mjrGlassCard, bentuk Rectangle.
     @ViewBuilder
     func mjrGlassPanel() -> some View {

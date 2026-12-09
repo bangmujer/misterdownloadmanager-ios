@@ -17,6 +17,12 @@ import Foundation
 // deteksi login (butuh port WebForensics/PasswordStore + UI-nya),
 // script khusus iOS (bottom-bar lift, pinch-zoom), dan script khusus
 // halaman (Terabox/Google AI Overview — butuh port JS-nya dari Browser.swift).
+// PARITAS BUILTIN YANG DISENGAJA (audit v1.2.46 minor 14): dari lima
+// builtin iOS (Hide cookie banners, Remove full-screen overlays,
+// Gallery Unlock, Auto Normal, Hide Feed Ads), target native hanya
+// punya timer bypass + Auto Normal sebagai literal. Tiga lainnya
+// tidak di-port — userscript native hanya berasal dari file .js di
+// folder pengguna. Kesenjangan ini disengaja, bukan kelalaian.
 @MainActor
 final class NativeUserScripts: ObservableObject {
     static let shared = NativeUserScripts()
@@ -38,11 +44,15 @@ final class NativeUserScripts: ObservableObject {
     }
 
     enum TimerBypassMode: String, CaseIterable {
+        // Judul diselaraskan dengan TimerBypassMode iOS di
+        // Sources/Browser/TimerBypassMenu.swift (audit v1.2.46):
+        // kasus/raw value sama; kalau menambah kasus, ubah di
+        // kedua tempat.
         case virtualClock, resolver, both
         var title: String {
             switch self {
-            case .virtualClock: return "Jam virtual"
-            case .resolver: return "Resolver"
+            case .virtualClock: return "Jam Virtual 50x"
+            case .resolver: return "Resolver Agresif"
             case .both: return "Keduanya"
             }
         }
@@ -487,11 +497,18 @@ final class NativeUserScripts: ObservableObject {
           // halaman — klik prematur saat timer masih jalan bisa me-restart /
           // memindah alur halaman, dan countdown setelahnya jalan normal
           // karena jam virtual sudah dimatikan. Gagal aman: user ketuk manual.
-          function hasCountdownText() {
+          // Countdown TERLINGKUP (audit v1.2.46 M6, cermin dari
+          // TimerBypassScript iOS): hanya teks di dalam elemen widget
+          // timer/countdown — BUKAN innerText seluruh body.
+          var TIMER_WIDGET_SELECTORS = '[id*="timer" i], [class*="timer" i], [id*="countdown" i], [class*="countdown" i], [id*="golink" i], [class*="golink" i], [id*="go-link" i], [class*="go-link" i]';
+          function hasScopedCountdownText() {
             try {
-              if (!document.body) return false;
-              var t = document.body.innerText || '';
-              return COUNT_RE.test(t) || WAIT_RE.test(t);
+              var widgets = document.querySelectorAll(TIMER_WIDGET_SELECTORS);
+              for (var i = 0; i < widgets.length; i++) {
+                var t = widgets[i].innerText || widgets[i].textContent || '';
+                if (COUNT_RE.test(t) || WAIT_RE.test(t)) return true;
+              }
+              return false;
             } catch (e) { return false; }
           }
           function tryClickGetLink(now) {
@@ -504,7 +521,7 @@ final class NativeUserScripts: ObservableObject {
             if (now < clickGraceUntil) return false;
             var btn = findGetLinkButton();
             if (!btn) return false;
-            if (hasCountdownText()) return false;
+            if (hasScopedCountdownText()) return false;
             try {
               autoClicking = true; // v1.0.74: klik ini tidak boleh re-arm episode
               btn.click();
@@ -589,9 +606,11 @@ final class NativeUserScripts: ObservableObject {
                 episodeStart = 0;
               }
               var gatedSeen = false;
-              // v1.0.75: teks countdown di mana pun di halaman sudah cukup —
-              // countdown tidak harus menempel di tombol (pola situs lain).
-              var pageCountdown = hasCountdownText();
+              // v1.0.75 dipersempit (audit M6, cermin iOS): countdown
+              // di widget timer terpisah masih cukup, tapi harus
+              // berasal dari widget/tombolnya — bukan dari teks
+              // sembarang di badan halaman.
+              var scopedCountdown = hasScopedCountdownText();
               // v1.0.75: catat kalau trigger sempat terkunci saat episode
               // (tombol yang sama berubah wujud tapi teksnya tetap "Download").
               if (initialTrigger) {
@@ -607,7 +626,7 @@ final class NativeUserScripts: ObservableObject {
                 var gated = el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('disabled') || isHidden(el);
                 if (!gated) continue;
                 var near = nearbyText(el);
-                if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near) || pageCountdown)) continue;
+                if (!(COUNT_RE.test(text) || COUNT_RE.test(near) || WAIT_RE.test(near) || scopedCountdown)) continue;
                 gatedSeen = true;
                 if (stoodDown) continue;
                 if (!episodeStart) episodeStart = now;

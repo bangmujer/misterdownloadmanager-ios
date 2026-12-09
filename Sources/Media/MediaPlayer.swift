@@ -163,8 +163,9 @@ final class MediaPlayer: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
-        currentTime = seconds
+        let target = duration > 0 ? min(max(seconds, 0), duration) : max(seconds, 0)
+        player?.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        currentTime = target
     }
 
     func toggleShuffle() { shuffle.toggle() }

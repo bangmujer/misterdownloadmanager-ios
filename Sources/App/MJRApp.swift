@@ -21,6 +21,7 @@ struct MJRApp: App {
     @UIApplicationDelegateAdaptor(MJRAppDelegate.self) private var appDelegate
     @StateObject private var store = DownloadStore()
     @State private var remote = RemoteServer()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -33,7 +34,6 @@ struct MJRApp: App {
                 .environment(\.locale, Locale(identifier: store.settings.language))
                 .preferredColorScheme(colorScheme(for: store.settings.themeName))
                 .tint(accent(for: store.settings.themeName))
-                .environment(\.mjrScale, store.settings.interfaceScale)
                 .onAppear {
                     RemoteSnapshot.shared.refresh(from: store.items)
                     if store.settings.remoteControlEnabled {
@@ -47,6 +47,21 @@ struct MJRApp: App {
                 .onChange(of: store.settings.remoteControlEnabled) { enabled in
                     if enabled { remote.start(store: store, port: UInt16(store.settings.remotePort)) }
                     else { remote.stop() }
+                }
+                // Foreground-only, ditegakkan (audit v1.2.46 M5):
+                // server remote berhenti saat app ke background dan
+                // nyala lagi saat kembali aktif — klaim "hanya saat
+                // foreground" sebelumnya tidak ditegakkan kode.
+                .onChange(of: scenePhase) { phase in
+                    if phase == .background {
+                        remote.stop()
+                        // Tulis state segera: save() yang di-debounce
+                        // bisa kehilangan mutasi terakhir kalau proses
+                        // ditangguhkan sebelum jedanya habis.
+                        store.saveNow()
+                    } else if phase == .active, store.settings.remoteControlEnabled {
+                        remote.start(store: store, port: UInt16(store.settings.remotePort))
+                    }
                 }
                 .onOpenURL { url in
                     // mjr://add?url=… — from Shortcuts / other apps.
@@ -91,6 +106,3 @@ struct MJRApp: App {
         }
     }
 }
-
-private struct ScaleKey: EnvironmentKey { static let defaultValue: Double = 1.0 }
-extension EnvironmentValues { var mjrScale: Double { get { self[ScaleKey.self] } set { self[ScaleKey.self] = newValue } } }

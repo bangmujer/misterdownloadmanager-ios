@@ -2,6 +2,12 @@ import SwiftUI
 import Foundation
 
 // MARK: - API Tester models
+//
+// Paritas dengan NativeApiTesterView (Mac native) didokumentasikan di
+// header file itu (audit v1.2.46 M8): versi native sengaja lebih
+// ringkas — auth hanya di memori, tanpa toggle cookie, riwayat tanpa
+// auth di UserDefaults, tanpa integrasi agen AI — karena Keychain +
+// DownloadStore tidak ada di target native.
 
 /// An HTTP request the user can compose, send, and re-run, in the
 /// style of the standalone API-tester apps: method, URL, query
@@ -311,6 +317,7 @@ struct ApiTesterView: View {
     @State private var response: ApiResponse?
     @State private var sending = false
     @State private var sendTask: Task<Void, Never>?
+    @State private var showingDeleteSecrets = false
 
     init() {
         _draft = State(initialValue: ApiRequest.fresh(number: 1))
@@ -431,10 +438,18 @@ struct ApiTesterView: View {
                     Text("Rahasia tersimpan di Keychain dan tidak pernah ditampilkan. Mengosongkan kolom lalu mengirim akan menghapusnya.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Hapus rahasia tersimpan", role: .destructive) {
-                        secretDraft = ApiAuthSecrets()
-                        MJRSecrets.deleteApiSecrets(for: draft.id)
+                        showingDeleteSecrets = true
                     }
                     .font(.subheadline)
+                    .confirmationDialog("Hapus rahasia tersimpan?", isPresented: $showingDeleteSecrets) {
+                        Button("Hapus", role: .destructive) {
+                            secretDraft = ApiAuthSecrets()
+                            MJRSecrets.deleteApiSecrets(for: draft.id)
+                        }
+                        Button("Batal", role: .cancel) {}
+                    } message: {
+                        Text("Password, token, dan API key request ini akan dihapus dari Keychain dan tidak bisa dikembalikan.")
+                    }
                 } else {
                     Text("Rahasia disimpan di Keychain saat request dikirim, tidak pernah di file JSON.")
                         .font(.caption).foregroundStyle(.secondary)
