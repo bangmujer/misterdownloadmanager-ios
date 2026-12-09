@@ -1,3 +1,7 @@
+## [1.2.46] - 2026-12-09
+
+- Fitur Bening dihapus total atas permintaan user (kaca bening membiaskan isi halaman sampai sakit mata): picker Liquid Glass + slider "Tingkat buram Bening" hilang dari Pengaturan → Tampilan, tab bar kustom kaca bening gaya Swifgram + scrub-nya + cakram Tools terpisah dihapus dari aplikasi, dan pil/cakram chrome kini selalu memakai kaca bawaan iOS (.regular) — tab bar memakai TabView sistem di semua mode, termasuk scrub gelembung bawaan sistem. Field simpanan lama (glassStyle/glassFrost) diabaikan saat decode, jadi install lama aman. Yang TETAP ada sesuai permintaan: panel panjang YouTube setinggi HP (spanPanelBoxTop di lift script, tidak berubah) dan opsi sembunyikan tab bar saat scroll (Pengaturan → Browser → Gestur, bekerja lewat TabView sistem sejak 1.2.45). Clearance/dock otomatis dan drop pil khusus Bening ikut terhapus karena TabView sistem yang mengatur inset-nya.
+
 ## [1.2.45] - 2026-12-09
 
 - Sembunyikan tab bar saat scroll kini benar-benar jalan di Reguler: di 1.2.42–1.2.44 modifier `.toolbar(.hidden, for: .tabBar)` menempel di TabView itu sendiri dan diabaikan sistem, sehingga tab bar Reguler tidak pernah sembunyi; sekarang modifier-nya menempel di tiap halaman tab (pola yang didokumentasikan), dengan nilai yang sama — sembunyi hanya di tab Browser saat scroll ke bawah, tab lain selalu tampil. Bening tidak berubah.

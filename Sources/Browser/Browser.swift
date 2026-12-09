@@ -610,35 +610,9 @@ struct StartPageSectionConfig: Identifiable, Codable, Equatable {
     }
 }
 
-/// Gaya Liquid Glass yang dipilih user di Pengaturan → Tampilan
-/// (v1.2.33). Satu pilihan untuk pil chrome (mjrGlassCapsule/Disc)
-/// DAN tab bar iPhone: Bening = kaca .clear + tab bar kustom gaya
-/// Swifgram (gelembung seleksi menggeser, tombol Tools terpisah);
-/// Reguler = kaca .regular + TabView sistem. Kartu/panel/sheet
-/// sengaja tetap .regular (keterbacaan). Default Reguler, sesuai
-/// pilihan user di v1.2.32; install lama yang sudah menyimpan
-/// BrowserSettings tanpa field ini ikut default ini saat decode.
-enum MJRGlassStyle: String, Codable, CaseIterable, Hashable {
-    case regular, clear
-
-    var label: String {
-        switch self {
-        case .regular: return "Reguler"
-        case .clear: return "Bening"
-        }
-    }
-}
-
 struct BrowserSettings: Codable {
     var adBlockEnabled: Bool = true
     var customAdBlockEnabled: Bool = true
-    /// Lihat MJRGlassStyle: gaya kaca pil chrome + tab bar iPhone.
-    var glassStyle: MJRGlassStyle = .regular
-    /// Lapisan buram di atas kaca Bening (v1.2.42, slider di
-    /// Pengaturan → Tampilan): 0 = bening penuh seperti sekarang,
-    /// 1 = lapisan material paling tebal supaya label pil/tab lebih
-    /// mudah dibaca. Hanya berlaku untuk gaya Bening di iOS 26+.
-    var glassFrost: Double = 0
     /// Sembunyikan tab bar otomatis saat scroll ke bawah di tab
     /// Browser (v1.2.42, opsi di Pengaturan → Browser → Gestur):
     /// memakai sinyal yang sama dengan pil chrome yang menciut
@@ -6954,14 +6928,6 @@ struct BrowserView: View {
     @EnvironmentObject var store: DownloadStore
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) var scenePhase
-    /// Gaya kaca (Pengaturan → Tampilan): dipakai untuk menurunkan
-    /// chrome 6pt di mode Bening saja (v1.2.34), mengikuti tab bar
-    /// yang juga diturunkan 6pt — Reguler tidak berubah.
-    @Environment(\.mjrGlassStyle) private var glassStyle
-    /// Tinggi layout chrome bawah Bening mentah (v1.2.44, ditanam
-    /// ContentView): dipakai chromeDrop di bawah. Nol di luar
-    /// cabang Bening.
-    @Environment(\.mjrBottomChromeHeight) private var measuredBottomChromeHeight: CGFloat
     /// When the browser lives in the bottom tab bar, "Kembali ke
     /// Download" switches to the Downloads tab instead of dismissing.
     var onExitToDownloads: (() -> Void)? = nil
@@ -7841,24 +7807,9 @@ struct BrowserView: View {
     // big for the Swift type-checker ("try breaking up the expression
     // into distinct sub-expressions", exit 65, all 3 v1.1.18 jobs).
     // Hoisting it into its own function keeps `body` small enough.
-    /// Seberapa jauh chrome diturunkan saat tab bar disembunyikan
-    /// (v1.2.44, khusus Bening + opsi sembunyikan-tab-bar nyala):
-    /// sebesar tinggi layout chrome bawah itu sendiri, supaya pil
-    /// (yang saat scroll ke bawah selalu pil kecil, karena sinyalnya
-    /// sama dengan pil menciut) duduk di tepi bawah seperti tanpa
-    /// tab bar; begitu tab bar muncul lagi, drop kembali 0 dan pil
-    /// naik ke posisi semula di atas tab bar. Di Reguler nilainya 0
-    /// karena tinggi terukur tidak ditanam di cabang itu — di sana
-    /// tab bar sistem yang sembunyi ikut mengecilkan safe area,
-    /// jadi pil sudah turun sendiri. Animasi ikut spring yang sama
-    /// dengan pil menciut (value: chromeCollapsed di padding bawah).
-    private var chromeDrop: CGFloat {
-        guard glassStyle == .clear,
-              store.browserSettings.autoHideTabBarOnScroll,
-              store.tabBarHiddenByScroll else { return 0 }
-        return measuredBottomChromeHeight
-    }
-
+    // v1.2.46: chromeDrop (turun pil saat tab bar sembunyi, khusus
+    // Bening) dihapus bersama Bening — tab bar sistem yang sembunyi
+    // sudah mengecilkan safe area, jadi pil turun sendiri.
     private func iphoneBrowserView(bottomSafeInset: CGFloat) -> some View {
         ZStack(alignment: .bottom) {
             Color.clear.ignoresSafeArea()
@@ -7970,15 +7921,12 @@ struct BrowserView: View {
         // Lift the chrome above the tab bar by the real bottom
         // safe-area inset, so the searchbar stays above the tab bar
         // while the page still paints to the physical bottom edge.
-        // v1.2.34 + v1.2.37, khusus Bening: celah dihapus dan
-        // chrome turun total 12pt mengikuti tab bar kustom yang
-        // diturunkan 12pt di ContentView; bingkai terukur
-        // (NavBarFrameKey) ikut bergeser, jadi clearance lift
-        // script menyesuaikan sendiri. v1.2.44: saat tab bar
-        // disembunyikan, chromeDrop menurunkan pil sebesar tinggi
-        // chrome bawah (duduk di tepi bawah); tab bar muncul lagi
-        // pil naik ke posisi semula.
-        .padding(.bottom, bottomSafeInset + (glassStyle == .clear ? -6 : 6) - chromeDrop)
+        // Bingkai terukur (NavBarFrameKey) mengikuti posisi chrome,
+        // jadi clearance lift script menyesuaikan sendiri. Saat tab
+        // bar sistem disembunyikan, safe area mengecil dan pil ikut
+        // turun sendiri (v1.2.46: penurunan Bening -6pt + chromeDrop
+        // dihapus bersama Bening).
+        .padding(.bottom, bottomSafeInset + 6)
         .animation(.spring(response: 0.5, dampingFraction: 0.9, blendDuration: 0), value: session.chromeCollapsed)
         }
     }
@@ -8385,12 +8333,6 @@ struct BrowserView: View {
             if session.chromeCollapsed {
                 Spacer()
                 collapsedHostPill
-                    // v1.2.38 + v1.2.39, khusus Bening: pil kecil
-                    // host diturunkan total 12pt supaya tidak mepet
-                    // ke kartu di atasnya (offset visual pada pilnya
-                    // saja; pil besar dan titik tiga tidak ikut
-                    // berubah).
-                    .offset(y: glassStyle == .clear ? 12 : 0)
                 Spacer()
             } else {
             // v1.2.44: tombol Back (chevron kiri) dihapus atas

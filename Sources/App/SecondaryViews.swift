@@ -269,25 +269,6 @@ struct SettingsView: View {
                     Picker("Theme", selection: $store.settings.themeName) {
                         ForEach(ThemeName.pickerCases) { Text($0.label).tag($0.rawValue) }
                     }
-                    Picker("Liquid Glass", selection: $store.browserSettings.glassStyle) {
-                        ForEach(MJRGlassStyle.allCases, id: \.self) { style in
-                            Text(style.label).tag(style)
-                        }
-                    }
-                    Text("Bening: pil chrome + tab bar kustom berkaca bening seperti Swifgram — isi halaman kelihatan menembus, gelembung seleksi menggeser antar tab, tombol Tools terpisah sendiri di kanan kapsul. Reguler: pil + tab bar sistem berkaca biasa, lebih mudah dibaca. Kedua mode punya gelembung seleksi. Mengganti gaya tab bar memuat ulang halaman browser yang sedang dibuka. Kartu dan sheet tetap kaca reguler. Hanya iOS 26+; di iOS lama tampilannya sama seperti sekarang.").font(.caption).foregroundStyle(.secondary)
-                    // v1.2.42: slider lapisan buram untuk gaya Bening.
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Tingkat buram Bening")
-                            Spacer()
-                            Text("\(Int(store.browserSettings.glassFrost * 100))%").foregroundStyle(.secondary)
-                        }
-                        Slider(value: $store.browserSettings.glassFrost, in: 0...1, step: 0.05) {
-                            Text("Tingkat buram Bening")
-                        }
-                    }
-                    .disabled(store.browserSettings.glassStyle != .clear)
-                    Text("0%: bening penuh, isi halaman menembus pil dan tab bar. Geser ke kanan untuk menambah lapisan buram tipis di atas kaca bening supaya label di pil dan tab lebih mudah dibaca. Hanya berlaku untuk gaya Bening, hanya iOS 26+.").font(.caption).foregroundStyle(.secondary)
                     Picker("Language", selection: $store.settings.language) {
                         Text("English").tag("en"); Text("Bahasa Indonesia").tag("id"); Text("العربية (RTL)").tag("ar"); Text("Français").tag("fr"); Text("Deutsch").tag("de"); Text("日本語").tag("ja")
                     }
@@ -895,10 +876,6 @@ struct WQDirView: View {
     @ObservedObject var browser: WQBrowserState
     @EnvironmentObject var store: DownloadStore
     @Environment(\.editMode) private var editMode
-    /// Clearance chrome bawah Bening (v1.2.42): bar "Pindahkan" di
-    /// bawah diangkat setinggi ini supaya tidak tertutup kapsul tab
-    /// bar; nol di Reguler.
-    @Environment(\.mjrBottomChromeClearance) private var bottomChromeClearance
     private var isEditing: Bool { editMode?.wrappedValue == .active }
     /// Filter jenis file dari chip (Media/Arsip): folder selalu
     /// lolos supaya navigasi tidak putus.
@@ -1129,9 +1106,6 @@ struct WQDirView: View {
                     Button("Batal", role: .cancel) { browser.moveItems = nil }
                 }
                 .padding()
-                // v1.2.42: angkat setinggi clearance chrome Bening
-                // terukur supaya bar tidak tertutup kapsul tab bar.
-                .padding(.bottom, bottomChromeClearance)
                 .mjrGlassPanel()
             }
         }

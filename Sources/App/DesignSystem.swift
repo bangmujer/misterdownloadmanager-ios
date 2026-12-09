@@ -582,63 +582,15 @@ extension DownloadCategory {
 
 // MARK: - iOS 26 Liquid Glass
 
-/// Gaya kaca yang dipilih user di Pengaturan → Tampilan (lihat
-/// MJRGlassStyle di Browser.swift). Helper kaca membaca pilihan
-/// lewat EnvironmentKey supaya ganti pilihan langsung merender
-/// ulang semua permukaan berkaca tanpa restart; ContentView
-/// menanam nilainya dari store.browserSettings. Default .clear
-/// menjaga tampilan lama untuk permukaan di luar pohon ContentView.
-private struct MJRGlassStyleKey: EnvironmentKey {
-    static let defaultValue: MJRGlassStyle = .clear
-}
-
-extension EnvironmentValues {
-    var mjrGlassStyle: MJRGlassStyle {
-        get { self[MJRGlassStyleKey.self] }
-        set { self[MJRGlassStyleKey.self] = newValue }
-    }
-}
-
-/// Lapisan buram di atas kaca Bening (v1.2.42, slider di Pengaturan
-/// → Tampilan): 0 = bening penuh, 1 = lapisan material paling tebal.
-/// Dibaca helper kaca lewat EnvironmentKey yang sama polanya dengan
-/// gaya kaca; ContentView menanam nilainya dari store.browserSettings.
-struct MJRGlassFrostKey: EnvironmentKey {
-    static var defaultValue: Double = 0
-}
-
-extension EnvironmentValues {
-    var mjrGlassFrost: Double {
-        get { self[MJRGlassFrostKey.self] }
-        set { self[MJRGlassFrostKey.self] = newValue }
-    }
-}
-
+// v1.2.46: hanya kaca bawaan iOS (.regular) — pilihan Bening
+// (.clear) + slider lapisan buram dihapus atas permintaan user
+// (kaca bening membiaskan isi halaman sampai sakit mata); tab bar
+// memakai TabView sistem. Helper ini tetap dipakai pil chrome +
+// cakram tombol, sekarang selalu .regular di iOS 26+.
 private struct MJRGlassCapsuleModifier: ViewModifier {
-    @Environment(\.mjrGlassStyle) private var style
-    @Environment(\.mjrGlassFrost) private var frost
-
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            if style == .clear {
-                content
-                    .glassEffect(.clear, in: Capsule())
-                    .overlay {
-                        // Lapisan buram (v1.2.42): material tipis di
-                        // atas kaca bening, tebalnya ikut slider —
-                        // makin tebal, label di dalam pil makin
-                        // terbaca. allowsHitTesting(false) supaya
-                        // ketukan tetap sampai ke tombol di bawahnya.
-                        if frost > 0 {
-                            Capsule()
-                                .fill(.ultraThinMaterial)
-                                .opacity(frost)
-                                .allowsHitTesting(false)
-                        }
-                    }
-            } else {
-                content.glassEffect(.regular, in: Capsule())
-            }
+            content.glassEffect(.regular, in: Capsule())
         } else {
             content
                 .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
@@ -648,25 +600,9 @@ private struct MJRGlassCapsuleModifier: ViewModifier {
 }
 
 private struct MJRGlassDiscModifier: ViewModifier {
-    @Environment(\.mjrGlassStyle) private var style
-    @Environment(\.mjrGlassFrost) private var frost
-
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            if style == .clear {
-                content
-                    .glassEffect(.clear, in: Circle())
-                    .overlay {
-                        if frost > 0 {
-                            Circle()
-                                .fill(.ultraThinMaterial)
-                                .opacity(frost)
-                                .allowsHitTesting(false)
-                        }
-                    }
-            } else {
-                content.glassEffect(.regular, in: Circle())
-            }
+            content.glassEffect(.regular, in: Circle())
         } else {
             content
                 .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
@@ -676,19 +612,18 @@ private struct MJRGlassDiscModifier: ViewModifier {
 }
 
 extension View {
-    /// Pil kaca Liquid Glass ala iOS 26: glassEffect .clear (pilihan
-    /// Bening) atau .regular (pilihan Reguler) di iOS 26+, tanpa
-    /// latar material + garis sorot + bayangan di iOS lama. Dipakai
-    /// dock seleksi Unduhan dan pil alamat browser; jangan pakai
-    /// warna solid di atasnya.
+    /// Pil kaca Liquid Glass bawaan iOS 26: glassEffect .regular di
+    /// iOS 26+, tanpa latar material + garis sorot + bayangan di
+    /// iOS lama. Dipakai dock seleksi Unduhan dan pil alamat
+    /// browser; jangan pakai warna solid di atasnya.
     func mjrGlassCapsule() -> some View {
         modifier(MJRGlassCapsuleModifier())
     }
 
-    /// Cakram kaca Liquid Glass ala iOS 26: glassEffect .clear atau
-    /// .regular sesuai pilihan, di iOS 26+, tanpa latar material +
-    /// garis sorot + bayangan di iOS lama. Dipakai tombol bundar
-    /// floating navbar browser dan tombol Tools terpisah di tab bar.
+    /// Cakram kaca Liquid Glass bawaan iOS 26: glassEffect
+    /// .regular di iOS 26+, tanpa latar material + garis sorot +
+    /// bayangan di iOS lama. Dipakai tombol bundar floating navbar
+    /// browser.
     func mjrGlassDisc() -> some View {
         modifier(MJRGlassDiscModifier())
     }

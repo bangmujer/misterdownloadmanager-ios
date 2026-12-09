@@ -8,67 +8,8 @@ enum AppTab: Hashable {
     case downloads, browser, ai, files, tools
 }
 
-/// Lebar kapsul tab bar kustom, diukur lewat PreferenceKey supaya
-/// posisi jari saat scrub bisa dipetakan ke segmen tab (v1.2.34).
-private struct TabBarWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-/// Pelacak segmen scrub (v1.2.41): @State biasa yang dibaca di
-/// onEnded gesture bisa basi — closure gesture menangkap nilai saat
-/// gesture dimulai, jadi di 1.2.39/1.2.40 highlight-nya pindah tapi
-/// tab tidak pernah pindah saat jari diangkat. Class ini dipegang
-/// @StateObject supaya identitasnya stabil antar render; onChanged
-/// menulis segmen terakhir, onEnded membacanya dalam keadaan segar.
-/// Tidak @Published: layar digambar dari scrubTab @State, tracker ini
-/// hanya sumber commit.
-private final class ScrubTabTracker: ObservableObject {
-    var lastTab: AppTab?
-}
-
-/// Tinggi layout chrome bawah Bening (v1.2.42): isi safeAreaInset
-/// (mini player + baris kapsul/disc + padding) diukur lewat
-/// PreferenceKey supaya clearance konten bawah dihitung dari angka
-/// terukur, bukan tebakan — otomatis kalau tingginya berubah
-/// (mis. mini player muncul/hilang).
-private struct BottomChromeHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-/// Jarak bersih yang harus dijaga kontrol bawah di dalam aplikasi
-/// dari dasar safe area supaya tidak tertutup kapsul tab bar Bening
-/// (v1.2.42): tinggi chrome terukur dikurangi penurunan visual 12pt
-/// + celah 8pt. Nol di Reguler (TabView sistem yang mengatur) dan
-/// di iPad/Mac.
-struct MJRBottomChromeClearanceKey: EnvironmentKey {
-    static var defaultValue: CGFloat = 0
-}
-
-extension EnvironmentValues {
-    var mjrBottomChromeClearance: CGFloat {
-        get { self[MJRBottomChromeClearanceKey.self] }
-        set { self[MJRBottomChromeClearanceKey.self] = newValue }
-    }
-}
-
-/// Tinggi layout chrome bawah Bening mentah (v1.2.44): dipakai
-/// BrowserView untuk menurunkan pil saat tab bar disembunyikan
-/// (drop = tinggi ini, supaya pil duduk di tepi bawah seperti
-/// tanpa tab bar). Nol di luar cabang Bening. Dipisah dari
-/// clearance di atas (yang sudah dikurangi offset + celah) karena
-/// drop butuh tinggi layout penuhnya.
-struct MJRBottomChromeHeightKey: EnvironmentKey {
-    static var defaultValue: CGFloat = 0
-}
-
-extension EnvironmentValues {
-    var mjrBottomChromeHeight: CGFloat {
-        get { self[MJRBottomChromeHeightKey.self] }
-        set { self[MJRBottomChromeHeightKey.self] = newValue }
-    }
-}
+// v1.2.46: fitur Bening dihapus — kunci preference/environment
+// pengukur chrome bawah + tab bar kustom ikut terhapus.
 
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
@@ -96,25 +37,6 @@ struct ContentView: View {
     // same source of truth.
     @State private var downloadEditing = false
     private var isDownloadEditing: Bool { downloadEditing }
-    /// Namespace gelembung seleksi tab bar kustom (v1.2.33): pil
-    /// seleksi menggeser antar tab lewat matchedGeometryEffect.
-    @Namespace private var tabSelectionNamespace
-    /// Scrub tab bar kustom (v1.2.34): tekan lama lalu geser kiri/
-    /// kanan seperti TabView sistem — lensa kaca mengikuti jari,
-    /// gelembung berpindah antar segmen, tab baru dipilih saat jari
-    /// diangkat. Hanya mode Bening; Reguler memakai efek bawaan
-    /// TabView sistem.
-    @State private var scrubbing = false
-    @State private var scrubTab: AppTab?
-    @State private var scrubX: CGFloat = 0
-    @State private var tabBarWidth: CGFloat = 0
-    /// Sumber commit scrub yang segar (v1.2.41, lihat ScrubTabTracker).
-    @StateObject private var scrubTracker = ScrubTabTracker()
-    /// Tinggi layout chrome bawah Bening, terukur (v1.2.42). Sinyal
-    /// scroll tab Browser dibaca dari flag store (tabBarHiddenByScroll)
-    /// yang ditulis BrowserView — bukan @State di sini, supaya tidak
-    /// mengubah init BrowserView yang dipakai juga shell Mac.
-    @State private var bottomChromeHeight: CGFloat = 0
 
     /// Tab bar disembunyikan (v1.2.42): hanya iPhone + tab Browser
     /// + opsi nyala + halaman sedang di-scroll ke bawah (sinyal yang
@@ -124,17 +46,6 @@ struct ContentView: View {
         store.browserSettings.autoHideTabBarOnScroll && selectedTab == .browser && store.tabBarHiddenByScroll
     }
 
-    /// Clearance bawah untuk kontrol di dalam aplikasi (v1.2.42):
-    /// tinggi chrome Bening terukur dikurangi penurunan visual 12pt
-    /// (offset tidak masuk hitungan layout) + celah 8pt. Nol di
-    /// Reguler — TabView sistem menata kontennya sendiri.
-    private var bottomChromeClearance: CGFloat {
-        store.browserSettings.glassStyle == .clear ? max(0, bottomChromeHeight - 12) + 8 : 0
-    }
-
-    /// Segmen yang sedang disorot gelembung: saat scrub, segmen di
-    /// bawah jari; kalau tidak, tab yang terpilih.
-    private var bubbleTab: AppTab { scrubbing ? (scrubTab ?? selectedTab) : selectedTab }
 
     var body: some View {
         Group {
@@ -154,116 +65,19 @@ struct ContentView: View {
                     detailView(for: selectedTab)
                         .safeAreaInset(edge: .bottom) { MiniPlayerView() }
                 }
-            } else if store.browserSettings.glassStyle == .clear {
-                // v1.2.33: tab bar kustom gaya Swifgram untuk pilihan
-                // Bening — empat tab dalam satu kapsul kaca bening +
-                // tombol Tools terpisah sendiri di kanan (cakram kaca),
-                // seperti tombol search di Swifgram. Gelembung seleksi
-                // menggeser antar tab (matchedGeometryEffect di
-                // tabBarButton), jadi mode Bening pun punya morph/
-                // gelembung seperti TabView sistem. Kelima tab tetap
-                // terpasang (AnyView + opacity 0 + tanpa hit-test saat
-                // tidak aktif, perbaikan crash v1.2.31) supaya state
-                // tiap tab — termasuk WebView browser — tidak hancur
-                // tiap pindah tab. Inset konten tetap lewat
-                // safeAreaInset, chrome browser mengukur dari frame
-                // terukur, jadi geometri lift tidak berubah.
-                ZStack {
-                    AnyView(detailView(for: .downloads))
-                        .opacity(selectedTab == .downloads ? 1 : 0)
-                        .allowsHitTesting(selectedTab == .downloads)
-                        .disabled(selectedTab != .downloads)
-                    AnyView(detailView(for: .browser))
-                        .opacity(selectedTab == .browser ? 1 : 0)
-                        .allowsHitTesting(selectedTab == .browser)
-                        .disabled(selectedTab != .browser)
-                    AnyView(detailView(for: .ai))
-                        .opacity(selectedTab == .ai ? 1 : 0)
-                        .allowsHitTesting(selectedTab == .ai)
-                        .disabled(selectedTab != .ai)
-                    AnyView(detailView(for: .files))
-                        .opacity(selectedTab == .files ? 1 : 0)
-                        .allowsHitTesting(selectedTab == .files)
-                        .disabled(selectedTab != .files)
-                    AnyView(detailView(for: .tools))
-                        .opacity(selectedTab == .tools ? 1 : 0)
-                        .allowsHitTesting(selectedTab == .tools)
-                        .disabled(selectedTab != .tools)
-                }
-                // Clearance terukur untuk kontrol bawah di dalam
-                // aplikasi (v1.2.42): detail view membacanya lewat
-                // environment, dock Unduhan memakainya langsung.
-                .environment(\.mjrBottomChromeClearance, bottomChromeClearance)
-                // Tinggi layout mentah untuk drop pil (v1.2.44).
-                .environment(\.mjrBottomChromeHeight, bottomChromeHeight)
-                .safeAreaInset(edge: .bottom) {
-                    // v1.2.43: AnyView di sini (pola perbaikan crash
-                    // v1.2.31) — isi inset Bening (GeometryReader
-                    // ukur tinggi + preference + kapsul/disc + scrub)
-                    // yang menempel langsung di rantai modifier ZStack
-                    // membuat tipe generik body terlalu dalam: resolusi
-                    // metadata Swift berekursi sampai meluap stack
-                    // (log crash 1.2.42: decodeMangledType berulang,
-                    // EXC_BAD_ACCESS di stack guard, <1 detik setelah
-                    // launch — persis crash v1.2.30). AnyView memecah
-                    // komputasi metadata itu jadi bagian-bagian yang
-                    // lebih kecil; perilaku dan preference tidak berubah.
-                    AnyView(
-                        VStack(spacing: 0) {
-                        MiniPlayerView()
-                            .padding(.bottom, player.current == nil ? 0 : 8)
-                        // v1.2.43: AnyView kedua (pola yang sama) —
-                        // baris kapsul/disc + scrub adalah bagian
-                        // terdalam pohon inset; dibungkus supaya
-                        // metadata VStack di atasnya tetap dangkal.
-                        AnyView(
-                            HStack(spacing: 10) {
-                                customTabBar
-                                toolsDiscButton
-                            }
-                        )
-                        // v1.2.34 + v1.2.37, khusus Bening: bar
-                        // diturunkan total 12pt (offset visual saja;
-                        // tinggi inset tidak berubah, jadi clearance
-                        // konten di atasnya tetap seperti semula).
-                        // v1.2.42: saat opsi sembunyikan-tab-bar nyala
-                        // dan halaman di-scroll ke bawah, bar meluncur
-                        // turun + memudar (pola yang sama dengan pil
-                        // chrome yang menciut); layout inset tidak
-                        // berubah supaya konten tidak melompat, dan
-                        // ketukan dimatikan selama tersembunyi.
-                        .offset(y: hideTabBar ? 200 : 12)
-                        .opacity(hideTabBar ? 0 : 1)
-                        .allowsHitTesting(!hideTabBar)
-                        .animation(.spring(response: 0.5, dampingFraction: 0.9), value: hideTabBar)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 2)
-                    // v1.2.42: ukur tinggi layout chrome bawah ini
-                    // (pola yang sama dengan TabBarWidthKey).
-                    .background(
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: BottomChromeHeightKey.self, value: proxy.size.height)
-                        }
-                    )
-                    .onPreferenceChange(BottomChromeHeightKey.self) { bottomChromeHeight = $0 }
-                    )
-                }
             } else {
-                // The system tab bar: on iOS 26 it renders as the floating
-                // liquid-glass pill, and long-press-drag scrubs the glass
-                // selection bubble along it (the effect in the Telegram
-                // video). The custom pill could not morph like that, and the
-                // "ghost capsule" was only ever the hidden system bar drawing
-                // behind it — with the bar visible and holding the tab items
-                // there is no ghost, and tab content is inset above it natively.
+                // Tab bar sistem: di iOS 26 tampil sebagai pil
+                // liquid-glass mengambang bawaan sistem (termasuk
+                // scrub gelembung seleksi bawaan saat tekan lama +
+                // geser), dan konten tab ter-inset di atasnya secara
+                // native. v1.2.46: cabang tab bar kustom Bening
+                // dihapus — semua mode memakai TabView ini.
                 TabView(selection: $selectedTab) {
                     // v1.2.43: AnyView per halaman (pola v1.2.31) —
                     // detailView yang menempel langsung di TupleView
-                    // TabView membuat tipe body terlalu dalam; 1.2.42
-                    // menambah 2 lapis modifier di cabang ini, jadi
+                    // TabView membuat tipe body terlalu dalam, jadi
                     // dibungkus sekalian sebelum menimpa batas stack
-                    // seperti cabang Bening.
+                    // (pelajaran crash 1.2.42).
                     AnyView(detailView(for: .downloads))
                         .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
                         .tag(AppTab.downloads)
@@ -285,14 +99,11 @@ struct ContentView: View {
                         .tag(AppTab.tools)
                         .toolbar(hideTabBar ? .hidden : .visible, for: .tabBar)
                 }
-                // v1.2.42 + v1.2.45: opsi sembunyikan tab bar saat
-                // scroll (hanya tab Browser) — pola yang sama dengan
-                // pil chrome yang menciut. v1.2.45: modifier toolbar
-                // HARUS menempel di tiap halaman tab, bukan di TabView
-                // itu sendiri — yang menempel di TabView diabaikan
-                // sistem, makanya di Reguler tab bar tidak pernah
-                // sembunyi. Animasinya tetap lewat .animation di
-                // bawah (value: hideTabBar, subtree TabView).
+                // v1.2.45: modifier toolbar HARUS menempel di tiap
+                // halaman tab, bukan di TabView itu sendiri — yang
+                // menempel di TabView diabaikan sistem. Animasinya
+                // lewat .animation di bawah (value: hideTabBar,
+                // subtree TabView).
                 .animation(.spring(response: 0.5, dampingFraction: 0.9), value: hideTabBar)
                 .safeAreaInset(edge: .bottom) { MiniPlayerView() }
             }
@@ -329,188 +140,8 @@ struct ContentView: View {
         }
         .onAppear { KeyboardDismissTap.installOnce() }
         .environmentObject(player)
-        // Gaya kaca (Pengaturan → Tampilan) ditanam ke seluruh pohon:
-        // helper mjrGlassCapsule/Disc membacanya lewat environment.
-        .environment(\.mjrGlassStyle, store.browserSettings.glassStyle)
-        // Lapisan buram Bening (v1.2.42, slider yang sama): helper
-        // kaca membacanya lewat environment.
-        .environment(\.mjrGlassFrost, store.browserSettings.glassFrost)
         .fullScreenCover(item: $player.videoTrack) { track in NativeVideoPlayerView(url: track.url) }
         .sheet(isPresented: $player.showFullPlayer) { FullPlayerView() }
-    }
-
-    /// Bar tab kaca bening gaya Swifgram (v1.2.33): kapsul empat tab
-    /// (mjrGlassCapsule — .clear di iOS 26+ karena cabang ini hanya
-    /// dipakai saat gaya Bening dipilih), literal labelnya sama persis
-    /// dengan tabItem sistem supaya terjemahannya ikut. Gelembung
-    /// seleksi di tiap tombol menggeser lewat matchedGeometryEffect
-    /// dengan namespace yang sama, dianimasikan spring di HStack ini.
-    private var customTabBar: some View {
-        HStack(spacing: 0) {
-            tabBarButton(tab: .downloads, title: "Downloads", systemImage: "arrow.down.circle")
-            tabBarButton(tab: .browser, title: "Browser", systemImage: "globe")
-            tabBarButton(tab: .ai, title: "AI", systemImage: "sparkles")
-            tabBarButton(tab: .files, title: "My Files", systemImage: "folder")
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 8)
-        .mjrGlassCapsule()
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(key: TabBarWidthKey.self, value: proxy.size.width)
-            }
-        )
-        .onPreferenceChange(TabBarWidthKey.self) { tabBarWidth = $0 }
-        .overlay(alignment: .leading) {
-            if scrubbing {
-                scrubLens
-            }
-        }
-        // v1.2.41: simultaneousGesture, bukan .gesture() biasa —
-        // Button di dalam kapsul bisa mengalahkan gesture induk
-        // biasa sehingga tekan lama tidak selalu diterima; gesture
-        // simultan memastikan scrub tetap jalan sementara ketukan
-        // biasa tetap lewat Button masing-masing (long-press yang
-        // gagal tidak menelan tap).
-        .simultaneousGesture(scrubGesture)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: selectedTab)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: scrubTab)
-    }
-
-    /// Lensa kaca scrub (v1.2.34): lingkaran kaca yang mengikuti
-    /// jari saat tekan lama + geser, seperti lensa TabView sistem
-    /// di video referensi — isi di bawahnya dibiaskan kaca
-    /// (glassEffect .regular; di iOS lama material tipis). Ini
-    /// pendekatan visual, bukan mesin scrub sistem: lensanya
-    /// mengikuti jari terus-menerus, gelembungnya berpindah
-    /// antar segmen, tab dipilih saat jari diangkat.
-    private var scrubLens: some View {
-        Group {
-            if #available(iOS 26.0, *) {
-                Circle()
-                    .fill(.clear)
-                    .glassEffect(.regular, in: Circle())
-            } else {
-                Circle().fill(.ultraThinMaterial)
-            }
-        }
-        .frame(width: 84, height: 84)
-        .overlay(Circle().stroke(.white.opacity(0.45), lineWidth: 1))
-        .offset(x: scrubX - 42)
-    }
-
-    /// Tekan lama (0,3 dtk) lalu geser: lensa mengikuti jari,
-    /// gelembung berpindah segmen dengan haptic tiap pindah, tab
-    /// baru dipilih saat jari diangkat. Ketukan biasa tetap jalan
-    /// lewat Button masing-masing (long-press yang gagal tidak
-    /// menelan tap).
-    private var scrubGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.3)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-            .onChanged { value in
-                switch value {
-                case .first(true):
-                    scrubbing = true
-                    scrubTracker.lastTab = nil
-                case .second(true, let drag):
-                    if let drag {
-                        scrubX = min(max(drag.location.x, 0), tabBarWidth)
-                        let next = tab(at: drag.location.x)
-                        if next != nil, next != scrubTracker.lastTab {
-                            MJRHaptics.select()
-                        }
-                        scrubTab = next
-                        scrubTracker.lastTab = next
-                    }
-                default:
-                    break
-                }
-            }
-            .onEnded { value in
-                // v1.2.41: commit dari tracker (nilai segar), BUKAN
-                // dari scrubTab @State — onEnded membaca @State
-                // lewat closure yang menangkap nilai awal gesture,
-                // itulah yang membuat 1.2.39/1.2.40 gagal: highlight
-                // pindah, tab tidak pindah. Nilai drag tetap dipakai
-                // sebagai fallback kalau payload-nya valid.
-                var commit = scrubTracker.lastTab
-                if case .second(true, let drag) = value, let drag, let tab = tab(at: drag.location.x) {
-                    commit = tab
-                }
-                if let commit {
-                    selectedTab = commit
-                }
-                scrubbing = false
-                scrubTab = nil
-                scrubTracker.lastTab = nil
-            }
-    }
-
-    /// Segmen tab di posisi x (koordinat lokal kapsul): empat tombol
-    /// sama lebar di dalam padding horizontal 6pt kapsul.
-    private func tab(at x: CGFloat) -> AppTab? {
-        guard tabBarWidth > 0 else { return nil }
-        let segment = (tabBarWidth - 12) / 4
-        guard segment > 0 else { return nil }
-        let index = min(3, max(0, Int(floor((x - 6) / segment))))
-        return [.downloads, .browser, .ai, .files][index]
-    }
-
-    private func tabBarButton(tab: AppTab, title: LocalizedStringKey, systemImage: String) -> some View {
-        Button {
-            selectedTab = tab
-        } label: {
-            VStack(spacing: 3) {
-                // v1.2.40: samakan tebalnya dengan TabView sistem
-                // (Reguler) — ikon 24pt semibold di semua keadaan,
-                // label 10pt medium/semibold; sebelumnya 20pt tanpa
-                // bobot + label regular, makanya kelihatan tipis.
-                Image(systemName: systemImage)
-                    .font(.system(size: 24, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 10, weight: bubbleTab == tab ? .semibold : .medium))
-            }
-            .foregroundStyle(bubbleTab == tab ? Color.mjrAccent : Color.mjrMuted)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(title))
-        .padding(2)
-        .background {
-            if bubbleTab == tab {
-                Capsule()
-                    .fill(Color.mjrAccent.opacity(0.16))
-                    .matchedGeometryEffect(id: "mjrTabSelectionBubble", in: tabSelectionNamespace)
-            }
-        }
-    }
-
-    /// Tombol Tools terpisah sendiri di kanan kapsul (v1.2.33,
-    /// seperti tombol search di Swifgram): cakram kaca 52pt, ikon
-    /// kunci-inggris; saat Tools aktif ikonnya aksen + cincin aksen
-    /// tipis, karena tidak ada gelembung kapsul di luar bar.
-    private var toolsDiscButton: some View {
-        Button {
-            selectedTab = .tools
-        } label: {
-            // v1.2.40: ikon cakram disamakan tebalnya dengan tab
-            // sistem (24pt semibold), tetap tanpa label.
-            Image(systemName: "wrench.and.screwdriver")
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(selectedTab == .tools ? Color.mjrAccent : Color.mjrMuted)
-                .frame(width: 52, height: 52)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("Tools"))
-        .overlay {
-            if selectedTab == .tools {
-                Circle().stroke(Color.mjrAccent.opacity(0.5), lineWidth: 1.5)
-            }
-        }
-        .mjrGlassDisc()
     }
 
     /// One source for the five root views, shared by the iPhone tab bar
@@ -757,14 +388,10 @@ struct ContentView: View {
                 }
             }
         }
-        // v1.2.34, khusus Bening: kolom Search dipaksa ke laci
-        // navigation bar dan selalu tampil. Penempatan otomatis
-        // iOS 26 menaruh kolom Search di bawah (tepat di zona
-        // kapsul tab bar kustom), sehingga placeholder-nya
-        // kelihatan menembus kaca bening dan tertutup kapsul.
-        // Mode Reguler memakai penempatan otomatis sistem seperti
-        // semula, karena TabView sistem yang mengaturnya.
-        .searchable(text: $store.searchText, placement: store.browserSettings.glassStyle == .clear ? .navigationBarDrawer(displayMode: .always) : .automatic, prompt: "Search downloads")
+        // v1.2.46: penempatan Search otomatis sistem (cabang
+        // tab bar kustom Bening yang dulu memaksa laci navigation
+        // bar sudah dihapus).
+        .searchable(text: $store.searchText, placement: .automatic, prompt: "Search downloads")
         .refreshable { store.checkClipboard() }
         .scrollContentBackground(.hidden)
         .background(Color.mjrBackground)
@@ -860,10 +487,7 @@ struct ContentView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 12)
-                // v1.2.42: dock diangkat setinggi clearance chrome
-                // Bening terukur — di Reguler clearance-nya nol, jadi
-                // padding tetap 8 seperti semula.
-                .padding(.bottom, 8 + bottomChromeClearance)
+                .padding(.bottom, 8)
             }
         }
     }
