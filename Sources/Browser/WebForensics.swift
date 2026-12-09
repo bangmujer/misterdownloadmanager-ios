@@ -5572,16 +5572,26 @@ private struct RecordingStatsView: View {
     /// request identik yang berulang (method + URL, ≥3x).
     private var slowest: [(String, Int)] {
         let reqs = events.filter { $0.kind == .request }
-        return Array(reqs.sorted { $0.durationMs > $1.durationMs }.prefix(10).map {
-            ($0.method.uppercased() + " " + (URL(string: $0.url)?.host ?? "") + (URL(string: $0.url)?.path ?? ""), $0.durationMs)
-        })
+        var rows: [(String, Int)] = []
+        for e in reqs {
+            let u = URL(string: e.url)
+            let key = e.method.uppercased() + " " + (u?.host ?? "") + (u?.path ?? "")
+            rows.append((key, e.durationMs))
+        }
+        rows.sort { $0.1 > $1.1 }
+        return Array(rows.prefix(10))
     }
 
     private var largest: [(String, Int)] {
         let reqs = events.filter { $0.kind == .request }
-        return Array(reqs.map { e in
-            (e.method.uppercased() + " " + (URL(string: e.url)?.host ?? "") + (URL(string: e.url)?.path ?? ""), e.reqBody.utf8.count + e.resBody.utf8.count)
-        }.sorted { $0.1 > $1.1 }.prefix(10))
+        var rows: [(String, Int)] = []
+        for e in reqs {
+            let u = URL(string: e.url)
+            let key = e.method.uppercased() + " " + (u?.host ?? "") + (u?.path ?? "")
+            rows.append((key, e.reqBody.utf8.count + e.resBody.utf8.count))
+        }
+        rows.sort { $0.1 > $1.1 }
+        return Array(rows.prefix(10))
     }
 
     private var repeated: [(String, Int)] {

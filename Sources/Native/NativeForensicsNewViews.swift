@@ -64,7 +64,7 @@ extension NativeForensics {
 
 /// Pohon JSON lipat (R2-6): kedalaman max 6, array max 50 item,
 // string dipotong 200 karakter.
-private struct NativeJSONTreeView: View {
+struct NativeJSONTreeView: View {
     var value: Any
     var label: String
     var depth: Int = 0
@@ -103,7 +103,7 @@ private struct NativeJSONTreeView: View {
 }
 
 /// Sesi rekaman bernama (item 10): arsip per host, hanya di memori.
-private struct NativeForensicSessionsView: View {
+struct NativeForensicSessionsView: View {
     var store: NativeForensicsStore
     var host: String
     @Environment(\.dismiss) private var dismiss
@@ -288,7 +288,7 @@ private struct NativeSessionEventsView: View {
 }
 
 /// Rule rekam-otomatis per host (item 9).
-private struct NativeAutoRecordRulesView: View {
+struct NativeAutoRecordRulesView: View {
     var store: NativeForensicsStore
     @Environment(\.dismiss) private var dismiss
     @State private var newHost = ""
@@ -301,7 +301,7 @@ private struct NativeAutoRecordRulesView: View {
                 Section("Tambah rule") {
                     HStack {
                         TextField("Sub-teks host, mis. youtube.com", text: $newHost)
-                            .autocapitalization(.none).autocorrectionDisabled()
+                            .autocorrectionDisabled()
                         Button("Tambah") {
                             let h = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !h.isEmpty else { return }
@@ -341,7 +341,7 @@ private struct NativeAutoRecordRulesView: View {
 }
 
 /// Log chain-of-custody (R2-11): hanya-baca, append-only.
-private struct NativeCustodyLogView: View {
+struct NativeCustodyLogView: View {
     @Environment(\.dismiss) private var dismiss
     private var entries: [String] { ForensicCustodyLog.entries() }
 
@@ -369,7 +369,7 @@ private struct NativeCustodyLogView: View {
 }
 
 /// Bandingkan dua event (R2-5).
-private struct NativeCompareEventsView: View {
+struct NativeCompareEventsView: View {
     var events: [ForensicEvent]
     var host: String
     @Environment(\.dismiss) private var dismiss
@@ -480,7 +480,7 @@ private struct NativeCompareEventsView: View {
 }
 
 /// Ringkasan AI (R2-10): HANYA agregat teredaksi yang dikirim ke AI.
-private struct NativeForensicAISummaryView: View {
+struct NativeForensicAISummaryView: View {
     var host: String
     var events: [ForensicEvent]
     @Environment(\.dismiss) private var dismiss

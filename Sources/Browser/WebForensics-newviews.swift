@@ -1,3 +1,6 @@
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - v1.2.52: ringkasan agregat teredaksi + view fitur forensik baru
 
@@ -62,7 +65,7 @@ extension WebForensics {
 
 /// Pohon JSON lipat (R2-6): kedalaman max 6, array max 50 item,
 // string dipotong 200 karakter. Di samping teks mentah di detail.
-private struct JSONTreeView: View {
+struct JSONTreeView: View {
     var value: Any
     var label: String
     var depth: Int = 0
@@ -102,7 +105,7 @@ private struct JSONTreeView: View {
 
 /// Sesi rekaman bernama (item 10): arsip per host, hanya di memori.
 /// Buka = lihat event sesi itu; impor = hanya-baca, replay dimatikan.
-private struct ForensicSessionsView: View {
+struct ForensicSessionsView: View {
     @ObservedObject var session: BrowserSession
     var host: String
     @Environment(\.dismiss) private var dismiss
@@ -266,7 +269,7 @@ private struct SessionEventsView: View {
 
 /// Rule rekam-otomatis per host (item 9): navigasi ke host yang cocok
 /// memulai rekaman sendiri dengan pengaturan yang sedang aktif.
-private struct AutoRecordRulesView: View {
+struct AutoRecordRulesView: View {
     @ObservedObject var session: BrowserSession
     @Environment(\.dismiss) private var dismiss
     @State private var newHost = ""
@@ -321,7 +324,7 @@ private struct AutoRecordRulesView: View {
 /// Log chain-of-custody (R2-11): hanya-baca, append-only, di
 /// Application Support (di luar folder berbagi). Tamper-evident,
 /// bukan tamper-proof: file-nya masih bisa dihapus dari luar app.
-private struct CustodyLogView: View {
+struct CustodyLogView: View {
     @Environment(\.dismiss) private var dismiss
     private var entries: [String] { ForensicCustodyLog.entries() }
 
@@ -350,7 +353,7 @@ private struct CustodyLogView: View {
 
 /// Bandingkan dua event (R2-5): header diff (nilai disamarkan) +
 /// perbedaan baris body sederhana + ringkasan hash body.
-private struct CompareEventsView: View {
+struct CompareEventsView: View {
     var events: [ForensicEvent]
     var host: String
     @Environment(\.dismiss) private var dismiss
@@ -462,7 +465,7 @@ private struct CompareEventsView: View {
 
 /// Ringkasan AI (R2-10): HANYA agregat teredaksi yang dikirim ke AI —
 /// tidak pernah header/body/token/cookie mentah. Disclaimer di sheet.
-private struct ForensicAISummaryView: View {
+struct ForensicAISummaryView: View {
     var session: BrowserSession
     var host: String
     var events: [ForensicEvent]

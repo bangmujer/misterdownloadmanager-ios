@@ -1,3 +1,7 @@
+## [1.2.53] - 2026-12-10
+
+- Perbaikan build v1.2.52 (gagal compile di Catalyst Intel + Native arm64, exit 65): file view forensik baru tidak punya `import` sama sekali di target iOS/Catalyst sehingga semua simbol SwiftUI tidak dikenal, dan semua struct view barunya `private` sehingga file lain tidak bisa melihatnya — sekarang `import Foundation/SwiftUI/UniformTypeIdentifiers` + struct view-nya internal di kedua file baru. Di Native, modifier `.autocapitalization` (khusus iOS) dihapus dari satu TextField, tinggal `.autocorrectionDisabled()`. Dua komputasi statistik (`slowest`/`largest`) ditulis ulang dengan loop eksplisit supaya compiler tidak kehabisan waktu. Tidak ada perubahan perilaku dari v1.2.52.
+
 ## [1.2.52] - 2026-12-10
 
 - Panel panjang YouTube (Mix/playlist): akar masalah dari probe perangkat terkonfirmasi — daftar virtual YouTube tidak pernah punya overflow saat kotaknya pendek, jadi gerbang overflow tidak pernah meloloskan panel ke `spanPanelBoxTop`, sementara jalur sheet (`liftSheet`) menahan panel di `bottom: 158px`. Sekarang benih panel YouTube masuk tanpa gerbang overflow (konten mengisi kotak = bukti virtualisasi), dipertahankan selama direntangkan, dan `liftSheet` tidak lagi menulis ulang kotak yang sudah di-span.
