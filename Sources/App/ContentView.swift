@@ -312,10 +312,14 @@ struct ContentView: View {
             selectedTab = tab
         } label: {
             VStack(spacing: 3) {
+                // v1.2.40: samakan tebalnya dengan TabView sistem
+                // (Reguler) — ikon 24pt semibold di semua keadaan,
+                // label 10pt medium/semibold; sebelumnya 20pt tanpa
+                // bobot + label regular, makanya kelihatan tipis.
                 Image(systemName: systemImage)
-                    .font(.system(size: 20))
+                    .font(.system(size: 24, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 10, weight: bubbleTab == tab ? .semibold : .regular))
+                    .font(.system(size: 10, weight: bubbleTab == tab ? .semibold : .medium))
             }
             .foregroundStyle(bubbleTab == tab ? Color.mjrAccent : Color.mjrMuted)
             .frame(maxWidth: .infinity)
@@ -342,8 +346,10 @@ struct ContentView: View {
         Button {
             selectedTab = .tools
         } label: {
+            // v1.2.40: ikon cakram disamakan tebalnya dengan tab
+            // sistem (24pt semibold), tetap tanpa label.
             Image(systemName: "wrench.and.screwdriver")
-                .font(.system(size: 20, weight: selectedTab == .tools ? .semibold : .regular))
+                .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(selectedTab == .tools ? Color.mjrAccent : Color.mjrMuted)
                 .frame(width: 52, height: 52)
                 .contentShape(Circle())

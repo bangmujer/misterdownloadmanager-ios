@@ -1,3 +1,7 @@
+## [1.2.40] - 2026-12-09
+
+- Tab bar Bening disamakan tebalnya dengan TabView sistem (Reguler): ikon tab 20pt tanpa bobot menjadi 24pt semibold, label yang tidak dipilih dari regular menjadi medium, ikon cakram Tools juga 24pt semibold. Nama ikon dan labelnya memang sudah sama sejak v1.2.33; yang beda hanya cara gambarnya. Tools tetap cakram tanpa label. Reguler tidak berubah.
+
 ## [1.2.39] - 2026-12-09
 
 - Perbaikan scrub tab bar di mode Bening: lensa dan highlight-nya sudah mengikuti jari, tapi tab tidak pernah pindah saat jari diangkat — handler lepasnya membaca lokasi dari nilai drag sequence yang berakhir, yang tidak membawa lokasi terakhir. Sekarang tab yang di-commit adalah segmen terakhir yang disorot selama geser (nilai drag tetap dipakai sebagai fallback). Pil kecil host di Bening diturunkan 6pt lagi (total 12pt). Reguler tidak berubah.
