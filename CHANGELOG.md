@@ -1,3 +1,7 @@
+## [1.2.37] - 2026-12-09
+
+- Penurunan khusus mode Bening, lanjutan v1.2.34: navbar bawah (tab bar kustom + tombol Tools) dan chrome browser (pil besar, pil kecil, tombol back, tombol titik tiga) diturunkan 6pt lagi — total 12pt dari v1.2.33 — supaya lebih mepet ke tepi bawah layar. Reguler tidak berubah; tinggi inset tidak berubah, jadi clearance konten dan lift menyesuaikan sendiri.
+
 ## [1.2.36] - 2026-12-09
 
 - Perbaikan akar scroll halaman yang membeku (semua situs, kedua mode): `fixDrawerTop` di lift script mengira wadah konten halaman biasa sebagai panel drawer dan menggesernya dengan margin-top sebesar jarak scroll — dokumen tumbuh secepat scroll (`scrollHeight - scrollY` konstan di log perangkat), jadi konten di layar kelihatan beku. Sekarang koreksi margin-top hanya berlaku untuk panel yang posisinya tidak ikut scroll dokumen (dirinya atau ancestor-nya `position:fixed`, seperti dialog GitHub v1.2.27); wadah konten alur normal tidak pernah digeser, dan panel yang sudah telanjur digeser dipulihkan dalam dua pass. Guard v1.2.35 (badai ukur-dorong) tetap dipertahankan — badai itu nyata, tapi bukan mekanisme beku ini.

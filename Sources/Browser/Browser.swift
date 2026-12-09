@@ -7884,11 +7884,12 @@ struct BrowserView: View {
         // Lift the chrome above the tab bar by the real bottom
         // safe-area inset, so the searchbar stays above the tab bar
         // while the page still paints to the physical bottom edge.
-        // v1.2.34, khusus Bening: celah 6pt dihapus (chrome turun
-        // 6pt) mengikuti tab bar kustom yang diturunkan 6pt di
-        // ContentView; bingkai terukur (NavBarFrameKey) ikut
-        // bergeser, jadi clearance lift script menyesuaikan sendiri.
-        .padding(.bottom, bottomSafeInset + (glassStyle == .clear ? 0 : 6))
+        // v1.2.34 + v1.2.37, khusus Bening: celah dihapus dan
+        // chrome turun total 12pt mengikuti tab bar kustom yang
+        // diturunkan 12pt di ContentView; bingkai terukur
+        // (NavBarFrameKey) ikut bergeser, jadi clearance lift
+        // script menyesuaikan sendiri.
+        .padding(.bottom, bottomSafeInset + (glassStyle == .clear ? -6 : 6))
         .animation(.spring(response: 0.5, dampingFraction: 0.9, blendDuration: 0), value: session.chromeCollapsed)
         }
     }

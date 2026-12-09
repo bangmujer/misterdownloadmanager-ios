@@ -120,11 +120,11 @@ struct ContentView: View {
                             customTabBar
                             toolsDiscButton
                         }
-                        // v1.2.34, khusus Bening: bar diturunkan 6pt
-                        // (offset visual saja; tinggi inset tidak
-                        // berubah, jadi clearance konten di atasnya
-                        // tetap seperti semula).
-                        .offset(y: 6)
+                        // v1.2.34 + v1.2.37, khusus Bening: bar
+                        // diturunkan total 12pt (offset visual saja;
+                        // tinggi inset tidak berubah, jadi clearance
+                        // konten di atasnya tetap seperti semula).
+                        .offset(y: 12)
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 2)
