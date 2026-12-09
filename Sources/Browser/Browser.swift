@@ -1316,7 +1316,14 @@ final class BrowserSession: ObservableObject {
     // the browser view's GeometryReader: real bottom safe-area inset
     // + navbar lift + navbar height.
     var bottomScrollInset: CGFloat = 120 {
-        didSet { applyScrollInsets() }
+        // v1.2.35: didSet jalan walau nilai yang di-assign sama
+        // persis — tanpa guard ini, tiap frame animasi chrome
+        // (ChromeStackHeightKey berubah per frame saat chromeCollapsed
+        // flip karena scroll) memicu applyScrollInsets() +
+        // evaluateJavaScript ke semua tab di tengah scroll, dan scroll
+        // halaman tersendat sampai seperti beku. Hanya teruskan
+        // kalau nilainya benar-benar berubah.
+        didSet { if bottomScrollInset != oldValue { applyScrollInsets() } }
     }
     /// Chrome height actually pushed to the bottom-bar lift script: the
     /// real overlap between the web viewport and the floating navbar,
@@ -1807,7 +1814,16 @@ final class BrowserSession: ObservableObject {
     /// address pill. Re-applied on every finished navigation (didFinish)
     /// and whenever the inset changes (applyScrollInsets), since a new
     /// document starts with no lift value.
-    func pushBottomBarLift(to webView: WKWebView) {
+    /// Nilai lift terakhir yang didorong ke tiap webView (v1.2.35):
+    /// dorongan yang sama persis tidak boleh dievaluasi ulang —
+    /// applyScrollInsets dan refreshChromeOverlap bisa terpanggil
+    /// tiap frame animasi chrome, dan tiap evaluateJavaScript yang
+    /// berulang membebani proses web tepat saat halaman di-scroll.
+    /// Kunci ObjectIdentifier webView; entri mengikuti umur tab
+    /// (webView per tab dipertahankan session selama tab hidup).
+    private var lastLiftPush: [ObjectIdentifier: (pill: CGFloat, lift: CGFloat)] = [:]
+
+    func pushBottomBarLift(to webView: WKWebView, force: Bool = false) {
         // Plant the value as a plain var FIRST: if the lift script is
         // not installed yet, the guarded setter call below is a
         // no-op and the value would otherwise be lost — the script
@@ -1815,6 +1831,19 @@ final class BrowserSession: ObservableObject {
         // it makes any later install pick the measured height up
         // instead of defaulting to 0 and lifting nothing (YouTube
         // report 2 Dec 2026: navbar left behind the pill on 1.0.50).
+        // v1.2.35: jangan dorong ulang nilai yang sama (<=0,5pt dari
+        // dorongan terakhir ke webView ini) — pemanggil fungsi ini
+        // (applyScrollInsets, refreshChromeOverlap) bisa jalan tiap
+        // frame animasi chrome, dan evaluateJavaScript berulang
+        // membebani proses web saat halaman sedang di-scroll.
+        // force dipakai dorongan kedua installBottomBarLift, supaya
+        // setter __mjrSetChromeBottom tetap terpanggil sesudah script
+        // terpasang seperti semula.
+        if !force {
+            let key = ObjectIdentifier(webView)
+            if let last = lastLiftPush[key], abs(last.pill - pillTopPx) <= 0.5, abs(last.lift - chromeLiftPx) <= 0.5 { return }
+            lastLiftPush[key] = (pillTopPx, chromeLiftPx)
+        }
         webView.evaluateJavaScript("window.__mjrPillTop = \(pillTopPx); window.__mjrChromeBottom = \(chromeLiftPx); window.__mjrSetChromeBottom && window.__mjrSetChromeBottom(\(chromeLiftPx));", completionHandler: nil)
     }
 
@@ -1827,7 +1856,7 @@ final class BrowserSession: ObservableObject {
     func installBottomBarLift(to webView: WKWebView) {
         pushBottomBarLift(to: webView)
         webView.evaluateJavaScript(BrowserSession.bottomBarLiftScript, completionHandler: nil)
-        pushBottomBarLift(to: webView)
+        pushBottomBarLift(to: webView, force: true)
     }
 
     /// Injects the pinch-zoom viewport fix into a live document (the
@@ -8405,7 +8434,15 @@ struct BrowserView: View {
             return
         }
         let chrome = chromeStackHeight > 0 ? 6 + chromeStackHeight + 8 : 66
-        session.bottomScrollInset = bottomSafeInset + chrome
+        let next = bottomSafeInset + chrome
+        // v1.2.35: jangan assign kalau cuma jitter <=0,5pt — assign
+        // memicu didSet → applyScrollInsets + dorongan JS ke semua
+        // tab; selama animasi flip chrome (scroll), nilai ini
+        // berubah tiap frame dan badainya terjadi tepat saat pengguna
+        // sedang menggeser halaman. Guard yang sama sudah ada di
+        // refreshChromeOverlap; di sini belum ada.
+        guard abs(next - session.bottomScrollInset) > 0.5 else { return }
+        session.bottomScrollInset = next
     }
 
     /// Real chrome overlap: how far the web viewport's bottom edge extends
