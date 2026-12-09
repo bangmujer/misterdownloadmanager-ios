@@ -8292,12 +8292,12 @@ struct BrowserView: View {
             if session.chromeCollapsed {
                 Spacer()
                 collapsedHostPill
-                    // v1.2.38, khusus Bening: pil kecil host
-                    // diturunkan 6pt lagi supaya tidak mepet ke
-                    // kartu di atasnya (offset visual pada pilnya
+                    // v1.2.38 + v1.2.39, khusus Bening: pil kecil
+                    // host diturunkan total 12pt supaya tidak mepet
+                    // ke kartu di atasnya (offset visual pada pilnya
                     // saja; pil besar, tombol back, dan titik tiga
                     // tidak ikut berubah).
-                    .offset(y: glassStyle == .clear ? 6 : 0)
+                    .offset(y: glassStyle == .clear ? 12 : 0)
                 Spacer()
             } else {
             Button { session.goBack() } label: {

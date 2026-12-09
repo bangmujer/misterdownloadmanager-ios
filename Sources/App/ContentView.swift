@@ -276,8 +276,21 @@ struct ContentView: View {
                 }
             }
             .onEnded { value in
+                // v1.2.39: commit dari scrubTab terakhir, BUKAN dari
+                // nilai drag di onEnded — saat sequence berakhir,
+                // payload drag-nya tidak membawa lokasi terakhir
+                // yang bisa dipakai (bukti frame video: highlight
+                // mengikuti jari sampai segmen Browser, tapi tab
+                // tidak pernah pindah saat jari diangkat). scrubTab
+                // sudah memegang segmen terakhir dari onChanged.
+                // Nilai drag tetap dipakai sebagai fallback kalau
+                // payload-nya valid.
+                var commit = scrubTab
                 if case .second(true, let drag) = value, let drag, let tab = tab(at: drag.location.x) {
-                    selectedTab = tab
+                    commit = tab
+                }
+                if let commit {
+                    selectedTab = commit
                 }
                 scrubbing = false
                 scrubTab = nil

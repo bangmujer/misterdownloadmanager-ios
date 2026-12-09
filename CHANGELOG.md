@@ -1,3 +1,7 @@
+## [1.2.39] - 2026-12-09
+
+- Perbaikan scrub tab bar di mode Bening: lensa dan highlight-nya sudah mengikuti jari, tapi tab tidak pernah pindah saat jari diangkat — handler lepasnya membaca lokasi dari nilai drag sequence yang berakhir, yang tidak membawa lokasi terakhir. Sekarang tab yang di-commit adalah segmen terakhir yang disorot selama geser (nilai drag tetap dipakai sebagai fallback). Pil kecil host di Bening diturunkan 6pt lagi (total 12pt). Reguler tidak berubah.
+
 ## [1.2.38] - 2026-12-09
 
 - Khusus mode Bening: pil kecil host (keadaan chrome menciut) diturunkan 6pt lagi supaya tidak mepet ke kartu di atasnya. Hanya pil kecilnya yang bergerak — pil besar, tombol back, dan tombol titik tiga tidak berubah; Reguler tidak berubah.
