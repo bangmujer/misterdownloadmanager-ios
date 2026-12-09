@@ -7372,6 +7372,7 @@ struct BrowserView: View {
     @State private var addressDraft = ""
     @State private var isEditingAddress = false
     @State private var chromeStackHeight: CGFloat = 0
+    @State private var collapsedChromeHeight: CGFloat = 0
     @State private var bottomSafeInset: CGFloat = 0
     @State private var webViewFrame: CGRect = .zero
     @State private var navBarFrame: CGRect = .zero
@@ -8244,6 +8245,10 @@ struct BrowserView: View {
                 StartPageView(session: session, onOpenShield: { showingAdBlock = true })
             }
         }
+        // v1.2.58: cadangkan ruang tetap setinggi pil kecil di bawah
+        // halaman (model Safari) — web view berakhir di atas zona pil,
+        // jadi bar bawah web tidak lagi duduk di bawah pil kecil.
+        .padding(.bottom, reservedBottomSpace)
         // Tap the page (web page or start page) hides the keyboard:
         // scoped to the page layer only, never the chrome below —
         // a blanket gesture would also fire on taps in the address
@@ -8576,7 +8581,7 @@ struct BrowserView: View {
             showingAutofillPicker = false
         }
         .onChange(of: geo.safeAreaInsets.bottom) { bottomSafeInset = $0; refreshBottomInset() }
-        .onPreferenceChange(ChromeStackHeightKey.self) { chromeStackHeight = $0; refreshBottomInset() }
+        .onPreferenceChange(ChromeStackHeightKey.self) { chromeStackHeight = $0; if session.chromeCollapsed, abs($0 - collapsedChromeHeight) > 0.5 { collapsedChromeHeight = $0 }; refreshBottomInset() }
         .onPreferenceChange(WebViewFrameKey.self) { webViewFrame = $0; refreshChromeOverlap() }
         .onPreferenceChange(NavBarFrameKey.self) { navBarFrame = $0; refreshChromeOverlap() }
         .onDisappear { session.saveTabs() }
@@ -8988,6 +8993,19 @@ struct BrowserView: View {
     /// padding and a small gap. Until the navbar is measured, fall
     /// back to the old magic number so the first frames are sane.
     /// Assigning bottomScrollInset re-pushes the lift via its didSet.
+    // v1.2.58 (hybrid "pil seolah tab bar"): ruang TETAP yang
+    // dicadangkan di bawah halaman setinggi footprint pil kecil
+    // (tinggi pil saat menciut + margin bawah 6pt). Web view berakhir
+    // di atas zona ini di SEMUA kondisi chrome, jadi bottom:0 bar web
+    // otomatis jatuh di atas pil kecil tanpa reflow saat pil
+    // menciut/mengembang. Saat pil besar, chrome menimpa halaman di
+    // atas zona ini dan lift script yang bekerja (sudah terbukti).
+    // Tinggi pil diambil dari pengukuran bingkai saat menciut;
+    // fallback 44pt sebelum pengukuran pertama.
+    private var reservedBottomSpace: CGFloat {
+        (collapsedChromeHeight > 0 ? collapsedChromeHeight : 44) + 6
+    }
+
     private func refreshBottomInset() {
         // macOS (v1.1.18): no bottom chrome — the page paints to the
         // window's bottom edge like Safari; no scroll inset needed.

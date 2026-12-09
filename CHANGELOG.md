@@ -1,3 +1,7 @@
+## [1.2.58] - 2026-12-10
+
+- Ruang tetap untuk pil kecil (hybrid "pil seolah tab bar", pilihan perangkat 03:08 WIT setelah video Safari): halaman (web view + start page) dicadangkan ruang tetap setinggi footprint pil kecil di bawahnya, jadi web view berakhir di atas zona pil di semua kondisi chrome dan bar bawah web otomatis jatuh di atas pil kecil tanpa reflow saat pil menciut/mengembang. Saat pil besar, chrome menimpa halaman di atas zona itu dan lift script yang bekerja seperti sebelumnya. Tinggi pil diambil dari pengukuran bingkai saat menciut (fallback 44pt). Mencakup v1.2.57 (pil kecil turun ke 6pt) dan perbaikan JS v1.2.56, yang run-nya di-cancel sebelum rilis dan tidak pernah terinstal.
+
 ## [1.2.57] - 2026-12-10
 
 - Pil kecil diturunkan eksplisit saat tab bar sistem disembunyikan (permintaan perangkat + screenshot 03:01 WIT: pil menimpa tengah tab bar YouTube). Asumsi v1.2.46 bahwa safe area mengecil dan pil turun sendiri terbukti salah di perangkat (log probe: pil tetap ~34pt di atas tepi bawah). Sekarang, saat opsi auto-hide tab bar nyala dan tab bar sedang sembunyi, padding bawah chrome jadi 6pt dari tepi bawah fisik (turun ~34pt); saat tab bar muncul, padding kembali penuh. Bingkai terukur mengikuti posisi baru, jadi clearance lift script menyesuaikan sendiri. Mencakup perbaikan v1.2.56 (run-nya di-cancel sebelum rilis; tidak pernah terinstal).
