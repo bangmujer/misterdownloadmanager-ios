@@ -1,3 +1,7 @@
+## [1.2.38] - 2026-12-09
+
+- Khusus mode Bening: pil kecil host (keadaan chrome menciut) diturunkan 6pt lagi supaya tidak mepet ke kartu di atasnya. Hanya pil kecilnya yang bergerak — pil besar, tombol back, dan tombol titik tiga tidak berubah; Reguler tidak berubah.
+
 ## [1.2.37] - 2026-12-09
 
 - Penurunan khusus mode Bening, lanjutan v1.2.34: navbar bawah (tab bar kustom + tombol Tools) dan chrome browser (pil besar, pil kecil, tombol back, tombol titik tiga) diturunkan 6pt lagi — total 12pt dari v1.2.33 — supaya lebih mepet ke tepi bawah layar. Reguler tidak berubah; tinggi inset tidak berubah, jadi clearance konten dan lift menyesuaikan sendiri.
