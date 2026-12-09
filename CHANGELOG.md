@@ -1,3 +1,7 @@
+## [1.2.60] - 2026-12-10
+
+- Lift bar bawah dipin dari pengukuran alami (perbaikan laporan perangkat 03:54/03:57 WIT: bar YouTube melayang terlalu tinggi di tengah layar dan ikut naik sampai hilang saat scroll). Penyebab: rumus lama mengasumsikan tepi bawah isi bar selalu di bawah viewport, padahal pivot YouTube itu top-anchored (tulisan bottom diabaikan) dan digeser halaman lewat properti translate — jadi lift dihitung berlebih, penahan scroll membekukan nilai basi, dan bar tidak pernah benar-benar terpin. Sekarang eff dihitung dari tepi bawah isi alami sesudah reset + netralisasi translate ke target 24px di atas pil (pas di atas pil kecil saat navbar sistem hilang, pas di atas pil besar saat normal), penahan hanya bila posisi alami stabil, geseran translate halaman dinetralkan selama bar diangkat, dan pin diverifikasi tiap pass (bottom, lalu transform, lalu top:auto bila perlu). Berlaku umum ke semua web, bukan patch per situs.
+
 ## [1.2.59] - 2026-12-10
 
 - Latar zona ruang tetap: material toolbar sistem (`.bar`, seperti Safari) — bukan putih polos dan bukan transparan kosong. Zona setinggi pil kecil di bawah halaman itu selalu punya latar toolbar yang menyesuaikan terang/gelap; pil melayang di atasnya. Tinggi strip sama dengan reservasi (konstan), tidak menerima sentuhan.

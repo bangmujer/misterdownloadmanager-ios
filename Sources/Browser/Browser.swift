@@ -2829,6 +2829,9 @@ final class BrowserSession: ObservableObject {
   window.__mjrLiftInstalled = true;
   var ORIG_BOTTOM = 'data-mjr-orig-bottom';
   var ORIG_TRANSFORM = 'data-mjr-orig-transform';
+  var ORIG_TRANSLATE = 'data-mjr-orig-translate';
+  var ORIG_TOP = 'data-mjr-orig-top';
+  var NAT_CB = 'data-mjr-nat-cb';
   var LIFT_PX = 'data-mjr-lift-px';
   var DEAD_PX = 'data-mjr-dead-px';
   var LIFT_KIND_DIALOG = 'data-mjr-lift-dialog';
@@ -3936,6 +3939,8 @@ final class BrowserSession: ObservableObject {
   function restore(el) {
     el.style.bottom = el.getAttribute(ORIG_BOTTOM) || '';
     el.style.transform = el.getAttribute(ORIG_TRANSFORM) || '';
+    if (el.hasAttribute(ORIG_TOP)) el.style.top = el.getAttribute(ORIG_TOP) || '';
+    if (el.hasAttribute(ORIG_TRANSLATE)) el.style.setProperty('translate', el.getAttribute(ORIG_TRANSLATE) || '');
     el.removeAttribute(LIFT_PX);
     el.removeAttribute(LIFT_BOTTOM);
     el.removeAttribute(LIFT_KIND_DIALOG);
@@ -3944,6 +3949,9 @@ final class BrowserSession: ObservableObject {
     el.removeAttribute(RELEASE_VOTES);
     el.removeAttribute(ORIG_BOTTOM);
     el.removeAttribute(ORIG_TRANSFORM);
+    el.removeAttribute(ORIG_TRANSLATE);
+    el.removeAttribute(ORIG_TOP);
+    el.removeAttribute(NAT_CB);
     el.removeAttribute('data-mjr-bg-cleared');
     el.removeAttribute(COVERED);
     el.removeAttribute(APPLIED_TRANSFORM_ATTR);
@@ -4064,79 +4072,98 @@ final class BrowserSession: ObservableObject {
     }
     return Math.max(0, px + 38 - dead);
   }
+  // v1.2.60: pin dari PENGUKURAN ALAMI. liftEff lama mengasumsikan
+  // tepi bawah isi bar = bawah viewport, sehingga bar yang naturalnya
+  // sudah tinggi (top-anchored seperti pivot YouTube, atau kegeser
+  // halaman ke atas) diangkat berlebih dan melayang di tengah layar
+  // (video 03:54 WIT), dan penahan scroll membekukan nilai basi
+  // selama slide halaman. Di sini eff dihitung dari tepi bawah ISI
+  // ALAMI (sesudah reset ke original + netralisasi geseran
+  // `translate` halaman) ke target 24px di atas pil — bar yang sudah
+  // pas tidak diangkat (eff=0), bar yang kegeser ke bawah
+  // terkompensasi otomatis karena cb-nya memang di bawah. Penahan
+  // hanya bila posisi alami STABIL. Pin diverifikasi: bottom ditulis
+  // lalu diukur; kalau tidak bergerak (top-anchored) angkat via
+  // transform; kalau masih tidak bergerak pecahkan over-constraint
+  // (top:auto) supaya bottom menjadi efektif.
   function lift(el, px, z) {
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
-    // Reset to the natural position FIRST: the dead-tail measurement
-    // below must read the un-lifted rect, and the kept loop's reset
-    // does not cover every path that reaches this function.
-    var dead = 0;
+    if (!el.hasAttribute(ORIG_TRANSLATE)) el.setAttribute(ORIG_TRANSLATE, el.style.getPropertyValue('translate') || '');
+    if (!el.hasAttribute(ORIG_TOP)) el.setAttribute(ORIG_TOP, el.style.top || '');
+    var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
+    var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
+    var origTranslate = el.getAttribute(ORIG_TRANSLATE) || '';
+    var origTop = el.getAttribute(ORIG_TOP) || '';
+    // Reset ke posisi alami DULU, lalu netralkan geseran halaman:
+    // semua pengukuran di bawah harus membaca rect alami tanpa slide,
+    // bukan rect yang sudah terangkat atau kegeser pass lalu.
+    el.style.bottom = origBottom;
+    el.style.transform = origTransform;
+    el.style.setProperty('translate', origTranslate);
+    el.style.top = origTop;
+    el.setAttribute(APPLIED_TRANSFORM_ATTR, origTransform);
+    el.style.setProperty('translate', 'none');
+    vcbMemo.delete(el);
     var r0 = cssRect(el, z);
     var cb = visibleContentBottom(el, z);
-    if (cb > -Infinity) dead = Math.max(0, r0.bottom - cb);
-    // The dead tail is subtracted in full: it is transparent
-    // safe-area padding, so it may slide under the pill. Capping the
-    // subtraction at 8px (v1.0.43) lifted the whole bar by px and
-    // floated the icons 128px up (probe 22:29 WIT: bot=128px).
-    // The visible content ends 24px above the pill top (see liftEff),
-    // so labels clear the pill with room to spare even when px reads low.
-    var eff = liftEff(px, dead, z);
-    // v1.2.56: bar yang digeser halaman ke bawah (hide-on-scroll
-    // YouTube: kotak menggantung ratusan px di bawah viewport, log
-    // TABDBG-YT v1.5) harus tetap terangkat di atas pil — eff
-    // ditambah gantungan alaminya, supaya tepi bawah ISI berakhir
-    // 24px di atas pil juga saat bar sedang kegeser. Bar diam
-    // (hang<=0) tidak berubah; rumusnya berlaku di kedua mode
-    // liftEff (pillTop ditanam maupun fallback chromeBottom).
-    var hang = Math.max(0, r0.bottom - window.innerHeight);
-    eff += hang;
+    var vh = window.innerHeight;
+    var target;
+    if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) target = (window.__mjrPillTop / z) - 24;
+    else target = vh - px - 38;
+    var eff = 0;
+    if (cb > -Infinity) eff = Math.max(0, cb - target);
+    // Hold: tahan hanya bila posisi alami stabil (bar tidak sedang
+    // kegeser halaman) dan eff baru dekat dengan eff lama. Kalau
+    // posisi alami bergerak, pakai nilai segar tiap pass supaya lift
+    // tidak membeku di nilai basi selama slide.
     var prevPx = el.getAttribute(LIFT_PX);
-    // Hold the lift steady while scrolling: the native chrome height
-    // jitters a few px between layout passes as the page scrolls,
-    // and re-lifting to each jittered value drags the bar along with
-    // the scroll (probe 23:02: bot=40.67, ~12px under the settled
-    // 53). While scroll events are still arriving, keep the applied
-    // lift unless the new value moved a lot — a real layout change
-    // (banner, rotation). At rest the settled value is adopted, so
-    // the hold never freezes a wrong height.
-    // hang>0 = bar sedang kegeser halaman: pakai nilai segar tiap
-    // pass, jangan ditahan — penahan hanya untuk jitter kecil bar diam.
-    if (hang <= 0 && prevPx !== null && (Date.now() - lastScrollAt) < 500) {
+    var prevNat = el.getAttribute(NAT_CB);
+    if (prevPx !== null && prevNat !== null && prevNat !== '' && (Date.now() - lastScrollAt) < 500) {
       var prevEff = parseFloat(prevPx);
-      if (Math.abs(eff - prevEff) <= 16) eff = prevEff;
+      if (Math.abs(cb - parseFloat(prevNat)) <= 16 && Math.abs(eff - prevEff) <= 16) eff = prevEff;
     }
+    el.setAttribute(NAT_CB, cb > -Infinity ? String(cb) : '');
     // Re-assert on every pass: pages rewrite a bar's inline styles
     // between passes (SPA re-renders, hide-on-scroll transforms),
     // and returning early would leave the page's rewrite in place.
-    // Writes below are guarded by exact-value comparison (and by
-    // the stored applied-transform string) so a steady state emits
-    // no new style mutations; mo.takeRecords() at the end of
-    // apply() discards the ones this pass still makes.
     clearBarBackground(el, z);
     stylePivotItems(el);
     el.setAttribute(LIFT_PX, String(eff));
-    var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
-    var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
-    // The moved check must be measured from the NATURAL position:
-    // measuring it while the bar is already lifted reads no movement,
-    // applies the translateY fallback ON TOP of bottom, and lifts
-    // the bar twice (the v10 regression — bar floating high with a
-    // dead glass slab under the icons). So reset to the saved
-    // originals first, then measure.
     if (eff > 0) {
-      el.style.bottom = origBottom;
-      el.style.transform = origTransform;
-      el.setAttribute(APPLIED_TRANSFORM_ATTR, origTransform);
+      // Geseran halaman tetap netral selama bar diangkat: konsepnya
+      // bar SELALU kelihatan pas di atas pil di kedua kondisi pil,
+      // bukan ikut animasi hide-on-scroll halaman.
       var before = el.getBoundingClientRect().bottom;
       el.style.bottom = eff + 'px';
       var moved = (before - el.getBoundingClientRect().bottom) > 3;
       el.setAttribute('data-mjr-moved', moved ? '1' : '0');
-      var nextTransform = buildLiftedTransform(origTransform, eff, moved, z);
-      applyTransformIfChanged(el, nextTransform);
+      if (!moved) {
+        // bottom diabaikan (bar top-anchored): angkat via transform.
+        var nextTransform = buildLiftedTransform(origTransform, eff, false, z);
+        applyTransformIfChanged(el, nextTransform);
+        var moved2 = (before - el.getBoundingClientRect().bottom) > 3;
+        if (!moved2) {
+          // Masih tidak bergerak: pecahkan over-constraint
+          // (top+bottom+height) supaya bottom menjadi efektif.
+          el.style.top = 'auto';
+          applyTransformIfChanged(el, origTransform);
+          moved = (before - el.getBoundingClientRect().bottom) > 3;
+          el.setAttribute('data-mjr-moved', moved ? '1' : '0');
+          if (!moved) {
+            // Tidak bisa digerakkan lewat kanal mana pun: pakai
+            // fallback transform supaya minimal tidak lebih buruk.
+            var fb = buildLiftedTransform(origTransform, eff, false, z);
+            applyTransformIfChanged(el, fb);
+          }
+        }
+      }
     } else {
       el.setAttribute('data-mjr-moved', '0');
       if (el.style.bottom !== origBottom) el.style.bottom = origBottom;
+      el.style.top = origTop;
       applyTransformIfChanged(el, origTransform);
+      el.style.setProperty('translate', origTranslate);
     }
     el.setAttribute(LIFT_BOTTOM, String(cssRect(el, z).bottom));
     return eff;
@@ -4305,14 +4332,23 @@ final class BrowserSession: ObservableObject {
     return false;
   }
   function liftSpotCovered(el, px, z) {
+    // Ukur tempat pendaratan PINNED: netralkan geseran `translate`
+    // halaman sementara (tanpa paint, dalam satu task JS) supaya
+    // yang diuji adalah posisi pin lift(), bukan posisi kegeser.
+    var savedTr = el.style.getPropertyValue('translate');
+    el.style.setProperty('translate', 'none');
+    vcbMemo.delete(el);
     var raw = el.getBoundingClientRect();
     var r0 = { top: raw.top / z, bottom: raw.bottom / z, left: raw.left / z, right: raw.right / z, height: raw.height / z, width: raw.width / z };
     var cb = visibleContentBottom(el, z);
-    var dead = cb > -Infinity ? Math.max(0, r0.bottom - cb) : 0;
-    // v1.2.56: titik terangkat bar yang kegeser dihitung dengan eff
-    // terkompensasi gantungan yang sama seperti lift(), supaya
-    // pemeriksaan tertutup menguji tempat pendaratan yang benar.
-    var eff = liftEff(px, dead, z) + Math.max(0, r0.bottom - window.innerHeight);
+    // v1.2.60: eff dari tepi bawah isi alami ke target yang sama
+    // dengan lift() (24px di atas pil / setara fallback) — gantungan
+    // kegeser terkompensasi otomatis lewat cb, tanpa tambahan hang.
+    var target;
+    if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) target = (window.__mjrPillTop / z) - 24;
+    else target = window.innerHeight - px - 38;
+    var eff = cb > -Infinity ? Math.max(0, cb - target) : 0;
+    el.style.setProperty('translate', savedTr);
     if (eff <= 0) return false;
     var top = r0.top - eff;
     var bottom = r0.bottom - eff;
@@ -4353,6 +4389,8 @@ final class BrowserSession: ObservableObject {
         // the reset and the re-lift: genuine bars never flicker.
         prev.style.bottom = prev.getAttribute(ORIG_BOTTOM) || '';
         prev.style.transform = prev.getAttribute(ORIG_TRANSFORM) || '';
+        if (prev.hasAttribute(ORIG_TOP)) prev.style.top = prev.getAttribute(ORIG_TOP) || '';
+        if (prev.hasAttribute(ORIG_TRANSLATE)) prev.style.setProperty('translate', prev.getAttribute(ORIG_TRANSLATE) || '');
         var sheet = isBottomSheet(prev, px, z);
         var dlg = !sheet && prev.hasAttribute(LIFT_KIND_DIALOG) && isOccludedDialog(prev, px, z);
         if (sheet || dlg) { liftSheet(prev, px, z); if (sheet) prev.setAttribute(LIFT_KIND_SHEET, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
