@@ -144,7 +144,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
-        MARKETING_VERSION: "1.2.50"
+        MARKETING_VERSION: "1.2.51"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
@@ -249,7 +249,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
-        MARKETING_VERSION: "1.2.50"
+        MARKETING_VERSION: "1.2.51"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.10"
@@ -325,7 +325,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser Native"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser.native
-        MARKETING_VERSION: "1.2.50"
+        MARKETING_VERSION: "1.2.51"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         MACOSX_DEPLOYMENT_TARGET: "14.0"

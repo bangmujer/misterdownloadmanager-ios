@@ -1,3 +1,7 @@
+## [1.2.51] - 2026-12-09
+
+- Panel panjang YouTube (Mix/playlist, `ytm-engagement-panel`): dua gerbang di lift script yang bisa mem-veto panel dalam keadaan di screenshot 23:37 (daftar terpotong ~62% layar, area putih kosong di bawahnya) diperbaiki. (1) `panelIsFullscreen` kini menuntut kotak pembawa kelas `is-fullscreen` benar-benar menutupi viewport, jadi wadah PiP/miniplayer yang membawa kelas itu tidak lagi membuat panel dilepas tiap pass. (2) Benih panel YouTube kini lewat gerbang masuk longgar tanpa pita ujung-bawah yang sempit; panel yang YouTube render pendek tetap masuk dan direntangkan lewat `spanPanelBoxTop` sampai pil browser. Leluhur dan situs lain tetap lewat gerbang ketat. JS lift tervalidasi `node --check`. Perilaku panel fullscreen sungguhan dan panel setengah dipertahankan.
+
 ## [1.2.50] - 2026-12-09
 
 - Perbaikan build: v1.2.49 gagal compile di target Catalyst (IPA + DMG, Native hijau) karena satu baris di prompt izin kamera/mikrofon memakai `session` tanpa `self.` eksplisit di dalam closure `Task` yang bersarang di closure `[weak self]` — Swift menuntut capture eksplisit di situ. Sekarang `self.session.pendingMediaPermission`. Error escape v1.2.47/48 sudah tidak muncul lagi. Tidak ada perubahan perilaku.

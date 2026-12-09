@@ -3365,6 +3365,12 @@ final class BrowserSession: ObservableObject {
   // handle kembali terlihat dan panel bisa ditutup. Kelas saja tidak
   // cukup (bisa menempel saat animasi kembali): minta juga scroller
   // mulai di atas viewport (setengah: top ~389).
+  // v1.2.51: kelas is-fullscreen saja tidak cukup — wadah
+  // pemain PiP/miniplayer juga bisa membawanya sementara
+  // panelnya sama sekali bukan fullscreen. Minta juga kotak
+  // pembawa kelas itu benar-benar menutupi viewport (lebar
+  // dan tinggi >= 90% viewport) dan scroller mulai di atas
+  // viewport, supaya panel PiP tidak dilepas tiap pass.
   function panelIsFullscreen(el, z) {
     var node = el;
     var hops = 0;
@@ -3373,7 +3379,9 @@ final class BrowserSession: ObservableObject {
         var cls = node.className;
         if (typeof cls === 'string' && (' ' + cls + ' ').indexOf(' is-fullscreen ') !== -1) {
           var r0 = cssRect(el, z);
-          return r0.top <= 4;
+          if (r0.top > 4) return false;
+          var cr = cssRect(node, z);
+          return cr.width >= window.innerWidth * 0.9 && cr.height >= window.innerHeight * 0.9;
         }
       }
       node = parentOf(node);
@@ -3394,6 +3402,36 @@ final class BrowserSession: ObservableObject {
     if (r.top >= vh * 0.75) return false;
     if (r.bottom <= vh - px - 120) return false;
     if (r.bottom >= vh - 4) return false;
+    if (panelIsFullscreen(el, z)) return false;
+    if (isPanelDialog(el)) return false;
+    return true;
+  }
+  // v1.2.51: gerbang masuk longgar KHUSUS benih panel
+  // YouTube (.engagement-panel-content-wrapper /
+  // ytm-engagement-panel). Gerbang ketat isPanelScroller
+  // menuntut ujung bawah scroller sudah berada di pita
+  // sempit dekat bawah viewport, sehingga panel yang
+  // YouTube render pendek (ujungnya jauh di atas pil,
+  // seperti di screenshot 23:37 — daftar terpotong di
+  // ~62% layar, area putih kosong di bawahnya) tidak
+  // pernah masuk dan tidak pernah direntangkan. Benih
+  // panel sudah spesifik YouTube, jadi pita bawah
+  // tidak dipakai di sini; yang diminta tetap scroller
+  // tinggi, overflow scroll, bukan dialog, dan bukan
+  // fullscreen sungguhan. Leluhur tetap lewat gerbang
+  // ketat. Panel yang sudah masuk dipertahankan lewat
+  // stillPanelScroller seperti biasa.
+  function isPanelScrollerLoose(el, px, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el === document.body || el === document.documentElement) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') return false;
+    if (el.scrollHeight <= el.clientHeight + 50) return false;
+    var vh = window.innerHeight;
+    var r = cssRect(el, z);
+    if (r.height < vh * 0.35 || r.width < 40) return false;
+    if (r.top >= vh * 0.75) return false;
     if (panelIsFullscreen(el, z)) return false;
     if (isPanelDialog(el)) return false;
     return true;
@@ -3570,9 +3608,14 @@ final class BrowserSession: ObservableObject {
       if (!el || out.indexOf(el) !== -1) return;
       if (isPanelScroller(el, px, z)) out.push(el);
     }
+    function considerLoose(el) {
+      if (!el || out.indexOf(el) !== -1) return;
+      if (isPanelScrollerLoose(el, px, z)) out.push(el);
+    }
     var seeds = [];
     try { seeds = document.querySelectorAll('.engagement-panel-content-wrapper, ytm-engagement-panel'); } catch (e) {}
     for (var i = 0; i < seeds.length; i++) {
+      considerLoose(seeds[i]);
       consider(seeds[i]);
       var node = parentOf(seeds[i]);
       var hops = 0;
