@@ -8259,6 +8259,14 @@ struct BrowserView: View {
             addressFocused = false
             findFocused = false
         })
+        // v1.2.59: latar zona ruang tetap — material toolbar sistem
+        // seperti Safari (bukan putih polos, bukan transparan kosong):
+        // zona ini selalu punya latar toolbar, pil melayang di atasnya.
+        // Tinggi sama dengan reservasi, konstan, tanpa hit-testing.
+        Rectangle()
+            .fill(.bar)
+            .frame(height: reservedBottomSpace)
+            .allowsHitTesting(false)
         // Dim the page behind the load-error sheet (Opsi D):
         // tapping outside the sheet dismisses it, like Tutup.
         // The chrome VStack below stays above the scrim.

@@ -1,3 +1,7 @@
+## [1.2.59] - 2026-12-10
+
+- Latar zona ruang tetap: material toolbar sistem (`.bar`, seperti Safari) — bukan putih polos dan bukan transparan kosong. Zona setinggi pil kecil di bawah halaman itu selalu punya latar toolbar yang menyesuaikan terang/gelap; pil melayang di atasnya. Tinggi strip sama dengan reservasi (konstan), tidak menerima sentuhan.
+
 ## [1.2.58] - 2026-12-10
 
 - Ruang tetap untuk pil kecil (hybrid "pil seolah tab bar", pilihan perangkat 03:08 WIT setelah video Safari): halaman (web view + start page) dicadangkan ruang tetap setinggi footprint pil kecil di bawahnya, jadi web view berakhir di atas zona pil di semua kondisi chrome dan bar bawah web otomatis jatuh di atas pil kecil tanpa reflow saat pil menciut/mengembang. Saat pil besar, chrome menimpa halaman di atas zona itu dan lift script yang bekerja seperti sebelumnya. Tinggi pil diambil dari pengukuran bingkai saat menciut (fallback 44pt). Mencakup v1.2.57 (pil kecil turun ke 6pt) dan perbaikan JS v1.2.56, yang run-nya di-cancel sebelum rilis dan tidak pernah terinstal.
