@@ -1,3 +1,7 @@
+## [1.2.32] - 2026-12-09
+
+- Tab bar iPhone kembali ke TabView sistem (revert v1.2.28/v1.2.31): tidak ada API publik untuk memaksa kaca TabView sistem menjadi `.clear`, dan bar kustom tidak bisa meniru morph/gelembung seleksi sistem. Bar sistem kembali memakai kaca `.regular` bawaan iOS 26+ (lebih susu, bukan bening seperti pil chrome), efek morph/long-press scrub kembali, dan MiniPlayer kembali lewat `safeAreaInset` di TabView. Helper bar kustom (`customTabBar`/`tabBarButton`) dan ZStack lima tab + `AnyView` dihapus — kode iPhone kembali persis seperti v1.2.27. Tidak ada perubahan perilaku lain (perbaikan kontrol player dobel v1.2.29, drawer v1.2.27, dan lift v1.2.26 tetap).
+
 ## [1.2.31] - 2026-12-09
 
 - Perbaikan crash saat aplikasi dibuka di v1.2.30: kelima tab yang dimuat sekaligus dalam satu ZStack membentuk tipe generik gabungan yang terlalu dalam, sehingga resolusi metadata Swift di thread utama meluap melewati stack guard pada render pertama (EXC_BAD_ACCESS di log crash perangkat). Setiap halaman tab kini dibungkus `AnyView` supaya tipe ZStack tetap dangkal; tab bar kaca bening dan semua tab tetap terpasang (state tiap tab dipertahankan), tidak ada perubahan perilaku lain.
