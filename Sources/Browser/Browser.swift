@@ -610,9 +610,30 @@ struct StartPageSectionConfig: Identifiable, Codable, Equatable {
     }
 }
 
+/// Gaya Liquid Glass yang dipilih user di Pengaturan → Tampilan
+/// (v1.2.33). Satu pilihan untuk pil chrome (mjrGlassCapsule/Disc)
+/// DAN tab bar iPhone: Bening = kaca .clear + tab bar kustom gaya
+/// Swifgram (gelembung seleksi menggeser, tombol Tools terpisah);
+/// Reguler = kaca .regular + TabView sistem. Kartu/panel/sheet
+/// sengaja tetap .regular (keterbacaan). Default Reguler, sesuai
+/// pilihan user di v1.2.32; install lama yang sudah menyimpan
+/// BrowserSettings tanpa field ini ikut default ini saat decode.
+enum MJRGlassStyle: String, Codable, CaseIterable, Hashable {
+    case regular, clear
+
+    var label: String {
+        switch self {
+        case .regular: return "Reguler"
+        case .clear: return "Bening"
+        }
+    }
+}
+
 struct BrowserSettings: Codable {
     var adBlockEnabled: Bool = true
     var customAdBlockEnabled: Bool = true
+    /// Lihat MJRGlassStyle: gaya kaca pil chrome + tab bar iPhone.
+    var glassStyle: MJRGlassStyle = .regular
     // One filter per line. Forms: "ads.example.com", "||tracker.example", "*.adnxs.com",
     // "*banner*", or a raw regex between /.../. Lines starting with "@@" are allowlist entries.
     var customBlockFilters: [String] = ["||doubleclick.net", "||googlesyndication.com", "*popunder*", "*pop-up*"]

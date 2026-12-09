@@ -34,6 +34,9 @@ struct ContentView: View {
     // same source of truth.
     @State private var downloadEditing = false
     private var isDownloadEditing: Bool { downloadEditing }
+    /// Namespace gelembung seleksi tab bar kustom (v1.2.33): pil
+    /// seleksi menggeser antar tab lewat matchedGeometryEffect.
+    @Namespace private var tabSelectionNamespace
 
     var body: some View {
         Group {
@@ -52,6 +55,54 @@ struct ContentView: View {
                 } detail: {
                     detailView(for: selectedTab)
                         .safeAreaInset(edge: .bottom) { MiniPlayerView() }
+                }
+            } else if store.browserSettings.glassStyle == .clear {
+                // v1.2.33: tab bar kustom gaya Swifgram untuk pilihan
+                // Bening — empat tab dalam satu kapsul kaca bening +
+                // tombol Tools terpisah sendiri di kanan (cakram kaca),
+                // seperti tombol search di Swifgram. Gelembung seleksi
+                // menggeser antar tab (matchedGeometryEffect di
+                // tabBarButton), jadi mode Bening pun punya morph/
+                // gelembung seperti TabView sistem. Kelima tab tetap
+                // terpasang (AnyView + opacity 0 + tanpa hit-test saat
+                // tidak aktif, perbaikan crash v1.2.31) supaya state
+                // tiap tab — termasuk WebView browser — tidak hancur
+                // tiap pindah tab. Inset konten tetap lewat
+                // safeAreaInset, chrome browser mengukur dari frame
+                // terukur, jadi geometri lift tidak berubah.
+                ZStack {
+                    AnyView(detailView(for: .downloads))
+                        .opacity(selectedTab == .downloads ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .downloads)
+                        .disabled(selectedTab != .downloads)
+                    AnyView(detailView(for: .browser))
+                        .opacity(selectedTab == .browser ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .browser)
+                        .disabled(selectedTab != .browser)
+                    AnyView(detailView(for: .ai))
+                        .opacity(selectedTab == .ai ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .ai)
+                        .disabled(selectedTab != .ai)
+                    AnyView(detailView(for: .files))
+                        .opacity(selectedTab == .files ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .files)
+                        .disabled(selectedTab != .files)
+                    AnyView(detailView(for: .tools))
+                        .opacity(selectedTab == .tools ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .tools)
+                        .disabled(selectedTab != .tools)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 0) {
+                        MiniPlayerView()
+                            .padding(.bottom, player.current == nil ? 0 : 8)
+                        HStack(spacing: 10) {
+                            customTabBar
+                            toolsDiscButton
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 2)
                 }
             } else {
                 // The system tab bar: on iOS 26 it renders as the floating
@@ -113,8 +164,81 @@ struct ContentView: View {
         }
         .onAppear { KeyboardDismissTap.installOnce() }
         .environmentObject(player)
+        // Gaya kaca (Pengaturan → Tampilan) ditanam ke seluruh pohon:
+        // helper mjrGlassCapsule/Disc membacanya lewat environment.
+        .environment(\.mjrGlassStyle, store.browserSettings.glassStyle)
         .fullScreenCover(item: $player.videoTrack) { track in NativeVideoPlayerView(url: track.url) }
         .sheet(isPresented: $player.showFullPlayer) { FullPlayerView() }
+    }
+
+    /// Bar tab kaca bening gaya Swifgram (v1.2.33): kapsul empat tab
+    /// (mjrGlassCapsule — .clear di iOS 26+ karena cabang ini hanya
+    /// dipakai saat gaya Bening dipilih), literal labelnya sama persis
+    /// dengan tabItem sistem supaya terjemahannya ikut. Gelembung
+    /// seleksi di tiap tombol menggeser lewat matchedGeometryEffect
+    /// dengan namespace yang sama, dianimasikan spring di HStack ini.
+    private var customTabBar: some View {
+        HStack(spacing: 0) {
+            tabBarButton(tab: .downloads, title: "Downloads", systemImage: "arrow.down.circle")
+            tabBarButton(tab: .browser, title: "Browser", systemImage: "globe")
+            tabBarButton(tab: .ai, title: "AI", systemImage: "sparkles")
+            tabBarButton(tab: .files, title: "My Files", systemImage: "folder")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 8)
+        .mjrGlassCapsule()
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: selectedTab)
+    }
+
+    private func tabBarButton(tab: AppTab, title: LocalizedStringKey, systemImage: String) -> some View {
+        Button {
+            selectedTab = tab
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 20))
+                Text(title)
+                    .font(.system(size: 10, weight: selectedTab == tab ? .semibold : .regular))
+            }
+            .foregroundStyle(selectedTab == tab ? Color.mjrAccent : Color.mjrMuted)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .padding(2)
+        .background {
+            if selectedTab == tab {
+                Capsule()
+                    .fill(Color.mjrAccent.opacity(0.16))
+                    .matchedGeometryEffect(id: "mjrTabSelectionBubble", in: tabSelectionNamespace)
+            }
+        }
+    }
+
+    /// Tombol Tools terpisah sendiri di kanan kapsul (v1.2.33,
+    /// seperti tombol search di Swifgram): cakram kaca 52pt, ikon
+    /// kunci-inggris; saat Tools aktif ikonnya aksen + cincin aksen
+    /// tipis, karena tidak ada gelembung kapsul di luar bar.
+    private var toolsDiscButton: some View {
+        Button {
+            selectedTab = .tools
+        } label: {
+            Image(systemName: "wrench.and.screwdriver")
+                .font(.system(size: 20, weight: selectedTab == .tools ? .semibold : .regular))
+                .foregroundStyle(selectedTab == .tools ? Color.mjrAccent : Color.mjrMuted)
+                .frame(width: 52, height: 52)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Tools"))
+        .overlay {
+            if selectedTab == .tools {
+                Circle().stroke(Color.mjrAccent.opacity(0.5), lineWidth: 1.5)
+            }
+        }
+        .mjrGlassDisc()
     }
 
     /// One source for the five root views, shared by the iPhone tab bar

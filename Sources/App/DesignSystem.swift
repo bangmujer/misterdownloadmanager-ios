@@ -582,35 +582,75 @@ extension DownloadCategory {
 
 // MARK: - iOS 26 Liquid Glass
 
-extension View {
-    /// Pil kaca bening Liquid Glass ala iOS 26: glassEffect .clear di
-    /// iOS 26+ (isi halaman di belakangnya langsung kelihatan, sesuai
-    /// permintaan user untuk playlist YouTube), tanpa latar material
-    /// + garis sorot + bayangan di iOS lama. Dipakai dock seleksi
-    /// Unduhan dan pil alamat browser; jangan pakai warna solid di atasnya.
-    @ViewBuilder
-    func mjrGlassCapsule() -> some View {
+/// Gaya kaca yang dipilih user di Pengaturan → Tampilan (lihat
+/// MJRGlassStyle di Browser.swift). Helper kaca membaca pilihan
+/// lewat EnvironmentKey supaya ganti pilihan langsung merender
+/// ulang semua permukaan berkaca tanpa restart; ContentView
+/// menanam nilainya dari store.browserSettings. Default .clear
+/// menjaga tampilan lama untuk permukaan di luar pohon ContentView.
+private struct MJRGlassStyleKey: EnvironmentKey {
+    static let defaultValue: MJRGlassStyle = .clear
+}
+
+extension EnvironmentValues {
+    var mjrGlassStyle: MJRGlassStyle {
+        get { self[MJRGlassStyleKey.self] }
+        set { self[MJRGlassStyleKey.self] = newValue }
+    }
+}
+
+private struct MJRGlassCapsuleModifier: ViewModifier {
+    @Environment(\.mjrGlassStyle) private var style
+
+    func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.clear, in: Capsule())
+            if style == .clear {
+                content.glassEffect(.clear, in: Capsule())
+            } else {
+                content.glassEffect(.regular, in: Capsule())
+            }
         } else {
-            self
+            content
                 .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         }
     }
+}
 
-    /// Cakram kaca bening Liquid Glass ala iOS 26: glassEffect .clear di
-    /// iOS 26+, tanpa latar material + garis sorot + bayangan di iOS
-    /// lama. Dipakai tombol bundar floating navbar browser.
-    @ViewBuilder
-    func mjrGlassDisc() -> some View {
+private struct MJRGlassDiscModifier: ViewModifier {
+    @Environment(\.mjrGlassStyle) private var style
+
+    func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.clear, in: Circle())
+            if style == .clear {
+                content.glassEffect(.clear, in: Circle())
+            } else {
+                content.glassEffect(.regular, in: Circle())
+            }
         } else {
-            self
+            content
                 .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         }
+    }
+}
+
+extension View {
+    /// Pil kaca Liquid Glass ala iOS 26: glassEffect .clear (pilihan
+    /// Bening) atau .regular (pilihan Reguler) di iOS 26+, tanpa
+    /// latar material + garis sorot + bayangan di iOS lama. Dipakai
+    /// dock seleksi Unduhan dan pil alamat browser; jangan pakai
+    /// warna solid di atasnya.
+    func mjrGlassCapsule() -> some View {
+        modifier(MJRGlassCapsuleModifier())
+    }
+
+    /// Cakram kaca Liquid Glass ala iOS 26: glassEffect .clear atau
+    /// .regular sesuai pilihan, di iOS 26+, tanpa latar material +
+    /// garis sorot + bayangan di iOS lama. Dipakai tombol bundar
+    /// floating navbar browser dan tombol Tools terpisah di tab bar.
+    func mjrGlassDisc() -> some View {
+        modifier(MJRGlassDiscModifier())
     }
 
     /// Kaca Liquid Glass untuk latar sheet: kaca asli di iOS 26+,

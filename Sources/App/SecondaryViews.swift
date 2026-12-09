@@ -269,6 +269,12 @@ struct SettingsView: View {
                     Picker("Theme", selection: $store.settings.themeName) {
                         ForEach(ThemeName.pickerCases) { Text($0.label).tag($0.rawValue) }
                     }
+                    Picker("Liquid Glass", selection: $store.browserSettings.glassStyle) {
+                        ForEach(MJRGlassStyle.allCases, id: \.self) { style in
+                            Text(style.label).tag(style)
+                        }
+                    }
+                    Text("Bening: pil chrome + tab bar kustom berkaca bening seperti Swifgram — isi halaman kelihatan menembus, gelembung seleksi menggeser antar tab, tombol Tools terpisah sendiri di kanan kapsul. Reguler: pil + tab bar sistem berkaca biasa, lebih mudah dibaca. Kedua mode punya gelembung seleksi. Mengganti gaya tab bar memuat ulang halaman browser yang sedang dibuka. Kartu dan sheet tetap kaca reguler. Hanya iOS 26+; di iOS lama tampilannya sama seperti sekarang.").font(.caption).foregroundStyle(.secondary)
                     Picker("Language", selection: $store.settings.language) {
                         Text("English").tag("en"); Text("Bahasa Indonesia").tag("id"); Text("العربية (RTL)").tag("ar"); Text("Français").tag("fr"); Text("Deutsch").tag("de"); Text("日本語").tag("ja")
                     }
