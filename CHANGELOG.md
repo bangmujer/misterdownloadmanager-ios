@@ -1,3 +1,7 @@
+## [1.2.41] - 2026-12-09
+
+- Perbaikan scrub tab bar di mode Bening yang sesungguhnya: di 1.2.39/1.2.40 commit-nya membaca segmen terakhir dari @State lewat closure gesture yang menangkap nilai awal saat jari mulai menekan — highlight-nya pindah, tapi yang dibaca saat jari diangkat tetap kosong, jadi tab tidak pernah pindah (dikonfirmasi di 1.2.40). Sekarang segmen terakhir disimpan di pelacak berbasis class yang dipegang @StateObject dan dibaca segar saat jari diangkat; gesture-nya juga diubah ke simultaneousGesture supaya tekan lama tidak dikalahkan Button di dalam kapsul. Ketukan biasa tetap jalan. Reguler tidak berubah.
+
 ## [1.2.40] - 2026-12-09
 
 - Tab bar Bening disamakan tebalnya dengan TabView sistem (Reguler): ikon tab 20pt tanpa bobot menjadi 24pt semibold, label yang tidak dipilih dari regular menjadi medium, ikon cakram Tools juga 24pt semibold. Nama ikon dan labelnya memang sudah sama sejak v1.2.33; yang beda hanya cara gambarnya. Tools tetap cakram tanpa label. Reguler tidak berubah.

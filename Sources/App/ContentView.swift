@@ -15,6 +15,18 @@ private struct TabBarWidthKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+/// Pelacak segmen scrub (v1.2.41): @State biasa yang dibaca di
+/// onEnded gesture bisa basi — closure gesture menangkap nilai saat
+/// gesture dimulai, jadi di 1.2.39/1.2.40 highlight-nya pindah tapi
+/// tab tidak pernah pindah saat jari diangkat. Class ini dipegang
+/// @StateObject supaya identitasnya stabil antar render; onChanged
+/// menulis segmen terakhir, onEnded membacanya dalam keadaan segar.
+/// Tidak @Published: layar digambar dari scrubTab @State, tracker ini
+/// hanya sumber commit.
+private final class ScrubTabTracker: ObservableObject {
+    var lastTab: AppTab?
+}
+
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
     @StateObject private var player = MediaPlayer()
@@ -53,6 +65,8 @@ struct ContentView: View {
     @State private var scrubTab: AppTab?
     @State private var scrubX: CGFloat = 0
     @State private var tabBarWidth: CGFloat = 0
+    /// Sumber commit scrub yang segar (v1.2.41, lihat ScrubTabTracker).
+    @StateObject private var scrubTracker = ScrubTabTracker()
 
     /// Segmen yang sedang disorot gelembung: saat scrub, segmen di
     /// bawah jari; kalau tidak, tab yang terpilih.
@@ -223,7 +237,13 @@ struct ContentView: View {
                 scrubLens
             }
         }
-        .gesture(scrubGesture)
+        // v1.2.41: simultaneousGesture, bukan .gesture() biasa —
+        // Button di dalam kapsul bisa mengalahkan gesture induk
+        // biasa sehingga tekan lama tidak selalu diterima; gesture
+        // simultan memastikan scrub tetap jalan sementara ketukan
+        // biasa tetap lewat Button masing-masing (long-press yang
+        // gagal tidak menelan tap).
+        .simultaneousGesture(scrubGesture)
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: selectedTab)
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: scrubTab)
     }
@@ -262,30 +282,29 @@ struct ContentView: View {
                 switch value {
                 case .first(true):
                     scrubbing = true
+                    scrubTracker.lastTab = nil
                 case .second(true, let drag):
                     if let drag {
                         scrubX = min(max(drag.location.x, 0), tabBarWidth)
                         let next = tab(at: drag.location.x)
-                        if next != nil, next != scrubTab {
+                        if next != nil, next != scrubTracker.lastTab {
                             MJRHaptics.select()
                         }
                         scrubTab = next
+                        scrubTracker.lastTab = next
                     }
                 default:
                     break
                 }
             }
             .onEnded { value in
-                // v1.2.39: commit dari scrubTab terakhir, BUKAN dari
-                // nilai drag di onEnded — saat sequence berakhir,
-                // payload drag-nya tidak membawa lokasi terakhir
-                // yang bisa dipakai (bukti frame video: highlight
-                // mengikuti jari sampai segmen Browser, tapi tab
-                // tidak pernah pindah saat jari diangkat). scrubTab
-                // sudah memegang segmen terakhir dari onChanged.
-                // Nilai drag tetap dipakai sebagai fallback kalau
-                // payload-nya valid.
-                var commit = scrubTab
+                // v1.2.41: commit dari tracker (nilai segar), BUKAN
+                // dari scrubTab @State — onEnded membaca @State
+                // lewat closure yang menangkap nilai awal gesture,
+                // itulah yang membuat 1.2.39/1.2.40 gagal: highlight
+                // pindah, tab tidak pindah. Nilai drag tetap dipakai
+                // sebagai fallback kalau payload-nya valid.
+                var commit = scrubTracker.lastTab
                 if case .second(true, let drag) = value, let drag, let tab = tab(at: drag.location.x) {
                     commit = tab
                 }
@@ -294,6 +313,7 @@ struct ContentView: View {
                 }
                 scrubbing = false
                 scrubTab = nil
+                scrubTracker.lastTab = nil
             }
     }
 
