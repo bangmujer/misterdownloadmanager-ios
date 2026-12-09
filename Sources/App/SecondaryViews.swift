@@ -275,6 +275,19 @@ struct SettingsView: View {
                         }
                     }
                     Text("Bening: pil chrome + tab bar kustom berkaca bening seperti Swifgram — isi halaman kelihatan menembus, gelembung seleksi menggeser antar tab, tombol Tools terpisah sendiri di kanan kapsul. Reguler: pil + tab bar sistem berkaca biasa, lebih mudah dibaca. Kedua mode punya gelembung seleksi. Mengganti gaya tab bar memuat ulang halaman browser yang sedang dibuka. Kartu dan sheet tetap kaca reguler. Hanya iOS 26+; di iOS lama tampilannya sama seperti sekarang.").font(.caption).foregroundStyle(.secondary)
+                    // v1.2.42: slider lapisan buram untuk gaya Bening.
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Tingkat buram Bening")
+                            Spacer()
+                            Text("\(Int(store.browserSettings.glassFrost * 100))%").foregroundStyle(.secondary)
+                        }
+                        Slider(value: $store.browserSettings.glassFrost, in: 0...1, step: 0.05) {
+                            Text("Tingkat buram Bening")
+                        }
+                    }
+                    .disabled(store.browserSettings.glassStyle != .clear)
+                    Text("0%: bening penuh, isi halaman menembus pil dan tab bar. Geser ke kanan untuk menambah lapisan buram tipis di atas kaca bening supaya label di pil dan tab lebih mudah dibaca. Hanya berlaku untuk gaya Bening, hanya iOS 26+.").font(.caption).foregroundStyle(.secondary)
                     Picker("Language", selection: $store.settings.language) {
                         Text("English").tag("en"); Text("Bahasa Indonesia").tag("id"); Text("العربية (RTL)").tag("ar"); Text("Français").tag("fr"); Text("Deutsch").tag("de"); Text("日本語").tag("ja")
                     }
@@ -378,6 +391,10 @@ struct SettingsView: View {
                     Toggle("Tarik reload", isOn: $store.browserSettings.gesturePullRefresh)
                     Toggle("Hard reload", isOn: $store.browserSettings.gestureHardReload)
                     Toggle("Geser pill alamat untuk pindah tab", isOn: $store.browserSettings.gesturePillTabSwipe)
+                    // v1.2.42: sembunyikan tab bar saat scroll (khusus
+                    // tab Browser, pola pil chrome yang menciut).
+                    Toggle("Sembunyikan tab bar saat scroll ke bawah", isOn: $store.browserSettings.autoHideTabBarOnScroll)
+                    Text("Hanya di tab Browser: saat halaman di-scroll ke bawah, tab bar meluncur turun dan menghilang seperti pil chrome yang menciut, lalu muncul lagi saat scroll ke atas atau sampai ke atas halaman. Di tab lain tab bar selalu tampil.").font(.caption).foregroundStyle(.secondary)
                     Text("Geser tepi: sapu dari tepi kiri/kanan halaman untuk back/forward di dalam satu tab. Tarik reload: tarik halaman ke bawah untuk memuat ulang. Hard reload: tekan lama tombol reload untuk memuat ulang tanpa cache. Geser pill: sapu kiri/kanan di pill alamat untuk pindah ke tab browser berikutnya/sebelumnya.").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -878,6 +895,10 @@ struct WQDirView: View {
     @ObservedObject var browser: WQBrowserState
     @EnvironmentObject var store: DownloadStore
     @Environment(\.editMode) private var editMode
+    /// Clearance chrome bawah Bening (v1.2.42): bar "Pindahkan" di
+    /// bawah diangkat setinggi ini supaya tidak tertutup kapsul tab
+    /// bar; nol di Reguler.
+    @Environment(\.mjrBottomChromeClearance) private var bottomChromeClearance
     private var isEditing: Bool { editMode?.wrappedValue == .active }
     /// Filter jenis file dari chip (Media/Arsip): folder selalu
     /// lolos supaya navigasi tidak putus.
@@ -1108,6 +1129,9 @@ struct WQDirView: View {
                     Button("Batal", role: .cancel) { browser.moveItems = nil }
                 }
                 .padding()
+                // v1.2.42: angkat setinggi clearance chrome Bening
+                // terukur supaya bar tidak tertutup kapsul tab bar.
+                .padding(.bottom, bottomChromeClearance)
                 .mjrGlassPanel()
             }
         }

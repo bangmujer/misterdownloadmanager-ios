@@ -57,6 +57,12 @@ final class DownloadStore: ObservableObject {
     /// the AI agent tools list tabs and read the current page. Weak:
     /// the browser view owns the session.
     weak var browserSession: BrowserSession?
+    /// Sinyal scroll tab Browser untuk opsi sembunyikan tab bar
+    /// (v1.2.42): BrowserView menulis session.chromeCollapsed ke sini
+    /// lewat onChange; ContentView membacanya untuk menyembunyikan /
+    /// memunculkan tab bar. Bukan per tab web — sama globalnya dengan
+    /// pil chrome yang menciut.
+    @Published var tabBarHiddenByScroll = false
     weak var apiTester: ApiTesterStore?
     @Published var browserHistory: [BrowserHistoryEntry] = []
     /// Measured tracker/ad-block stats (see BlockStats.swift).

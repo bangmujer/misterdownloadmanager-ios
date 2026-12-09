@@ -599,13 +599,43 @@ extension EnvironmentValues {
     }
 }
 
+/// Lapisan buram di atas kaca Bening (v1.2.42, slider di Pengaturan
+/// → Tampilan): 0 = bening penuh, 1 = lapisan material paling tebal.
+/// Dibaca helper kaca lewat EnvironmentKey yang sama polanya dengan
+/// gaya kaca; ContentView menanam nilainya dari store.browserSettings.
+struct MJRGlassFrostKey: EnvironmentKey {
+    static var defaultValue: Double = 0
+}
+
+extension EnvironmentValues {
+    var mjrGlassFrost: Double {
+        get { self[MJRGlassFrostKey.self] }
+        set { self[MJRGlassFrostKey.self] = newValue }
+    }
+}
+
 private struct MJRGlassCapsuleModifier: ViewModifier {
     @Environment(\.mjrGlassStyle) private var style
+    @Environment(\.mjrGlassFrost) private var frost
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             if style == .clear {
-                content.glassEffect(.clear, in: Capsule())
+                content
+                    .glassEffect(.clear, in: Capsule())
+                    .overlay {
+                        // Lapisan buram (v1.2.42): material tipis di
+                        // atas kaca bening, tebalnya ikut slider —
+                        // makin tebal, label di dalam pil makin
+                        // terbaca. allowsHitTesting(false) supaya
+                        // ketukan tetap sampai ke tombol di bawahnya.
+                        if frost > 0 {
+                            Capsule()
+                                .fill(.ultraThinMaterial)
+                                .opacity(frost)
+                                .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 content.glassEffect(.regular, in: Capsule())
             }
@@ -619,11 +649,21 @@ private struct MJRGlassCapsuleModifier: ViewModifier {
 
 private struct MJRGlassDiscModifier: ViewModifier {
     @Environment(\.mjrGlassStyle) private var style
+    @Environment(\.mjrGlassFrost) private var frost
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             if style == .clear {
-                content.glassEffect(.clear, in: Circle())
+                content
+                    .glassEffect(.clear, in: Circle())
+                    .overlay {
+                        if frost > 0 {
+                            Circle()
+                                .fill(.ultraThinMaterial)
+                                .opacity(frost)
+                                .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 content.glassEffect(.regular, in: Circle())
             }

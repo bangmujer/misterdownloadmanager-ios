@@ -27,6 +27,32 @@ private final class ScrubTabTracker: ObservableObject {
     var lastTab: AppTab?
 }
 
+/// Tinggi layout chrome bawah Bening (v1.2.42): isi safeAreaInset
+/// (mini player + baris kapsul/disc + padding) diukur lewat
+/// PreferenceKey supaya clearance konten bawah dihitung dari angka
+/// terukur, bukan tebakan — otomatis kalau tingginya berubah
+/// (mis. mini player muncul/hilang).
+private struct BottomChromeHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Jarak bersih yang harus dijaga kontrol bawah di dalam aplikasi
+/// dari dasar safe area supaya tidak tertutup kapsul tab bar Bening
+/// (v1.2.42): tinggi chrome terukur dikurangi penurunan visual 12pt
+/// + celah 8pt. Nol di Reguler (TabView sistem yang mengatur) dan
+/// di iPad/Mac.
+struct MJRBottomChromeClearanceKey: EnvironmentKey {
+    static var defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var mjrBottomChromeClearance: CGFloat {
+        get { self[MJRBottomChromeClearanceKey.self] }
+        set { self[MJRBottomChromeClearanceKey.self] = newValue }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
     @StateObject private var player = MediaPlayer()
@@ -67,6 +93,27 @@ struct ContentView: View {
     @State private var tabBarWidth: CGFloat = 0
     /// Sumber commit scrub yang segar (v1.2.41, lihat ScrubTabTracker).
     @StateObject private var scrubTracker = ScrubTabTracker()
+    /// Tinggi layout chrome bawah Bening, terukur (v1.2.42). Sinyal
+    /// scroll tab Browser dibaca dari flag store (tabBarHiddenByScroll)
+    /// yang ditulis BrowserView — bukan @State di sini, supaya tidak
+    /// mengubah init BrowserView yang dipakai juga shell Mac.
+    @State private var bottomChromeHeight: CGFloat = 0
+
+    /// Tab bar disembunyikan (v1.2.42): hanya iPhone + tab Browser
+    /// + opsi nyala + halaman sedang di-scroll ke bawah (sinyal yang
+    /// sama dengan pil chrome yang menciut). Di tab lain dan saat
+    /// opsi mati, tab bar selalu tampil.
+    private var hideTabBar: Bool {
+        store.browserSettings.autoHideTabBarOnScroll && selectedTab == .browser && store.tabBarHiddenByScroll
+    }
+
+    /// Clearance bawah untuk kontrol di dalam aplikasi (v1.2.42):
+    /// tinggi chrome Bening terukur dikurangi penurunan visual 12pt
+    /// (offset tidak masuk hitungan layout) + celah 8pt. Nol di
+    /// Reguler — TabView sistem menata kontennya sendiri.
+    private var bottomChromeClearance: CGFloat {
+        store.browserSettings.glassStyle == .clear ? max(0, bottomChromeHeight - 12) + 8 : 0
+    }
 
     /// Segmen yang sedang disorot gelembung: saat scrub, segmen di
     /// bawah jari; kalau tidak, tab yang terpilih.
@@ -126,6 +173,10 @@ struct ContentView: View {
                         .allowsHitTesting(selectedTab == .tools)
                         .disabled(selectedTab != .tools)
                 }
+                // Clearance terukur untuk kontrol bawah di dalam
+                // aplikasi (v1.2.42): detail view membacanya lewat
+                // environment, dock Unduhan memakainya langsung.
+                .environment(\.mjrBottomChromeClearance, bottomChromeClearance)
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 0) {
                         MiniPlayerView()
@@ -138,10 +189,27 @@ struct ContentView: View {
                         // diturunkan total 12pt (offset visual saja;
                         // tinggi inset tidak berubah, jadi clearance
                         // konten di atasnya tetap seperti semula).
-                        .offset(y: 12)
+                        // v1.2.42: saat opsi sembunyikan-tab-bar nyala
+                        // dan halaman di-scroll ke bawah, bar meluncur
+                        // turun + memudar (pola yang sama dengan pil
+                        // chrome yang menciut); layout inset tidak
+                        // berubah supaya konten tidak melompat, dan
+                        // ketukan dimatikan selama tersembunyi.
+                        .offset(y: hideTabBar ? 200 : 12)
+                        .opacity(hideTabBar ? 0 : 1)
+                        .allowsHitTesting(!hideTabBar)
+                        .animation(.spring(response: 0.5, dampingFraction: 0.9), value: hideTabBar)
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 2)
+                    // v1.2.42: ukur tinggi layout chrome bawah ini
+                    // (pola yang sama dengan TabBarWidthKey).
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: BottomChromeHeightKey.self, value: proxy.size.height)
+                        }
+                    )
+                    .onPreferenceChange(BottomChromeHeightKey.self) { bottomChromeHeight = $0 }
                 }
             } else {
                 // The system tab bar: on iOS 26 it renders as the floating
@@ -168,6 +236,11 @@ struct ContentView: View {
                         .tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }
                         .tag(AppTab.tools)
                 }
+                // v1.2.42: opsi sembunyikan tab bar saat scroll (hanya
+                // tab Browser) — pola yang sama dengan pil chrome yang
+                // menciut; sistem yang menganimasikan tab bar-nya.
+                .toolbar(hideTabBar ? .hidden : .visible, for: .tabBar)
+                .animation(.spring(response: 0.5, dampingFraction: 0.9), value: hideTabBar)
                 .safeAreaInset(edge: .bottom) { MiniPlayerView() }
             }
         }
@@ -206,6 +279,9 @@ struct ContentView: View {
         // Gaya kaca (Pengaturan → Tampilan) ditanam ke seluruh pohon:
         // helper mjrGlassCapsule/Disc membacanya lewat environment.
         .environment(\.mjrGlassStyle, store.browserSettings.glassStyle)
+        // Lapisan buram Bening (v1.2.42, slider yang sama): helper
+        // kaca membacanya lewat environment.
+        .environment(\.mjrGlassFrost, store.browserSettings.glassFrost)
         .fullScreenCover(item: $player.videoTrack) { track in NativeVideoPlayerView(url: track.url) }
         .sheet(isPresented: $player.showFullPlayer) { FullPlayerView() }
     }
@@ -731,7 +807,10 @@ struct ContentView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                // v1.2.42: dock diangkat setinggi clearance chrome
+                // Bening terukur — di Reguler clearance-nya nol, jadi
+                // padding tetap 8 seperti semula.
+                .padding(.bottom, 8 + bottomChromeClearance)
             }
         }
     }

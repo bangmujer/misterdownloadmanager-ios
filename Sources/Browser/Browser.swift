@@ -634,6 +634,17 @@ struct BrowserSettings: Codable {
     var customAdBlockEnabled: Bool = true
     /// Lihat MJRGlassStyle: gaya kaca pil chrome + tab bar iPhone.
     var glassStyle: MJRGlassStyle = .regular
+    /// Lapisan buram di atas kaca Bening (v1.2.42, slider di
+    /// Pengaturan → Tampilan): 0 = bening penuh seperti sekarang,
+    /// 1 = lapisan material paling tebal supaya label pil/tab lebih
+    /// mudah dibaca. Hanya berlaku untuk gaya Bening di iOS 26+.
+    var glassFrost: Double = 0
+    /// Sembunyikan tab bar otomatis saat scroll ke bawah di tab
+    /// Browser (v1.2.42, opsi di Pengaturan → Browser → Gestur):
+    /// memakai sinyal yang sama dengan pil chrome yang menciut
+    /// (scroll ke bawah + ambang 12pt/80pt), muncul lagi saat
+    /// scroll ke atas. Default mati.
+    var autoHideTabBarOnScroll: Bool = false
     // One filter per line. Forms: "ads.example.com", "||tracker.example", "*.adnxs.com",
     // "*banner*", or a raw regex between /.../. Lines starting with "@@" are allowlist entries.
     var customBlockFilters: [String] = ["||doubleclick.net", "||googlesyndication.com", "*popunder*", "*pop-up*"]
@@ -3279,6 +3290,8 @@ final class BrowserSession: ObservableObject {
   var PANEL_ORIG_MAXH = 'data-mjr-orig-maxheight';
   var PANEL_ORIG_BOTTOM = 'data-mjr-orig-pbottom';
   var PANEL_ORIG_PAD = 'data-mjr-orig-ppad';
+  var PANEL_ORIG_TOP = 'data-mjr-orig-ptop';
+  var PANEL_SPAN = 'data-mjr-panel-span';
   var extendedPanels = [];
   function isPanelDialog(el) {
     var node = el;
@@ -3353,6 +3366,7 @@ final class BrowserSession: ObservableObject {
     el.setAttribute(PANEL_ORIG_MAXH, el.style.maxHeight || '');
     el.setAttribute(PANEL_ORIG_BOTTOM, el.style.bottom || '');
     el.setAttribute(PANEL_ORIG_PAD, el.style.paddingBottom || '');
+    el.setAttribute(PANEL_ORIG_TOP, el.style.top || '');
   }
   function extendOne(el, vh, top, px, withPad) {
     savePanelOriginals(el);
@@ -3363,6 +3377,49 @@ final class BrowserSession: ObservableObject {
     el.style.maxHeight = 'none';
     if (withPad !== false) el.style.paddingBottom = Math.max(0, px + 24) + 'px';
     el.setAttribute(PANEL_EXT, '1');
+  }
+  // v1.2.42: panel panjang YouTube (Mix/playlist) yang sudah
+  // mengembang direntangkan penuh setinggi HP: atasnya sampai
+  // status bar (top 0), bawahnya sampai pil browser. Tingginya
+  // dihitung tiap pass dari tinggi viewport saat itu
+  // (window.innerHeight — otomatis ikut HP-nya) dan posisi pil
+  // dari native (window.__mjrPillTop), bukan angka tetap.
+  // Syaratnya ketat supaya tidak melawan YouTube: kotak harus
+  // sudah diam (extendPanelScroller hanya jalan saat top scroller
+  // stabil antar-pass), harus jelas mengembang (top < 40%
+  // viewport — panel setengah di ~49% tidak kena), bukan panel
+  // fullscreen YouTube (kelas is-fullscreen: geometrinya milik
+  // YouTube; tanpa gate ini panel yang di-span bisa dibaca
+  // sebagai fullscreen lalu dilepas-pasang berulang), dan bukan
+  // dialog. Kalau kotaknya diposisikan lewat transform (bukan
+  // top), top:0 tidak mengubah apa-apa dan perilaku lamanya
+  // (extendOne ke bawah) yang jalan — tidak ada yang rusak.
+  function panelHasFullscreenClass(el) {
+    var node = el;
+    var hops = 0;
+    while (node && node !== document.body && node !== document.documentElement && hops < 6) {
+      if (node instanceof HTMLElement) {
+        var cls = node.className;
+        if (typeof cls === 'string' && (' ' + cls + ' ').indexOf(' is-fullscreen ') !== -1) return true;
+      }
+      node = parentOf(node);
+      hops++;
+    }
+    return false;
+  }
+  function spanPanelBoxTop(box, vh, px, z) {
+    var br = cssRect(box, z);
+    if (br.top >= vh * 0.4) return false;
+    if (panelHasFullscreenClass(box)) return false;
+    if (isPanelDialog(box)) return false;
+    var pillTop = (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) ? (window.__mjrPillTop / z) : (vh - px + 20);
+    savePanelOriginals(box);
+    box.style.top = '0px';
+    box.style.height = Math.max(0, pillTop) + 'px';
+    box.style.maxHeight = 'none';
+    box.setAttribute(PANEL_EXT, '1');
+    box.setAttribute(PANEL_SPAN, '1');
+    return true;
   }
   function extendPanelScroller(el, px, z) {
     var vh = window.innerHeight;
@@ -3420,7 +3477,11 @@ final class BrowserSession: ObservableObject {
       if (clips) extendOne(node, vh, nr.top, px);
       else if (isSheetBox) {
         if (full) { if (node.hasAttribute(PANEL_EXT)) restorePanelOne(node); }
-        else { extendOne(node, vh, nr.top, px, false); el.__mjrSheetBox = node; }
+        else if (spanPanelBoxTop(node, vh, px, z)) { el.__mjrSheetBox = node; }
+        else {
+          if (node.hasAttribute(PANEL_SPAN)) restorePanelOne(node);
+          extendOne(node, vh, nr.top, px, false); el.__mjrSheetBox = node;
+        }
       }
       node = parentOf(node);
       hops++;
@@ -3432,11 +3493,14 @@ final class BrowserSession: ObservableObject {
     el.style.maxHeight = el.getAttribute(PANEL_ORIG_MAXH) || '';
     el.style.bottom = el.getAttribute(PANEL_ORIG_BOTTOM) || '';
     el.style.paddingBottom = el.getAttribute(PANEL_ORIG_PAD) || '';
+    el.style.top = el.getAttribute(PANEL_ORIG_TOP) || '';
     el.removeAttribute(PANEL_ORIG_H);
     el.removeAttribute(PANEL_ORIG_MAXH);
     el.removeAttribute(PANEL_ORIG_BOTTOM);
     el.removeAttribute(PANEL_ORIG_PAD);
+    el.removeAttribute(PANEL_ORIG_TOP);
     el.removeAttribute(PANEL_EXT);
+    el.removeAttribute(PANEL_SPAN);
     el.removeAttribute(RELEASE_VOTES);
   }
   function restorePanelScroller(el) {
@@ -8035,6 +8099,10 @@ struct BrowserView: View {
             }
         }
         .onAppear { configureSession(geo: geo) }
+        // v1.2.42: teruskan sinyal pil-menciut ke store untuk opsi
+        // sembunyikan tab bar saat scroll (ContentView membaca flag
+        // ini; hanya berpengaruh saat opsinya nyala + tab Browser).
+        .onChange(of: session.chromeCollapsed) { store.tabBarHiddenByScroll = $0 }
         .onReceive(NotificationCenter.default.publisher(for: .mjrToggleSidebar)) { _ in
             withAnimation(.easeInOut(duration: 0.25)) { macSidebarVisible.toggle() }
         }
