@@ -2831,6 +2831,7 @@ final class BrowserSession: ObservableObject {
   var ORIG_TRANSFORM = 'data-mjr-orig-transform';
   var ORIG_TRANSLATE = 'data-mjr-orig-translate';
   var ORIG_TOP = 'data-mjr-orig-top';
+  var ORIG_TRANSITION = 'data-mjr-orig-transition';
   var NAT_CB = 'data-mjr-nat-cb';
   var LIFT_PX = 'data-mjr-lift-px';
   var DEAD_PX = 'data-mjr-dead-px';
@@ -3942,6 +3943,7 @@ final class BrowserSession: ObservableObject {
     el.style.transform = el.getAttribute(ORIG_TRANSFORM) || '';
     if (el.hasAttribute(ORIG_TOP)) el.style.top = el.getAttribute(ORIG_TOP) || '';
     if (el.hasAttribute(ORIG_TRANSLATE)) el.style.setProperty('translate', el.getAttribute(ORIG_TRANSLATE) || '');
+    if (el.hasAttribute(ORIG_TRANSITION)) el.style.setProperty('transition', el.getAttribute(ORIG_TRANSITION) || '');
     el.removeAttribute(LIFT_PX);
     el.removeAttribute(LIFT_BOTTOM);
     el.removeAttribute(LIFT_KIND_DIALOG);
@@ -3952,6 +3954,7 @@ final class BrowserSession: ObservableObject {
     el.removeAttribute(ORIG_TRANSFORM);
     el.removeAttribute(ORIG_TRANSLATE);
     el.removeAttribute(ORIG_TOP);
+    el.removeAttribute(ORIG_TRANSITION);
     el.removeAttribute(NAT_CB);
     el.removeAttribute('data-mjr-bg-cleared');
     el.removeAttribute(COVERED);
@@ -4211,10 +4214,12 @@ final class BrowserSession: ObservableObject {
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
     if (!el.hasAttribute(ORIG_TRANSLATE)) el.setAttribute(ORIG_TRANSLATE, el.style.getPropertyValue('translate') || '');
     if (!el.hasAttribute(ORIG_TOP)) el.setAttribute(ORIG_TOP, el.style.top || '');
+    if (!el.hasAttribute(ORIG_TRANSITION)) el.setAttribute(ORIG_TRANSITION, el.style.getPropertyValue('transition') || '');
     var origBottom = el.getAttribute(ORIG_BOTTOM) || '';
     var origTransform = el.getAttribute(ORIG_TRANSFORM) || '';
     var origTranslate = el.getAttribute(ORIG_TRANSLATE) || '';
     var origTop = el.getAttribute(ORIG_TOP) || '';
+    var origTransition = el.getAttribute(ORIG_TRANSITION) || '';
     // Reset ke posisi alami DULU (tulisan IDL/setProperty tanpa
     // prioritas MENGGANTIKAN deklarasi !important pass lalu), lalu
     // netralkan geseran halaman: pengukuran harus membaca rect
@@ -4223,11 +4228,20 @@ final class BrowserSession: ObservableObject {
     el.style.transform = origTransform;
     el.style.setProperty('translate', origTranslate);
     el.style.top = origTop;
+    el.style.setProperty('transition', origTransition);
     el.setAttribute(APPLIED_TRANSFORM_ATTR, origTransform);
     el.style.setProperty('translate', 'none', 'important');
     vcbMemo.delete(el);
     var r0 = cssRect(el, z);
     var cb = visibleContentBottom(el, z);
+    // Cap v1.2.62 (NAV-DBG 07:44 WIT): pemindaian turunan menemukan
+    // "konten" sampai 1500px+ DI BAWAH kotak bar (overflow
+    // tersembunyi halaman), sehingga cb — dan eff — membengkak
+    // sampai ribuan px seiring scroll. Konten bar bawah tidak
+    // pernah melewati bawah kotaknya sendiri: cap cb di bawah
+    // kotak. Kotak yang menggantung jauh di bawah viewport tetap
+    // memakai cb-nya (cb < bawah kotak, cap tidak menggigit).
+    if (cb > r0.bottom) cb = r0.bottom;
     var vh = window.innerHeight;
     var target;
     if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) target = (window.__mjrPillTop / z) - 24;
@@ -4253,6 +4267,11 @@ final class BrowserSession: ObservableObject {
     clearBarBackground(el, z);
     stylePivotItems(el);
     el.setAttribute(LIFT_PX, String(eff));
+    // Kunci transisi selama bar diangkat: transisi halaman (slide
+    // YouTube) membuat tiap penulisan ulang pin meluncur perlahan
+    // (±15px jitter) alih-alih menempel, dan merusak verifikasi
+    // pendaratan. Dikembalikan utuh oleh restore().
+    el.style.setProperty('transition', 'none', 'important');
     if (eff !== 0) {
       // Pin !important: harus menang atas tulisan inline halaman
       // per-scroll. Verifikasi lewat posisi pendaratan absolut
@@ -4521,6 +4540,7 @@ final class BrowserSession: ObservableObject {
         prev.style.transform = prev.getAttribute(ORIG_TRANSFORM) || '';
         if (prev.hasAttribute(ORIG_TOP)) prev.style.top = prev.getAttribute(ORIG_TOP) || '';
         if (prev.hasAttribute(ORIG_TRANSLATE)) prev.style.setProperty('translate', prev.getAttribute(ORIG_TRANSLATE) || '');
+        if (prev.hasAttribute(ORIG_TRANSITION)) prev.style.setProperty('transition', prev.getAttribute(ORIG_TRANSITION) || '');
         var sheet = isBottomSheet(prev, px, z);
         var dlg = !sheet && prev.hasAttribute(LIFT_KIND_DIALOG) && isOccludedDialog(prev, px, z);
         if (sheet || dlg) { liftSheet(prev, px, z); if (sheet) prev.setAttribute(LIFT_KIND_SHEET, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
@@ -4674,8 +4694,11 @@ final class BrowserSession: ObservableObject {
       // dikunci slide-nya; bar tertutup (covered) dilewati.
       el.style.setProperty('translate', 'none', 'important');
       if (eff !== 0) {
-        if (moved) applyPinTransformIfChanged(el, origTransform);
-        else applyPinTransformIfChanged(el, buildLiftedTransform(origTransform, eff, false, z));
+        // v1.2.62: buildLiftedTransform untuk KEDUA cabang — cabang
+        // moved=1 di v1.2.61 menulis origTransform polos dan
+        // menghilangkan kompensasi visual-viewport (vvShift),
+        // sehingga bar melompat naik sebesar vvTop saat vv-scroll.
+        applyPinTransformIfChanged(el, buildLiftedTransform(origTransform, eff, moved, z));
         var curB = parseFloat(el.style.getPropertyValue('bottom') || 'NaN');
         if (curB !== eff || el.style.getPropertyPriority('bottom') !== 'important') el.style.setProperty('bottom', eff + 'px', 'important');
       } else {
