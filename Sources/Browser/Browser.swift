@@ -6828,6 +6828,10 @@ struct BrowserView: View {
     @EnvironmentObject var store: DownloadStore
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) var scenePhase
+    /// Gaya kaca (Pengaturan → Tampilan): dipakai untuk menurunkan
+    /// chrome 6pt di mode Bening saja (v1.2.34), mengikuti tab bar
+    /// yang juga diturunkan 6pt — Reguler tidak berubah.
+    @Environment(\.mjrGlassStyle) private var glassStyle
     /// When the browser lives in the bottom tab bar, "Kembali ke
     /// Download" switches to the Downloads tab instead of dismissing.
     var onExitToDownloads: (() -> Void)? = nil
@@ -7818,7 +7822,11 @@ struct BrowserView: View {
         // Lift the chrome above the tab bar by the real bottom
         // safe-area inset, so the searchbar stays above the tab bar
         // while the page still paints to the physical bottom edge.
-        .padding(.bottom, bottomSafeInset + 6)
+        // v1.2.34, khusus Bening: celah 6pt dihapus (chrome turun
+        // 6pt) mengikuti tab bar kustom yang diturunkan 6pt di
+        // ContentView; bingkai terukur (NavBarFrameKey) ikut
+        // bergeser, jadi clearance lift script menyesuaikan sendiri.
+        .padding(.bottom, bottomSafeInset + (glassStyle == .clear ? 0 : 6))
         .animation(.spring(response: 0.5, dampingFraction: 0.9, blendDuration: 0), value: session.chromeCollapsed)
         }
     }

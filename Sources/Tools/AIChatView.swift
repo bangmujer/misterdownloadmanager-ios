@@ -11,8 +11,23 @@ import AVFoundation
 // configured with a base URL, a model name and an API key. Chats persist
 // in sessions grouped into projects, Kimi-style, via AIChatStore.
 
+/// Inset bawah safe area kolom chat, diukur lewat PreferenceKey
+/// (v1.2.34): di mode Bening, inset ini sudah mencakup tinggi bar
+/// tab kustom (safeAreaInset ContentView menyesuaikan safe area
+/// turunannya — mekanisme yang sama dipakai chrome browser),
+/// sehingga kolom chat bisa memarkir composer di atas kapsul.
+private struct AIChatBottomInsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct AIChatView: View {
     @EnvironmentObject var store: DownloadStore
+    /// Gaya kaca (Pengaturan → Tampilan) + inset bawah terukur:
+    /// dipakai untuk memarkir composer di atas kapsul tab bar
+    /// kustom di mode Bening saja (v1.2.34).
+    @Environment(\.mjrGlassStyle) private var glassStyle
+    @State private var bottomSafeInset: CGFloat = 0
     @StateObject private var chatStore = AIChatStore()
     @State private var showingSidebar = false
     @State private var sidebarSearch = ""
@@ -329,8 +344,26 @@ struct AIChatView: View {
             // column's bottom edge above the pill, so the field only
             // needs a small gap — the old 72pt (from the discarded
             // bar-height measurement) floated it far above the bar.
-            .padding(.bottom, 12)
+            // v1.2.34, khusus Bening (iPhone saja): cabang tab bar
+            // kustom memakai ZStack + safeAreaInset, yang TIDAK
+            // mengecilkan tinggi VStack kolom ini seperti TabView —
+            // composer mendarat di dasar fisik layar, di bawah
+            // kapsul bening, dan teksnya kelihatan menembus kaca.
+            // bottomSafeInset terukur (34pt home indicator + tinggi
+            // bar tab kustom) + celah 8pt memarkir composer tepat
+            // di atas kapsul, termasuk saat MiniPlayer tampil (bar
+            // lebih tinggi, inset terukur ikut membesar). Lantai
+            // 107pt (= 34 + 2 + 63 kapsul + 8 celah) menahan
+            // frame pertama sebelum pengukuran tiba. iPad/Mac dan
+            // mode Reguler tetap 12pt seperti semula.
+            .padding(.bottom, UIDevice.current.userInterfaceIdiom == .phone && glassStyle == .clear ? max(bottomSafeInset + 8, 107) : 12)
             .background(Color.mjrBackground)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: AIChatBottomInsetKey.self, value: proxy.safeAreaInsets.bottom)
+                }
+            )
+            .onPreferenceChange(AIChatBottomInsetKey.self) { bottomSafeInset = $0 }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingSettings) {
                 AIChatSettingsView(provider: $provider, model: $model, endpoint: $endpoint, apiKey: $apiKey, keySaved: $keySaved)

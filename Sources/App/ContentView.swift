@@ -8,6 +8,13 @@ enum AppTab: Hashable {
     case downloads, browser, ai, files, tools
 }
 
+/// Lebar kapsul tab bar kustom, diukur lewat PreferenceKey supaya
+/// posisi jari saat scrub bisa dipetakan ke segmen tab (v1.2.34).
+private struct TabBarWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct ContentView: View {
     @EnvironmentObject var store: DownloadStore
     @StateObject private var player = MediaPlayer()
@@ -37,6 +44,19 @@ struct ContentView: View {
     /// Namespace gelembung seleksi tab bar kustom (v1.2.33): pil
     /// seleksi menggeser antar tab lewat matchedGeometryEffect.
     @Namespace private var tabSelectionNamespace
+    /// Scrub tab bar kustom (v1.2.34): tekan lama lalu geser kiri/
+    /// kanan seperti TabView sistem — lensa kaca mengikuti jari,
+    /// gelembung berpindah antar segmen, tab baru dipilih saat jari
+    /// diangkat. Hanya mode Bening; Reguler memakai efek bawaan
+    /// TabView sistem.
+    @State private var scrubbing = false
+    @State private var scrubTab: AppTab?
+    @State private var scrubX: CGFloat = 0
+    @State private var tabBarWidth: CGFloat = 0
+
+    /// Segmen yang sedang disorot gelembung: saat scrub, segmen di
+    /// bawah jari; kalau tidak, tab yang terpilih.
+    private var bubbleTab: AppTab { scrubbing ? (scrubTab ?? selectedTab) : selectedTab }
 
     var body: some View {
         Group {
@@ -100,6 +120,11 @@ struct ContentView: View {
                             customTabBar
                             toolsDiscButton
                         }
+                        // v1.2.34, khusus Bening: bar diturunkan 6pt
+                        // (offset visual saja; tinggi inset tidak
+                        // berubah, jadi clearance konten di atasnya
+                        // tetap seperti semula).
+                        .offset(y: 6)
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 2)
@@ -187,7 +212,86 @@ struct ContentView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 8)
         .mjrGlassCapsule()
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: TabBarWidthKey.self, value: proxy.size.width)
+            }
+        )
+        .onPreferenceChange(TabBarWidthKey.self) { tabBarWidth = $0 }
+        .overlay(alignment: .leading) {
+            if scrubbing {
+                scrubLens
+            }
+        }
+        .gesture(scrubGesture)
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: selectedTab)
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: scrubTab)
+    }
+
+    /// Lensa kaca scrub (v1.2.34): lingkaran kaca yang mengikuti
+    /// jari saat tekan lama + geser, seperti lensa TabView sistem
+    /// di video referensi — isi di bawahnya dibiaskan kaca
+    /// (glassEffect .regular; di iOS lama material tipis). Ini
+    /// pendekatan visual, bukan mesin scrub sistem: lensanya
+    /// mengikuti jari terus-menerus, gelembungnya berpindah
+    /// antar segmen, tab dipilih saat jari diangkat.
+    private var scrubLens: some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                Circle()
+                    .fill(.clear)
+                    .glassEffect(.regular, in: Circle())
+            } else {
+                Circle().fill(.ultraThinMaterial)
+            }
+        }
+        .frame(width: 84, height: 84)
+        .overlay(Circle().stroke(.white.opacity(0.45), lineWidth: 1))
+        .offset(x: scrubX - 42)
+    }
+
+    /// Tekan lama (0,3 dtk) lalu geser: lensa mengikuti jari,
+    /// gelembung berpindah segmen dengan haptic tiap pindah, tab
+    /// baru dipilih saat jari diangkat. Ketukan biasa tetap jalan
+    /// lewat Button masing-masing (long-press yang gagal tidak
+    /// menelan tap).
+    private var scrubGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.3)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onChanged { value in
+                switch value {
+                case .first(true):
+                    scrubbing = true
+                case .second(true, let drag):
+                    if let drag {
+                        scrubX = min(max(drag.location.x, 0), tabBarWidth)
+                        let next = tab(at: drag.location.x)
+                        if next != nil, next != scrubTab {
+                            MJRHaptics.select()
+                        }
+                        scrubTab = next
+                    }
+                default:
+                    break
+                }
+            }
+            .onEnded { value in
+                if case .second(true, let drag) = value, let drag, let tab = tab(at: drag.location.x) {
+                    selectedTab = tab
+                }
+                scrubbing = false
+                scrubTab = nil
+            }
+    }
+
+    /// Segmen tab di posisi x (koordinat lokal kapsul): empat tombol
+    /// sama lebar di dalam padding horizontal 6pt kapsul.
+    private func tab(at x: CGFloat) -> AppTab? {
+        guard tabBarWidth > 0 else { return nil }
+        let segment = (tabBarWidth - 12) / 4
+        guard segment > 0 else { return nil }
+        let index = min(3, max(0, Int(floor((x - 6) / segment))))
+        return [.downloads, .browser, .ai, .files][index]
     }
 
     private func tabBarButton(tab: AppTab, title: LocalizedStringKey, systemImage: String) -> some View {
@@ -198,9 +302,9 @@ struct ContentView: View {
                 Image(systemName: systemImage)
                     .font(.system(size: 20))
                 Text(title)
-                    .font(.system(size: 10, weight: selectedTab == tab ? .semibold : .regular))
+                    .font(.system(size: 10, weight: bubbleTab == tab ? .semibold : .regular))
             }
-            .foregroundStyle(selectedTab == tab ? Color.mjrAccent : Color.mjrMuted)
+            .foregroundStyle(bubbleTab == tab ? Color.mjrAccent : Color.mjrMuted)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
@@ -209,7 +313,7 @@ struct ContentView: View {
         .accessibilityLabel(Text(title))
         .padding(2)
         .background {
-            if selectedTab == tab {
+            if bubbleTab == tab {
                 Capsule()
                     .fill(Color.mjrAccent.opacity(0.16))
                     .matchedGeometryEffect(id: "mjrTabSelectionBubble", in: tabSelectionNamespace)
@@ -485,7 +589,14 @@ struct ContentView: View {
                 }
             }
         }
-        .searchable(text: $store.searchText, prompt: "Search downloads")
+        // v1.2.34, khusus Bening: kolom Search dipaksa ke laci
+        // navigation bar dan selalu tampil. Penempatan otomatis
+        // iOS 26 menaruh kolom Search di bawah (tepat di zona
+        // kapsul tab bar kustom), sehingga placeholder-nya
+        // kelihatan menembus kaca bening dan tertutup kapsul.
+        // Mode Reguler memakai penempatan otomatis sistem seperti
+        // semula, karena TabView sistem yang mengaturnya.
+        .searchable(text: $store.searchText, placement: store.browserSettings.glassStyle == .clear ? .navigationBarDrawer(displayMode: .always) : .automatic, prompt: "Search downloads")
         .refreshable { store.checkClipboard() }
         .scrollContentBackground(.hidden)
         .background(Color.mjrBackground)
