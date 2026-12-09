@@ -3014,6 +3014,32 @@ final class BrowserSession: ObservableObject {
     }
     return isShellBar(el, z);
   }
+  // v1.2.56: bar chrome (fixed/sticky/absolute) yang digeser halaman
+  // ke bawah viewport (hide-on-scroll: kotak menggantung ratusan px
+  // di bawah layar, log TABDBG-YT v1.5) tetap dipertahankan
+  // terangkat: yang pergi hanya posisinya, bukan elemennya.
+  // Gerbang kotak sama dengan fallback isBottomBar, TANPA gerbang
+  // bawah/isi — gantungan berapa pun diterima karena lift()
+  // mengimbanginya lewat hang. Konten alur (static/relative) tetap
+  // lewat jalur rilis biasa, supaya tombol/kartu yang cuma mampir
+  // di bawah layar saat scroll tidak menempel jadi pil melayang.
+  function isSlidBar(el, px, z) {
+    if (!(el instanceof HTMLElement)) return false;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    var pos = cs.position;
+    if (pos !== 'fixed' && pos !== 'sticky' && pos !== 'absolute') return false;
+    if (isDialogOrNotice(el)) return false;
+    if (isDockedSheet(el, z)) return false;
+    var vh = window.innerHeight;
+    var r = cssRect(el, z);
+    if (r.height <= 0 || r.height > vh * 0.45) return false;
+    if (r.width < 40) return false;
+    if (r.top < vh * 0.5) return false;
+    if (r.bottom <= vh) return false;
+    if (visibleContentBottom(el, z) === -Infinity) return false;
+    return true;
+  }
   // Tall bottom-anchored panels (bottom sheets): taller than a nav
   // bar, up to 92% of the viewport so fullscreen takeovers stay
   // put. Their content is the working area (unlike a short notice),
@@ -4055,6 +4081,15 @@ final class BrowserSession: ObservableObject {
     // The visible content ends 24px above the pill top (see liftEff),
     // so labels clear the pill with room to spare even when px reads low.
     var eff = liftEff(px, dead, z);
+    // v1.2.56: bar yang digeser halaman ke bawah (hide-on-scroll
+    // YouTube: kotak menggantung ratusan px di bawah viewport, log
+    // TABDBG-YT v1.5) harus tetap terangkat di atas pil — eff
+    // ditambah gantungan alaminya, supaya tepi bawah ISI berakhir
+    // 24px di atas pil juga saat bar sedang kegeser. Bar diam
+    // (hang<=0) tidak berubah; rumusnya berlaku di kedua mode
+    // liftEff (pillTop ditanam maupun fallback chromeBottom).
+    var hang = Math.max(0, r0.bottom - window.innerHeight);
+    eff += hang;
     var prevPx = el.getAttribute(LIFT_PX);
     // Hold the lift steady while scrolling: the native chrome height
     // jitters a few px between layout passes as the page scrolls,
@@ -4064,7 +4099,9 @@ final class BrowserSession: ObservableObject {
     // lift unless the new value moved a lot — a real layout change
     // (banner, rotation). At rest the settled value is adopted, so
     // the hold never freezes a wrong height.
-    if (prevPx !== null && (Date.now() - lastScrollAt) < 500) {
+    // hang>0 = bar sedang kegeser halaman: pakai nilai segar tiap
+    // pass, jangan ditahan — penahan hanya untuk jitter kecil bar diam.
+    if (hang <= 0 && prevPx !== null && (Date.now() - lastScrollAt) < 500) {
       var prevEff = parseFloat(prevPx);
       if (Math.abs(eff - prevEff) <= 16) eff = prevEff;
     }
@@ -4272,7 +4309,10 @@ final class BrowserSession: ObservableObject {
     var r0 = { top: raw.top / z, bottom: raw.bottom / z, left: raw.left / z, right: raw.right / z, height: raw.height / z, width: raw.width / z };
     var cb = visibleContentBottom(el, z);
     var dead = cb > -Infinity ? Math.max(0, r0.bottom - cb) : 0;
-    var eff = liftEff(px, dead, z);
+    // v1.2.56: titik terangkat bar yang kegeser dihitung dengan eff
+    // terkompensasi gantungan yang sama seperti lift(), supaya
+    // pemeriksaan tertutup menguji tempat pendaratan yang benar.
+    var eff = liftEff(px, dead, z) + Math.max(0, r0.bottom - window.innerHeight);
     if (eff <= 0) return false;
     var top = r0.top - eff;
     var bottom = r0.bottom - eff;
@@ -4319,6 +4359,10 @@ final class BrowserSession: ObservableObject {
         else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) {
           var barOnly = isBottomBar(prev, px, 70, z) && !isOccludedDialog(prev, px, z);
           if (barOnly && liftSpotCovered(prev, px, z)) { restore(prev); prev.setAttribute(COVERED, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+          else { prev.removeAttribute(COVERED); lift(prev, px, z); prev.removeAttribute(LIFT_KIND_SHEET); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        }
+        else if (isSlidBar(prev, px, z)) {
+          if (liftSpotCovered(prev, px, z)) { restore(prev); prev.setAttribute(COVERED, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
           else { prev.removeAttribute(COVERED); lift(prev, px, z); prev.removeAttribute(LIFT_KIND_SHEET); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
         }
         else if (voteToRelease(prev)) { restore(prev); log('release ' + describe(prev)); }

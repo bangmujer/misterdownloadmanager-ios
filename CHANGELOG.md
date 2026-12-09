@@ -1,3 +1,7 @@
+## [1.2.56] - 2026-12-10
+
+- Tab bar web yang digeser halaman ke bawah (hide-on-scroll YouTube) kini tetap terangkat di atas pil: akar masalah dari log TABDBG-YT v1.5 + screenshot perangkat (bar di `bottom:0` ketimpa pil kecil, padahal script sempat `lift` lalu `release` 2x) — loop kept me-rilis bar begitu kotak alaminya menggantung di bawah viewport, dan `eff` tidak mengimbangi geserannya. Sekarang bar chrome (fixed/sticky/absolute) yang kegeser dipertahankan (`isSlidBar`, gerbang kotak tanpa gerbang bawah/isi) dan `lift()` menambah gantungan alami ke `eff`, supaya tepi bawah isi berakhir 24px di atas pil juga saat bar sedang kegeser; penahan scroll dilewati saat bar kegeser. Konten alur tetap lewat jalur rilis biasa. Berlaku umum semua web, tanpa perubahan Swift/native (pengukuran pil v1.2.55 sudah terbukti dari log: `pillTop` angka beneran).
+
 ## [1.2.55] - 2026-12-10
 
 - Jalur ukur pil diperbaiki di akar masalahnya (terbukti dari log TABDBG-YT v1.5 build v1.2.54: `pillTop` tetap 0 meski force-push saat pil menciut sudah ada — nilai PreferenceKey `NavBarFrameKey` tidak pernah sampai ke handler, jadi guard ukur selalu gagal dan halaman hanya menerima default 0/120). Bingkai navbar kini dibaca lewat callback `NavBarFrameReader` langsung (onAppear + onChange frame, tanpa PreferenceKey) dan guard ukur tidak lagi bergantung pada pengiriman `WebViewFrameKey`; tiap perubahan bingkai langsung menanam geometri pil segar ke halaman, supaya tab bar web bisa ikut turun ke pil kecil saat scroll down. Tanpa perubahan JS lift.
