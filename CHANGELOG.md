@@ -1,3 +1,7 @@
+## [1.2.49] - 2026-12-09
+
+- Perbaikan build: v1.2.47 dan v1.2.48 gagal compile di semua target karena satu baris regex JS baru (dialog guard `isDialogLike`) memakai `\s` tunggal di dalam literal string Swift `"""` — Swift membacanya sebagai escape sequence tidak valid. Sekarang ditulis `\\s` seperti regex lain di literal yang sama. Tidak ada perubahan perilaku selain build yang jalan lagi.
+
 ## [1.2.48] - 2026-12-09
 
 - Cakram Back ("<") ditampilkan lagi di floating navbar browser atas permintaan user, membalik penghapusan di 1.2.44: cakram kaca 44pt di kiri pil alamat, hanya saat chrome expanded (collapsed tetap pil kecil). Ketuk untuk mundur (redup kalau tidak bisa mundur), tekan lama untuk membuka sheet riwayat-mundur; menu "Riwayat Mundur" tetap ada.

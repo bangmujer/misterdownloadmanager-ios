@@ -5954,7 +5954,7 @@ final class BrowserSession: ObservableObject {
         if (role === 'dialog' || role === 'alertdialog' || role === 'alert') return true;
         if (el.getAttribute && el.getAttribute('aria-modal') === 'true') return true;
         var cn = (typeof el.className === 'string') ? el.className : '';
-        if (/(^|\s)(modal|dialog|popup|popover)(\s|$)/i.test(cn)) return true;
+        if (/(^|\\s)(modal|dialog|popup|popover)(\\s|$)/i.test(cn)) return true;
         var n = el.parentElement;
         for (var d = 0; d < 4 && n; d++) {
           var nr = ((n.getAttribute && n.getAttribute('role')) || '').toLowerCase();
