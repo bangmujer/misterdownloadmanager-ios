@@ -2982,7 +2982,25 @@ final class BrowserSession: ObservableObject {
     if (!(el instanceof HTMLElement)) return false;
     var cs = window.getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
-    if (!rectIsBar(cssRect(el, z), window.innerHeight, px, slack)) return false;
+    var vh = window.innerHeight;
+    var r = cssRect(el, z);
+    if (!rectIsBar(r, vh, px, slack)) {
+      // Kotak menggantung di bawah viewport tapi isi yang kelihatan
+      // berakhir di tepi bawah layar (pivot bar YouTube, log TABDBG-YT
+      // v1.5: box bottom 881 padahal vh 793, isi berakhir ~847, dalam
+      // slack 70 — script sempat lift eff=124 lalu melepasnya karena
+      // gerbang kotak ini): terima dari tepi bawah ISI, bukan kotak.
+      // Gerbang atas/tinggi/lebar tetap dari kotak, dan gantungan
+      // dibatasi 200px, supaya elemen yang jauh dari bawah tidak lolos.
+      var hang = r.bottom - vh;
+      if (hang <= 0 || hang > 200) return false;
+      var cb = visibleContentBottom(el, z);
+      if (cb === -Infinity) return false;
+      if (r.height <= 0 || r.height > vh * 0.45) return false;
+      if (r.width < 40) return false;
+      if (r.top < vh * 0.5) return false;
+      if (Math.abs(cb - vh) > slack && !(px > 0 && Math.abs(cb - (vh - px)) <= slack)) return false;
+    }
     if (isDialogOrNotice(el)) return false;
     if (isDockedSheet(el, z)) return false;
     var pos = cs.position;

@@ -1,3 +1,7 @@
+## [1.2.54] - 2026-12-10
+
+- Perbaikan tab bar YouTube (akar masalah terbukti dari log TABDBG-YT v1.5: script sempat `lift` pivot bar eff=124 lalu `release` dan `no bar at bottom` — kotak bar menggantung 88px di bawah viewport, shadow root tidak ada). Gerbang `isBottomBar` sekarang content-aware: kotak yang menggantung ≤200px di bawah viewport diterima kalau tepi bawah ISI yang kelihatan berada dalam slack dari tepi bawah layar; gerbang atas/tinggi/lebar tetap dari kotak. Berlaku umum untuk semua web, bukan patch khusus YouTube. Mencakup perbaikan build v1.2.53 (v1.2.53 tidak sempat rilis karena tersusul batch ini).
+
 ## [1.2.53] - 2026-12-10
 
 - Perbaikan build v1.2.52 (gagal compile di Catalyst Intel + Native arm64, exit 65): file view forensik baru tidak punya `import` sama sekali di target iOS/Catalyst sehingga semua simbol SwiftUI tidak dikenal, dan semua struct view barunya `private` sehingga file lain tidak bisa melihatnya — sekarang `import Foundation/SwiftUI/UniformTypeIdentifiers` + struct view-nya internal di kedua file baru. Di Native, modifier `.autocapitalization` (khusus iOS) dihapus dari satu TextField, tinggal `.autocorrectionDisabled()`. Dua komputasi statistik (`slowest`/`largest`) ditulis ulang dengan loop eksplisit supaya compiler tidak kehabisan waktu. Tidak ada perubahan perilaku dari v1.2.52.
