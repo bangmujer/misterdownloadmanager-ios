@@ -4076,139 +4076,27 @@ final class BrowserSession: ObservableObject {
     }
     return Math.max(0, px + 38 - dead);
   }
-  // v1.2.60: pin dari PENGUKURAN ALAMI. liftEff lama mengasumsikan
-  // tepi bawah isi bar = bawah viewport, sehingga bar yang naturalnya
-  // sudah tinggi (top-anchored seperti pivot YouTube, atau kegeser
-  // halaman ke atas) diangkat berlebih dan melayang di tengah layar
-  // (video 03:54 WIT), dan penahan scroll membekukan nilai basi
-  // selama slide halaman. Di sini eff dihitung dari tepi bawah ISI
-  // ALAMI (sesudah reset ke original + netralisasi geseran
-  // `translate` halaman) ke target 24px di atas pil — bar yang sudah
-  // pas tidak diangkat (eff=0), bar yang kegeser ke bawah
-  // terkompensasi otomatis karena cb-nya memang di bawah. Penahan
-  // hanya bila posisi alami STABIL. Pin diverifikasi: bottom ditulis
-  // lalu diukur; kalau tidak bergerak (top-anchored) angkat via
-  // transform; kalau masih tidak bergerak pecahkan over-constraint
-  // (top:auto) supaya bottom menjadi efektif.
+  // v1.2.63: pin UMPAN-BALIK dari rect yang dirender. Posisi
+  // natural bar fixed bottom:0 HANYUT seiring scroll di web view
+  // ini: containing block-nya 825,57px (bukan 743) dan tepi
+  // atasnya bergeser scrollY/9 terhadap viewport, jadi bawah
+  // kotak natural = 825,57 + scrollY/9 (GEO 15:29 WIT: wY=6169
+  // -> 1511, wY=12269 -> 2189, slope 1/9 persis; natural computed
+  // top=769,57px bottom=0px, tanpa tulisan inline YouTube).
+  // SEMUA eff yang diukur dari posisi natural (reset + cb, s.d.
+  // v1.2.62, termasuk cap cb di bawah kotak) mewarisi hanyut itu
+  // dan lift-px tumbuh selamanya. Di sini tidak ada reset dan
+  // tidak ada ukur cb untuk eff: pin baru = pin lama + selisih
+  // rect sekarang ke target. Rect adalah kebenaran render saat
+  // ini, jadi tulisan halaman antar-pass, slide, dan hanyut CB
+  // langsung dikoreksi pass berikutnya. Dua arah dipertahankan
+  // (delta negatif = tarik turun, delta besar = angkat jauh),
+  // begitu juga verifikasi pendaratan + fallback transform dan
+  // top:auto, kunci translate/transisi, dan kompensasi vv.
   // v1.2.61: tulis transform pin dengan prioritas !important (paralel
   // dengan applyTransformIfChanged yang tanpa prioritas). Berbagi
   // APPLIED_TRANSFORM_ATTR: string yang sama berarti nilai yang
   // sama, prioritas tidak mengubah hasil render-nya.
-  function applyPinTransformIfChanged(el, nextTransform) {
-    if (!el) return;
-    var prevApplied = el.getAttribute(APPLIED_TRANSFORM_ATTR);
-    if (prevApplied === nextTransform) return;
-    el.style.setProperty('transform', nextTransform, 'important');
-    el.setAttribute(APPLIED_TRANSFORM_ATTR, nextTransform);
-  }
-  // Tanda node bar yang lepas (re-render halaman mengganti node):
-  // tag + maksimal 3 class pertama. Tanpa class dan tanpa tag
-  // custom (tanda '-'), tidak ada tanda yang aman — kembalikan ''.
-  function barSignature(el) {
-    if (!el || !el.tagName) return '';
-    var tag = el.tagName.toLowerCase();
-    var cls = [];
-    if (el.classList) {
-      for (var i = 0; i < el.classList.length && cls.length < 3; i++) cls.push(el.classList[i]);
-    }
-    if (!cls.length && tag.indexOf('-') === -1) return '';
-    var sel = tag;
-    for (var j = 0; j < cls.length; j++) {
-      var c = cls[j];
-      if (!c) continue;
-      try { sel += '.' + ((window.CSS && CSS.escape) ? CSS.escape(c) : c.replace(/([^a-zA-Z0-9_-])/g, '\\$1')); } catch (e) { sel += '.' + c; }
-    }
-    return sel;
-  }
-  function rememberLostBar(el) {
-    var sel = barSignature(el);
-    if (!sel) return;
-    for (var i = 0; i < lostBarSigs.length; i++) {
-      if (lostBarSigs[i].sel === sel) { lostBarSigs[i].until = Date.now() + 60000; return; }
-    }
-    if (lostBarSigs.length >= 8) lostBarSigs.shift();
-    lostBarSigs.push({ sel: sel, until: Date.now() + 60000 });
-  }
-  // Cari node pengganti bar yang lepas: discovery utama hanya
-  // hit-test di titik bawah viewport, sehingga node pengganti yang
-  // naturalnya mengambang tinggi tidak pernah ditemukan. Scan ini
-  // hanya untuk tanda yang diingat (maks 8, kedaluwarsa 60 dtk),
-  // hanya elemen fixed/sticky yang kelihatan dan seukuran bar —
-  // tombol statis dalam alur halaman (kasus Vidio) tidak kena.
-  function scanLostBars(px, z) {
-    if (!lostBarSigs.length) return;
-    var now = Date.now();
-    var vh = window.innerHeight;
-    for (var s = lostBarSigs.length - 1; s >= 0; s--) {
-      var sig = lostBarSigs[s];
-      if (sig.until < now) { lostBarSigs.splice(s, 1); continue; }
-      var found = null;
-      var cands;
-      try { cands = document.querySelectorAll(sig.sel); } catch (e) { lostBarSigs.splice(s, 1); continue; }
-      for (var i = 0; i < cands.length; i++) {
-        var el = cands[i];
-        if (!el.isConnected || lifted.indexOf(el) !== -1) continue;
-        if (el.hasAttribute(COVERED) || el.hasAttribute(LIFT_KIND_DIALOG) || el.hasAttribute(LIFT_KIND_SHEET)) continue;
-        var cs = window.getComputedStyle(el);
-        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-        if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
-        var r = cssRect(el, z);
-        if (r.height < 16 || r.height > vh * 0.45 || r.width < 40) continue;
-        if (r.bottom <= 0 || r.top >= vh) continue;
-        if (visibleContentBottom(el, z) === -Infinity) continue;
-        found = el; break;
-      }
-      if (found) {
-        lostBarSigs.splice(s, 1);
-        var sheet = isBottomSheet(found, px, z);
-        lifted.push(found);
-        if (sheet) { found.setAttribute(LIFT_KIND_SHEET, '1'); liftSheet(found, px, z); }
-        else { var eff = lift(found, px, z); log('liftReplaced ' + describe(found) + ' px=' + px + ' eff=' + eff); }
-      }
-    }
-  }
-  // Kunci ulang bar yang diangkat saat window scroll: tulisan
-  // halaman per-scroll bisa menggeser bar antar-pass apply()
-  // (throttle 350ms). Hanya bar yang rect-nya benar-benar bergerak
-  // >2px yang di-lift ulang; sisanya satu baca rect per bar.
-  function relockKeptBars() {
-    if (!lifted || !lifted.length) return;
-    var px = window.__mjrChromeBottom || 0;
-    var z = zoom();
-    for (var i = 0; i < lifted.length; i++) {
-      var el = lifted[i];
-      if (!el || !el.isConnected) continue;
-      if (el.hasAttribute(LIFT_KIND_DIALOG) || el.hasAttribute(LIFT_KIND_SHEET) || el.hasAttribute(COVERED)) continue;
-      var want = parseFloat(el.getAttribute(LIFT_BOTTOM) || 'NaN');
-      if (isNaN(want)) continue;
-      var nowB = cssRect(el, z).bottom;
-      if (Math.abs(nowB - want) > 2) lift(el, px, z);
-    }
-  }
-  var scrollRelockRafId = null;
-  function scheduleScrollRelock() {
-    if (scrollRelockRafId !== null) return;
-    scrollRelockRafId = requestAnimationFrame(function () {
-      scrollRelockRafId = null;
-      try { relockKeptBars(); } catch (e) {}
-    });
-  }
-  // v1.2.61: POSITION LOCK. v1.2.60 membuktikan pin BISA menahan
-  // (log 06:12 WIT: rect tepat 24px di atas pil) tapi bar tetap
-  // melayang/hilang di video: posisi alami pivot YouTube itu
-  // scroll-linked ratusan px (cb alami 2297 di scroll dalam), dan
-  // lift lama hanya mendorong KE ATAS (eff>=0) — bar yang naturalnya
-  // sudah DI ATAS target dibiarkan mengambang, dan tulisan halaman
-  // per-scroll (translate/transform) mengalahkan pin antar-pass
-  // (throttle 350ms). Di sini: (1) pin DUA ARAH — eff = cb-target
-  // boleh negatif, bar yang terlalu tinggi DITARIK TURUN ke target;
-  // (2) pin ditulis !important supaya menang atas tulisan halaman,
-  // diverifikasi lewat posisi pendaratan (bukan arah gerak), dengan
-  // fallback transform lalu top:auto; (3) geseran `translate`
-  // halaman tetap dinetralkan; (4) relock per-frame saat scroll
-  // (scheduleScrollRelock) + scan node pengganti (scanLostBars)
-  // menutup celah antar-pass dan re-render. Berlaku umum, bukan
-  // patch per situs; sheet/dialog tidak disentuh jalur ini.
   function lift(el, px, z) {
     if (!el.hasAttribute(ORIG_BOTTOM)) el.setAttribute(ORIG_BOTTOM, el.style.bottom || '');
     if (!el.hasAttribute(ORIG_TRANSFORM)) el.setAttribute(ORIG_TRANSFORM, el.style.transform || '');
@@ -4220,76 +4108,79 @@ final class BrowserSession: ObservableObject {
     var origTranslate = el.getAttribute(ORIG_TRANSLATE) || '';
     var origTop = el.getAttribute(ORIG_TOP) || '';
     var origTransition = el.getAttribute(ORIG_TRANSITION) || '';
-    // Reset ke posisi alami DULU (tulisan IDL/setProperty tanpa
-    // prioritas MENGGANTIKAN deklarasi !important pass lalu), lalu
-    // netralkan geseran halaman: pengukuran harus membaca rect
-    // alami tanpa slide, bukan rect terangkat/kegeser pass lalu.
-    el.style.bottom = origBottom;
-    el.style.transform = origTransform;
-    el.style.setProperty('translate', origTranslate);
-    el.style.top = origTop;
-    el.style.setProperty('transition', origTransition);
-    el.setAttribute(APPLIED_TRANSFORM_ATTR, origTransform);
+    if (!isFinite(z) || z <= 0) z = 1;
+    // Tanpa reset: geseran `translate` halaman tetap dinetralkan
+    // (bagian dari pin), tapi bottom/transform/top dibiarkan apa
+    // adanya supaya rect yang dibaca adalah posisi terpin saat ini.
     el.style.setProperty('translate', 'none', 'important');
-    vcbMemo.delete(el);
-    var r0 = cssRect(el, z);
-    var cb = visibleContentBottom(el, z);
-    // Cap v1.2.62 (NAV-DBG 07:44 WIT): pemindaian turunan menemukan
-    // "konten" sampai 1500px+ DI BAWAH kotak bar (overflow
-    // tersembunyi halaman), sehingga cb — dan eff — membengkak
-    // sampai ribuan px seiring scroll. Konten bar bawah tidak
-    // pernah melewati bawah kotaknya sendiri: cap cb di bawah
-    // kotak. Kotak yang menggantung jauh di bawah viewport tetap
-    // memakai cb-nya (cb < bawah kotak, cap tidak menggigit).
-    if (cb > r0.bottom) cb = r0.bottom;
-    var vh = window.innerHeight;
-    var target;
-    if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) target = (window.__mjrPillTop / z) - 24;
-    else target = vh - px - 38;
-    // Dua arah: cb di bawah target -> angkat (eff positif); cb di
-    // atas target -> tarik turun (eff negatif). eff=0 -> sudah pas.
-    var eff = 0;
-    if (cb > -Infinity) eff = cb - target;
-    // Hold: tahan hanya bila posisi alami stabil (bar tidak sedang
-    // kegeser halaman) dan eff baru dekat dengan eff lama. Kalau
-    // posisi alami bergerak, pakai nilai segar tiap pass supaya lift
-    // tidak membeku di nilai basi selama slide.
-    var prevPx = el.getAttribute(LIFT_PX);
-    var prevNat = el.getAttribute(NAT_CB);
-    if (prevPx !== null && prevNat !== null && prevNat !== '' && (Date.now() - lastScrollAt) < 500) {
-      var prevEff = parseFloat(prevPx);
-      if (Math.abs(cb - parseFloat(prevNat)) <= 16 && Math.abs(eff - prevEff) <= 16) eff = prevEff;
-    }
-    el.setAttribute(NAT_CB, cb > -Infinity ? String(cb) : '');
-    // Re-assert on every pass: pages rewrite a bar's inline styles
-    // between passes (SPA re-renders, hide-on-scroll transforms),
-    // and returning early would leave the page's rewrite in place.
-    clearBarBackground(el, z);
-    stylePivotItems(el);
-    el.setAttribute(LIFT_PX, String(eff));
     // Kunci transisi selama bar diangkat: transisi halaman (slide
     // YouTube) membuat tiap penulisan ulang pin meluncur perlahan
     // (±15px jitter) alih-alih menempel, dan merusak verifikasi
     // pendaratan. Dikembalikan utuh oleh restore().
     el.style.setProperty('transition', 'none', 'important');
-    if (eff !== 0) {
+    // Re-assert on every pass: pages rewrite a bar's inline styles
+    // between passes (SPA re-renders, hide-on-scroll transforms),
+    // and returning early would leave the page's rewrite in place.
+    clearBarBackground(el, z);
+    stylePivotItems(el);
+    // Pin yang sedang dipakai browser untuk `bottom` (px mentah).
+    // Bar yang belum pernah dipin membaca bottom stylesheet-nya
+    // (0 untuk bottom:0); bar top-anchored membaca 'auto' -> pakai
+    // nilai terakhir yang kita tulis, lalu 0.
+    var pinCur = parseFloat(window.getComputedStyle(el).bottom);
+    if (!isFinite(pinCur)) {
+      var lp = parseFloat(el.getAttribute(LIFT_PX) || 'NaN');
+      pinCur = isFinite(lp) ? lp : 0;
+    }
+    var rCur = cssRect(el, z);
+    if (!isFinite(rCur.bottom) || rCur.height <= 0 || rCur.width <= 0) {
+      // Rect sesaat tidak valid (node lepas / zero-size / NaN):
+      // jangan tulis pin dari angka sampah — pertahankan pin lama
+      // dan biarkan pass berikutnya (rect valid) yang mengoreksi.
+      // LIFT_BOTTOM tidak ditimpa supaya relock tidak mengejar
+      // nilai basi.
+      el.setAttribute(LIFT_PX, String(pinCur));
+      vcbMemo.delete(el);
+      return pinCur;
+    }
+    var vh = window.innerHeight;
+    var target;
+    if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) target = (window.__mjrPillTop / z) - 24;
+    else target = vh - px - 38;
+    var delta = rCur.bottom - target;
+    // cssRect membagi rect dengan z, bottom mentah tidak: kalikan
+    // delta dengan z supaya pin mentah menggerakkan rect sebesar
+    // delta (z=1 di perangkat: identik dengan rumus lama).
+    var pin = pinCur + delta * z;
+    if (!isFinite(pin)) pin = pinCur;
+    el.setAttribute(LIFT_PX, String(pin));
+    if (Math.abs(delta) <= 0.5) {
+      // Sudah di target: pin dibiarkan, kunci slide saja. `moved`
+      // dipertahankan (bar terpin tetap butuh kompensasi vv).
+      el.style.setProperty('translate', 'none', 'important');
+    } else {
       // Pin !important: harus menang atas tulisan inline halaman
       // per-scroll. Verifikasi lewat posisi pendaratan absolut
-      // (toleransi 4px), bukan arah gerak — pin tarik-turun
-      // menggerakkan bar ke BAWAH, kebalikan dari lift biasa.
-      var before = cssRect(el, z).bottom;
-      var want = before - eff;
-      el.style.setProperty('bottom', eff + 'px', 'important');
+      // (toleransi 4px): rect harus mendarat tepat di target —
+      // pin tarik-turun menggerakkan bar ke BAWAH, kebalikan dari
+      // lift biasa.
+      var want = target;
+      el.style.setProperty('bottom', pin + 'px', 'important');
       var after = cssRect(el, z).bottom;
       var landed = Math.abs(after - want) <= 4;
       el.setAttribute('data-mjr-moved', landed ? '1' : '0');
       if (!landed) {
         // bottom diabaikan (bar top-anchored / top !important
-        // halaman): angkat/turun via transform.
-        var nextTransform = buildLiftedTransform(origTransform, eff, false, z);
+        // halaman): angkat/turun via transform. Besaran yang sama
+        // (pin) adalah pergeseran absolut dari posisi natural,
+        // karena pin lama sudah termasuk dalam rect sekarang.
+        // moved=0 di sini supaya vv-sync membangun ulang
+        // translateY(-pin) + vvShift, bukan menghapusnya.
+        var nextTransform = buildLiftedTransform(origTransform, pin, false, z);
         applyPinTransformIfChanged(el, nextTransform);
         after = cssRect(el, z).bottom;
         landed = Math.abs(after - want) <= 4;
+        el.setAttribute('data-mjr-moved', '0');
         if (!landed) {
           // Masih tidak bergerak: pecahkan over-constraint
           // (top+bottom+height) supaya bottom menjadi efektif.
@@ -4301,21 +4192,19 @@ final class BrowserSession: ObservableObject {
           if (!landed) {
             // Tidak bisa digerakkan lewat kanal mana pun: pakai
             // fallback transform supaya minimal tidak lebih buruk.
-            var fb = buildLiftedTransform(origTransform, eff, false, z);
+            var fb = buildLiftedTransform(origTransform, pin, false, z);
             applyPinTransformIfChanged(el, fb);
+            el.setAttribute('data-mjr-moved', '0');
           }
         }
       }
-    } else {
-      el.setAttribute('data-mjr-moved', '0');
-      if (el.style.bottom !== origBottom) el.style.bottom = origBottom;
-      el.style.top = origTop;
-      applyTransformIfChanged(el, origTransform);
-      // Sudah pas di target: cukup kunci slide-nya saja.
-      el.style.setProperty('translate', 'none', 'important');
     }
     el.setAttribute(LIFT_BOTTOM, String(cssRect(el, z).bottom));
-    return eff;
+    // Hapus memo geometri di akhir pass: anchorTopForButtons di
+    // ekor apply() harus memindai geometri SESUDAH pin, bukan
+    // geometri basi sebelum bar digeser (parkir 07:50 WIT).
+    vcbMemo.delete(el);
+    return pin;
   }
   // Sheet lift: position only, no background clearing and no pivot
   // styling, so a bottom sheet keeps its opaque background and its
@@ -4489,16 +4378,18 @@ final class BrowserSession: ObservableObject {
     vcbMemo.delete(el);
     var raw = el.getBoundingClientRect();
     var r0 = { top: raw.top / z, bottom: raw.bottom / z, left: raw.left / z, right: raw.right / z, height: raw.height / z, width: raw.width / z };
-    var cb = visibleContentBottom(el, z);
-    // v1.2.60: eff dari tepi bawah isi alami ke target yang sama
-    // dengan lift() (24px di atas pil / setara fallback) — gantungan
-    // kegeser terkompensasi otomatis lewat cb, tanpa tambahan hang.
+    if (!isFinite(r0.bottom) || r0.height <= 0 || r0.width <= 0) { el.style.setProperty('translate', savedTr); return false; }
+    // v1.2.63: proyeksi pendaratan dari RECT, bukan dari cb alami —
+    // posisi natural hanyut scrollY/9 (GEO 15:29 WIT), jadi eff
+    // dari cb memproyeksikan pendaratan yang salah. Bar mendarat
+    // di target (pin umpan-balik), jadi geser rect sebesar selisih
+    // bawah rect ke target; eff boleh negatif (tarik-turun) dan
+    // zona target tetap diuji tutupan.
     var target;
     if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) target = (window.__mjrPillTop / z) - 24;
     else target = window.innerHeight - px - 38;
-    var eff = cb > -Infinity ? Math.max(0, cb - target) : 0;
+    var eff = r0.bottom - target;
     el.style.setProperty('translate', savedTr);
-    if (eff <= 0) return false;
     var top = r0.top - eff;
     var bottom = r0.bottom - eff;
     if (bottom <= 0 || top >= window.innerHeight) return false;
@@ -4526,31 +4417,54 @@ final class BrowserSession: ObservableObject {
       var pcs = window.getComputedStyle(prev);
       if (prev.isConnected && pcs.display !== 'none' && pcs.visibility !== 'hidden') {
         // Re-validate against the NATURAL position before re-lifting:
-        // reset to the saved originals first, then classify. Content
-        // that only sat at the viewport bottom while scrolling (a
-        // "See all" button, a trailer section) must be released once
-        // its natural rect leaves the bottom zone — otherwise it
-        // stays glued over the page as a floating glass pill while
-        // the user scrolls on (Vidio report 1 Dec 2026: the
-        // "Lihat Selengkapnya" button and the Trailer & Extra card
-        // floated over the episode grid). The reset-measure-reapply
-        // dance runs inside one JS task, so no paint happens between
-        // the reset and the re-lift: genuine bars never flicker.
+        // the pin is stripped for classification, then restored
+        // byte-identically (see below). Content that only sat at the
+        // viewport bottom while scrolling (a "See all" button, a
+        // trailer section) must be released once its natural rect
+        // leaves the bottom zone — otherwise it stays glued over
+        // the page as a floating glass pill while the user scrolls
+        // on (Vidio report 1 Dec 2026: the "Lihat Selengkapnya"
+        // button and the Trailer & Extra card floated over the
+        // episode grid). The strip-classify-restore dance runs
+        // inside one JS task, so no paint happens between the
+        // strip and the restore: genuine bars never flicker.
+        // v1.2.63: klasifikasi dari posisi NATURAL tanpa
+        // menghancurkan pin — pin dilepas sesaat, diklasifikasi,
+        // lalu dikembalikan byte-identik dalam satu task JS
+        // (tanpa paint), baru lift() umpan-balik mengoreksi dari
+        // rect terpin. Reset permanen sebelum lift() akan
+        // menghapus pin lama dan membuat rumus umpan-balik
+        // menghitung dari natural yang hanyut (kesalahan v1.2.62).
+        var hadStyle = prev.hasAttribute('style');
+        var savedStyle = prev.getAttribute('style') || '';
         prev.style.bottom = prev.getAttribute(ORIG_BOTTOM) || '';
         prev.style.transform = prev.getAttribute(ORIG_TRANSFORM) || '';
         if (prev.hasAttribute(ORIG_TOP)) prev.style.top = prev.getAttribute(ORIG_TOP) || '';
         if (prev.hasAttribute(ORIG_TRANSLATE)) prev.style.setProperty('translate', prev.getAttribute(ORIG_TRANSLATE) || '');
         if (prev.hasAttribute(ORIG_TRANSITION)) prev.style.setProperty('transition', prev.getAttribute(ORIG_TRANSITION) || '');
+        void prev.offsetHeight;
         var sheet = isBottomSheet(prev, px, z);
         var dlg = !sheet && prev.hasAttribute(LIFT_KIND_DIALOG) && isOccludedDialog(prev, px, z);
+        var isBar = false;
+        var barOnly = false;
+        var isSlid = false;
+        var covered = false;
+        if (!sheet && !dlg) {
+          isBar = isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z);
+          barOnly = isBottomBar(prev, px, 70, z) && !isOccludedDialog(prev, px, z);
+          if (isBar) covered = liftSpotCovered(prev, px, z);
+          else { isSlid = isSlidBar(prev, px, z); if (isSlid) covered = liftSpotCovered(prev, px, z); }
+        }
+        if (hadStyle) prev.setAttribute('style', savedStyle);
+        else prev.removeAttribute('style');
+        void prev.offsetHeight;
         if (sheet || dlg) { liftSheet(prev, px, z); if (sheet) prev.setAttribute(LIFT_KIND_SHEET, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
-        else if (isBottomBar(prev, px, 70, z) || isOccludedDialog(prev, px, z)) {
-          var barOnly = isBottomBar(prev, px, 70, z) && !isOccludedDialog(prev, px, z);
-          if (barOnly && liftSpotCovered(prev, px, z)) { restore(prev); prev.setAttribute(COVERED, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        else if (isBar) {
+          if (barOnly && covered) { restore(prev); prev.setAttribute(COVERED, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
           else { prev.removeAttribute(COVERED); lift(prev, px, z); prev.removeAttribute(LIFT_KIND_SHEET); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
         }
-        else if (isSlidBar(prev, px, z)) {
-          if (liftSpotCovered(prev, px, z)) { restore(prev); prev.setAttribute(COVERED, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
+        else if (isSlid) {
+          if (covered) { restore(prev); prev.setAttribute(COVERED, '1'); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
           else { prev.removeAttribute(COVERED); lift(prev, px, z); prev.removeAttribute(LIFT_KIND_SHEET); prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
         }
         else if (voteToRelease(prev)) { rememberLostBar(prev); restore(prev); log('release ' + describe(prev)); }
