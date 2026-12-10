@@ -1,3 +1,8 @@
+## [1.2.71] - 2026-12-11
+
+- Perbaiki "Isi ke Form" meter yang tidak mengisi kolom: pengisian kini memakai native value setter + event input/change + blur dan memverifikasi baca-balik, dengan percobaan pemisah desimal sebaliknya (input type=number menolak koma); kartu yang diisi adalah kartu yang tombolnya diketuk (rujukan langsung, bukan cari ulang).
+- "Baca meter" kini membaca langsung foto Site Photo yang sudah diunggah di kartu (dari input file / pratinjau / background-image), tanpa memotret ulang; kalau tidak ada foto, alur kamera seperti biasa. Auto Normal v10, seed v20.
+
 ## [1.2.70] - 2026-12-11
 
 - Perbaiki error compile v1.2.69: `MeterPreviewView` tidak lagi `private` (dipakai sebagai parameter method internal di `MeterCameraHandle`). Tidak ada perubahan perilaku.

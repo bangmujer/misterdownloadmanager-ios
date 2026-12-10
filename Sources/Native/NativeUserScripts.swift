@@ -707,33 +707,33 @@ final class NativeUserScripts: ObservableObject {
     static func autoNormalSource() -> String {
         return #"""
         // ==UserScript==
-        // @name         Auto Normal Otomatis - E&I v9
+        // @name         Auto Normal Otomatis - E&I v10
         // @namespace    https://mjr-dev.my.id
         // @author       mjr-dev
-        // @version      9.0
-        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa memotret display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi.
+        // @version      10.0
+        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa membaca display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi. (v10) Kalau kartu sudah punya foto Site Photo yang diunggah, foto itu yang dibaca langsung tanpa memotret ulang; pengisian memakai native setter + verifikasi baca-balik supaya nilainya benar-benar menempel di kolom.
         // @match        *://10.128.4.218/*
         // @match        http://10.128.4.218:5000/inspection/*
         // @noframes
         // @grant        none
         // @run-at       document-end
         // ==/UserScript==
-
+        
         (function () {
             'use strict';
-
+        
             // Cegah pasang ganda kalau mesin mengevaluasi script dua kali di dokumen yang sama.
-            if (window.__autoNormalV9) return;
-            window.__autoNormalV9 = true;
-
+            if (window.__autoNormalV10) return;
+            window.__autoNormalV10 = true;
+        
             function norm(s) {
                 return (s || '').replace(/\s+/g, '').toLowerCase();
             }
-
+        
             // ------------------------------------------------------------------
             // Bagian 1: opsi Normal (dari v3/v4/v5, tidak berubah perilakunya)
             // ------------------------------------------------------------------
-
+        
             // Jeda pendinginan per opsi: halaman menyimpan draft + me-render ulang
             // secara async setelah satu klik. Selama jeda ini opsi yang sama tidak
             // diklik lagi, supaya tidak ada render ulang liar di tengah proses lain
@@ -741,12 +741,12 @@ final class NativeUserScripts: ObservableObject {
             // terpilih dikenali lewat class "selected" dan tidak pernah diklik lagi.
             var COOL_MS = 2500;
             var cooling = new Map(); // kunci stabil "itemId:optionId" -> waktu klik terakhir
-
+        
             function isNormalLabel(el) {
                 var t = norm(el.textContent);
                 return t === 'normal' || t === '正常' || t === '正常normal';
             }
-
+        
             function isVisible(el) {
                 try {
                     var cs = window.getComputedStyle(el);
@@ -755,7 +755,7 @@ final class NativeUserScripts: ObservableObject {
                     return r.width > 0 && r.height > 0;
                 } catch (e) { return false; }
             }
-
+        
             function isSelected(button) {
                 // Template halaman: tombol terpilih membawa class "selected normal"
                 // atau "selected abnormal". Cek atribut ARIA juga untuk jaga-jaga.
@@ -766,14 +766,14 @@ final class NativeUserScripts: ObservableObject {
                 }
                 return false;
             }
-
+        
             function itemKey(button) {
                 var card = button.closest ? button.closest('[data-item]') : null;
                 var itemId = card && card.dataset ? card.dataset.item : '';
                 var optId = button.dataset ? button.dataset.option : '';
                 return itemId + ':' + optId;
             }
-
+        
             function tryClick(button) {
                 if (!button || button.disabled) return;
                 if (typeof button.isConnected === 'boolean' && !button.isConnected) return;
@@ -789,7 +789,7 @@ final class NativeUserScripts: ObservableObject {
                 // mouseup + click kiriman) di v2 memicu handler halaman dua kali.
                 try { button.click(); } catch (e) {}
             }
-
+        
             // ------------------------------------------------------------------
             // Bagian 2: isi angka rutin + pilihan (baru di v4; pilihan suhu di v5,
             // pilihan jumlah filter kapasitor di v6)
@@ -831,14 +831,14 @@ final class NativeUserScripts: ObservableObject {
                 // sambungan kabel, terminasi kabel) tetap menang untuk judulnya.
                 { value: '27', titleGroups: [['plc接线端子'], ['terminalkabelplc']], fieldKeys: ['读数'] }
             ];
-
+        
             // Sekali diisi dalam satu sesi halaman, tidak diisi ulang — supaya kalau
             // pengguna menghapus/mengubah nilainya, script tidak melawannya.
             var filledKeys = new Set();
             // Kolom pilihan yang sudah ditutup tanpa memilih — tidak ditanya lagi sesi ini.
             var declinedKeys = new Set();
             var CHOOSER_CLASS = 'auto-normal-chooser';
-
+        
             function matchRule(titleNorm) {
                 for (var i = 0; i < FILL_RULES.length; i++) {
                     var rule = FILL_RULES[i];
@@ -853,26 +853,26 @@ final class NativeUserScripts: ObservableObject {
                 }
                 return null;
             }
-
+        
             function fieldMatches(labelNorm, rule) {
                 for (var j = 0; j < rule.fieldKeys.length; j++) {
                     if (labelNorm.indexOf(rule.fieldKeys[j]) !== -1) return true;
                 }
                 return false;
             }
-
+        
             function cardTitle(card) {
                 var h3 = card.querySelector ? card.querySelector('h3') : null;
                 var text = h3 ? h3.textContent : (card.textContent || '').slice(0, 200);
                 return norm(text);
             }
-
+        
             function fillKey(input, card) {
                 var itemId = card && card.dataset ? card.dataset.item : '';
                 var fieldId = input.dataset ? input.dataset.numeric : '';
                 return itemId + ':' + fieldId;
             }
-
+        
             function tryFill(input, card, value) {
                 if (!input || input.disabled || input.readOnly) return;
                 if (typeof input.isConnected === 'boolean' && !input.isConnected) return;
@@ -890,19 +890,19 @@ final class NativeUserScripts: ObservableObject {
                 try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
                 try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
             }
-
+        
             function removeChooser(card) {
                 if (!card || !card.querySelector) return;
                 var row = card.querySelector('.' + CHOOSER_CLASS);
                 if (row && row.parentNode) row.parentNode.removeChild(row);
             }
-
+        
             function ensureChooser(card, input, rule) {
                 var key = fillKey(input, card);
                 if (filledKeys.has(key) || declinedKeys.has(key)) { removeChooser(card); return; }
                 if (String(input.value || '').trim() !== '') { removeChooser(card); return; }
                 if (card.querySelector('.' + CHOOSER_CLASS)) return;
-
+        
                 var row = document.createElement('div');
                 row.className = CHOOSER_CLASS;
                 row.setAttribute('data-chooser-for', key);
@@ -913,7 +913,7 @@ final class NativeUserScripts: ObservableObject {
                 label.textContent = rule.choiceLabel || 'Pilih:';
                 label.style.cssText = 'color:#666;';
                 row.appendChild(label);
-
+        
                 rule.choices.forEach(function (choice) {
                     var b = document.createElement('button');
                     b.type = 'button';
@@ -927,7 +927,7 @@ final class NativeUserScripts: ObservableObject {
                     });
                     row.appendChild(b);
                 });
-
+        
                 var x = document.createElement('button');
                 x.type = 'button';
                 x.textContent = '✕';
@@ -940,7 +940,7 @@ final class NativeUserScripts: ObservableObject {
                     removeChooser(card);
                 });
                 row.appendChild(x);
-
+        
                 // Sisipkan tepat di bawah baris kolom angkanya, di dalam kartu —
                 // jadi ikut tergulir bersama kartu dan tidak menutupi pil browser.
                 var numericRow = input.closest ? input.closest('.numeric-row') : null;
@@ -950,19 +950,19 @@ final class NativeUserScripts: ObservableObject {
                     card.appendChild(row);
                 }
             }
-
+        
             function processCard(card) {
                 var i;
                 var btns = card.querySelectorAll('.option-button');
                 for (i = 0; i < btns.length; i++) tryClick(btns[i]);
-
+        
                 // Kalau pengguna mengetik manual di kartu ini, pindai ulang supaya
                 // baris pilihan yang sudah tidak relevan langsung hilang.
                 if (card.dataset && !card.dataset.autoNormalBound) {
                     card.dataset.autoNormalBound = '1';
                     card.addEventListener('input', function () { processCard(card); }, true);
                 }
-
+        
                 var rule = matchRule(cardTitle(card));
                 // Panel rasio unbalance arus dihitung untuk SEMUA kartu (tidak
                 // tergantung aturan isi angka) — di dalamnya sendiri yang
@@ -970,7 +970,7 @@ final class NativeUserScripts: ObservableObject {
                 updateUnbalancePanel(card);
                 ensureMeterButton(card);
                 if (!rule) { removeChooser(card); return; }
-
+        
                 // Cari kolom angka target: label cocok dulu; kalau tidak ada yang
                 // cocok dan kartu hanya punya satu kolom angka, pakai kolom itu.
                 // PENGECUALIAN: aturan pilihan (choices) WAJIB cocok label — tanpa
@@ -991,7 +991,7 @@ final class NativeUserScripts: ObservableObject {
                     if (inputs.length === 1) target = inputs[0];
                 }
                 if (!target) { removeChooser(card); return; }
-
+        
                 if (rule.choices) {
                     if (!labelMatched) { removeChooser(card); return; }
                     ensureChooser(card, target, rule);
@@ -1000,7 +1000,7 @@ final class NativeUserScripts: ObservableObject {
                     tryFill(target, card, rule.value);
                 }
             }
-
+        
             // ------------------------------------------------------------------
             // Bagian 3: rasio unbalance arus (baru di v8, KHUSUS item arus)
             // ------------------------------------------------------------------
@@ -1013,7 +1013,7 @@ final class NativeUserScripts: ObservableObject {
             // Item tegangan (电压 / Tegangan) sengaja TIDAK disentuh, begitu pula
             // item arus yang kolomnya bukan tiga fasa A/B/C.
             var UNBALANCE_CLASS = 'auto-normal-unbalance';
-
+        
             function isCurrentTitle(titleNorm) {
                 // Tegangan menang: judul yang menyebut tegangan/voltage tidak
                 // pernah dianggap item arus, walau ada kata lain yang cocok.
@@ -1021,20 +1021,20 @@ final class NativeUserScripts: ObservableObject {
                 if (titleNorm.indexOf('tegangan') !== -1) return false;
                 return titleNorm.indexOf('电流') !== -1 || titleNorm.indexOf('arus') !== -1;
             }
-
+        
             function parseFieldNumber(input) {
                 var s = String(input.value || '').trim().replace(',', '.');
                 if (s === '') return null;
                 var n = parseFloat(s);
                 return isFinite(n) ? n : null;
             }
-
+        
             function fmtShort(n) {
                 // Tampilkan sependek mungkin: 288 (bukan 288.0), 12.5 tetap 12.5.
                 var r = Math.round(n * 10000) / 10000;
                 return String(r);
             }
-
+        
             function currentInputs(card) {
                 // Utamakan baris berlabel A/B/C; kalau labelnya tidak persis itu
                 // (mis. "A相"), pakai ketiga kolom angka di kartu — asalkan
@@ -1054,13 +1054,13 @@ final class NativeUserScripts: ObservableObject {
                 if (inputs.length === 3) return [inputs[0], inputs[1], inputs[2]];
                 return null;
             }
-
+        
             function removeUnbalancePanel(card) {
                 if (!card || !card.querySelector) return;
                 var p = card.querySelector('.' + UNBALANCE_CLASS);
                 if (p && p.parentNode) p.parentNode.removeChild(p);
             }
-
+        
             function updateUnbalancePanel(card) {
                 if (!card || !card.querySelector) return;
                 if (!isCurrentTitle(cardTitle(card))) { removeUnbalancePanel(card); return; }
@@ -1110,7 +1110,7 @@ final class NativeUserScripts: ObservableObject {
                     '<div style="display:flex;justify-content:space-between;gap:8px;"><span>Substitusi angka</span><b>(' + fmtShort(max) + ' - ' + fmtShort(min) + ') / ' + fmtShort(total) + '</b></div>' +
                     '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding:8px 10px;border-radius:8px;background:#eef6f0;"><span><b>Rasio Unbalance</b></span><span style="text-align:right;"><b style="font-size:20px;color:#16a34a;">' + pct + '</b><br><span style="font-size:12px;color:#666;">Desimal: ' + dec + '</span></span></div>';
             }
-
+        
             // ------------------------------------------------------------------
             // Bagian 4: baca meter dari foto (baru di v9)
             // ------------------------------------------------------------------
@@ -1118,34 +1118,36 @@ final class NativeUserScripts: ObservableObject {
             // Tombol "Baca meter" di kartu item arus / tegangan tiga fasa.
             // Tombol hanya muncul kalau aplikasi menyediakan bridge native
             // mjrMeterOCR — di tempat lain script ini tidak berubah.
-            // Ketukan mengirim identitas kartu ke native; native yang
-            // memotret, membaca display (Vision + cek AVG), dan meminta
-            // konfirmasi sebelum MENGISI kolom lewat __mjrMeterFill.
-            // AVG tidak pernah diisi: hanya dipakai native untuk
-            // pencocokan. Tombol dinonaktifkan selama alur berjalan dan
-            // diaktifkan lagi lewat __mjrMeterDone / __mjrMeterFill.
+            // Ketukan pertama-tama mencari foto Site Photo yang sudah
+            // diunggah di kartu ini dan mengirimkannya ke native untuk
+            // dibaca langsung; kalau tidak ada foto, native yang memotret,
+            // membaca display (Vision + cek AVG), dan meminta konfirmasi
+            // sebelum MENGISI kolom lewat __mjrMeterFill. AVG tidak pernah
+            // diisi: hanya dipakai native untuk pencocokan. Tombol
+            // dinonaktifkan selama alur berjalan dan diaktifkan lagi lewat
+            // __mjrMeterDone / __mjrMeterFill.
             var METER_CLASS = 'auto-normal-meter-btn';
-
+        
             function isVoltageTitle(titleNorm) {
                 return titleNorm.indexOf('电压') !== -1 || titleNorm.indexOf('tegangan') !== -1;
             }
-
+        
             function isMeterTitle(titleNorm) {
                 return isCurrentTitle(titleNorm) || isVoltageTitle(titleNorm);
             }
-
+        
             function meterInputs(card) {
                 // Aturan yang sama dengan panel unbalance: baris A/B/C
                 // dulu, kalau tidak ada label itu, tepat tiga kolom angka.
                 return currentInputs(card);
             }
-
+        
             function cardTitleRaw(card) {
                 var h3 = card.querySelector ? card.querySelector('h3') : null;
                 var text = h3 ? h3.textContent : (card.textContent || '').slice(0, 200);
                 return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
             }
-
+        
             function meterCardKey(card) {
                 var itemId = card && card.dataset ? (card.dataset.item || '') : '';
                 var idx = -1;
@@ -1155,7 +1157,127 @@ final class NativeUserScripts: ObservableObject {
                 }
                 return { itemId: itemId, index: idx };
             }
-
+        
+            // Rujukan langsung ke kartu yang tombolnya diketuk (v10):
+            // menghindar salah kartu kalau DOM me-render ulang atau ada
+            // data-item duplikat antar-ruangan di antara ketuk dan isi.
+            var __mjrMeterActiveCard = null;
+            var __mjrMeterActiveKey = null;
+        
+            function resolveMeterCard(itemId, cardIndex) {
+                try {
+                    if (__mjrMeterActiveCard && document.contains(__mjrMeterActiveCard) &&
+                        __mjrMeterActiveKey && __mjrMeterActiveKey.itemId === itemId &&
+                        __mjrMeterActiveKey.index === cardIndex) {
+                        return __mjrMeterActiveCard;
+                    }
+                } catch (e) {}
+                return findMeterCard(itemId, cardIndex);
+            }
+        
+            // Cari foto Site Photo yang sudah diunggah di kartu ini (v10):
+            // berkas di input file, <img> pratinjau terbesar, atau elemen
+            // dengan background-image. Kembalikan Promise yang resolve ke
+            // data URL JPEG (maks 1600px) atau null. Kegagalan apa pun
+            // berarti null, supaya alur jatuh kembali ke kamera.
+            function canvasToPhotoDataURL(img, maxSide) {
+                var w = img.naturalWidth || img.width;
+                var h = img.naturalHeight || img.height;
+                if (!w || !h) return null;
+                var scale = Math.min(1, maxSide / Math.max(w, h));
+                var c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(w * scale));
+                c.height = Math.max(1, Math.round(h * scale));
+                var ctx = c.getContext('2d');
+                if (!ctx) return null;
+                try { ctx.drawImage(img, 0, 0, c.width, c.height); } catch (e) { return null; }
+                try { return c.toDataURL('image/jpeg', 0.85); } catch (e) { return null; }
+            }
+        
+            function loadImageElement(src) {
+                return new Promise(function (resolve) {
+                    var img = new Image();
+                    img.onload = function () { resolve(img); };
+                    img.onerror = function () { resolve(null); };
+                    img.src = src;
+                });
+            }
+        
+            function urlToPhotoDataURL(url) {
+                return fetch(url).then(function (resp) { return resp.blob(); }).then(function (blob) {
+                    return new Promise(function (resolve) {
+                        var reader = new FileReader();
+                        reader.onload = function () {
+                            loadImageElement(String(reader.result || '')).then(function (img) {
+                                resolve(img ? canvasToPhotoDataURL(img, 1600) : null);
+                            });
+                        };
+                        reader.onerror = function () { resolve(null); };
+                        reader.readAsDataURL(blob);
+                    });
+                }).catch(function () { return null; });
+            }
+        
+            function findCardPhoto(card) {
+                // 1) Berkas di input file kartu (foto yang baru diunggah).
+                try {
+                    var fileInputs = card.querySelectorAll('input[type="file"]');
+                    for (var i = 0; i < fileInputs.length; i++) {
+                        if (fileInputs[i].files && fileInputs[i].files.length) {
+                            return new Promise(function (resolve) {
+                                var reader = new FileReader();
+                                reader.onload = function () {
+                                    var url = String(reader.result || '');
+                                    if (url.indexOf('data:image/') === 0) {
+                                        loadImageElement(url).then(function (img) {
+                                            resolve(img ? (canvasToPhotoDataURL(img, 1600) || url) : url);
+                                        });
+                                        return;
+                                    }
+                                    resolve(url || null);
+                                };
+                                reader.onerror = function () { resolve(null); };
+                                reader.readAsDataURL(fileInputs[i].files[0]);
+                            });
+                        }
+                    }
+                } catch (e) {}
+                // 2) <img> pratinjau terbesar di kartu (thumbnail Site Photo).
+                try {
+                    var imgs = card.querySelectorAll('img');
+                    var best = null, bestArea = 0;
+                    for (var j = 0; j < imgs.length; j++) {
+                        var im = imgs[j];
+                        var r = im.getBoundingClientRect ? im.getBoundingClientRect() : null;
+                        var dw = r ? r.width : (im.width || 0);
+                        var dh = r ? r.height : (im.height || 0);
+                        if ((im.naturalWidth || 0) < 80 || dw < 40 || dh < 40) continue;
+                        var area = dw * dh;
+                        if (area > bestArea) { bestArea = area; best = im; }
+                    }
+                    if (best) {
+                        var src = best.currentSrc || best.src || '';
+                        if (src.indexOf('data:image/') === 0) {
+                            return loadImageElement(src).then(function (img) {
+                                return img ? (canvasToPhotoDataURL(img, 1600) || src) : src;
+                            });
+                        }
+                        if (src) return urlToPhotoDataURL(src);
+                    }
+                } catch (e) {}
+                // 3) Elemen dengan background-image di kartu.
+                try {
+                    var all = card.querySelectorAll('*');
+                    for (var k = 0; k < all.length; k++) {
+                        var bg = '';
+                        try { bg = window.getComputedStyle(all[k]).backgroundImage || ''; } catch (e2) {}
+                        var m = /url\(["']?(.*?)["']?\)/.exec(bg);
+                        if (m && m[1] && m[1].indexOf('data:') !== 0) return urlToPhotoDataURL(m[1]);
+                    }
+                } catch (e) {}
+                return Promise.resolve(null);
+            }
+        
             function findMeterCard(itemId, cardIndex) {
                 if (itemId) {
                     try {
@@ -1167,7 +1289,7 @@ final class NativeUserScripts: ObservableObject {
                 if (cardIndex >= 0 && cardIndex < all.length) return all[cardIndex];
                 return null;
             }
-
+        
             function resetMeterButton(card) {
                 if (!card || !card.querySelector) return;
                 var b = card.querySelector('.' + METER_CLASS);
@@ -1175,13 +1297,13 @@ final class NativeUserScripts: ObservableObject {
                 b.disabled = false;
                 b.textContent = '📷 Baca meter';
             }
-
+        
             function removeMeterButton(card) {
                 if (!card || !card.querySelector) return;
                 var b = card.querySelector('.' + METER_CLASS);
                 if (b && b.parentNode) b.parentNode.removeChild(b);
             }
-
+        
             function ensureMeterButton(card) {
                 if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.mjrMeterOCR) return;
                 if (!isMeterTitle(cardTitle(card))) { removeMeterButton(card); return; }
@@ -1197,13 +1319,35 @@ final class NativeUserScripts: ObservableObject {
                     ev.stopPropagation();
                     if (b.disabled) return;
                     b.disabled = true;
-                    b.textContent = 'Memotret…';
-                    try {
-                        var k = meterCardKey(card);
-                        window.webkit.messageHandlers.mjrMeterOCR.postMessage({ type: 'capture', itemId: k.itemId, cardIndex: k.index, title: cardTitleRaw(card) });
-                    } catch (e) {
-                        resetMeterButton(card);
+                    b.textContent = 'Membaca foto…';
+                    var k = meterCardKey(card);
+                    __mjrMeterActiveCard = card;
+                    __mjrMeterActiveKey = k;
+                    var payload = { itemId: k.itemId, cardIndex: k.index, title: cardTitleRaw(card) };
+                    function postCapture() {
+                        try {
+                            payload.type = 'capture';
+                            window.webkit.messageHandlers.mjrMeterOCR.postMessage(payload);
+                        } catch (e) {
+                            resetMeterButton(card);
+                        }
                     }
+                    // Foto Site Photo yang sudah diunggah dibaca langsung (v10);
+                    // kalau tidak ada / gagal / kelamaan, jatuh ke kamera.
+                    var raced = Promise.race([findCardPhoto(card), new Promise(function (res) {
+                        setTimeout(function () { res(null); }, 8000);
+                    })]);
+                    raced.then(function (dataURL) {
+                        if (dataURL) {
+                            try {
+                                payload.type = 'photo';
+                                payload.image = dataURL;
+                                window.webkit.messageHandlers.mjrMeterOCR.postMessage(payload);
+                            } catch (e) { postCapture(); }
+                        } else {
+                            postCapture();
+                        }
+                    }).catch(function () { postCapture(); });
                 });
                 var allRows = card.querySelectorAll('.numeric-row');
                 var lastRow = allRows.length ? allRows[allRows.length - 1] : null;
@@ -1213,38 +1357,78 @@ final class NativeUserScripts: ObservableObject {
                     card.appendChild(b);
                 }
             }
-
+        
+            // Menulis satu kolom dengan cara yang dikenali framework halaman
+            // (native setter + event input/change + blur) dan memverifikasi
+            // baca-balik: input type=number menolak "88,52" (koma) sehingga
+            // nilainya jadi kosong — dicoba lagi dengan pemisah sebaliknya.
+            function setMeterFieldValue(input, raw) {
+                var s = String(raw == null ? '' : raw);
+                var dot = s.replace(',', '.');
+                var comma = s.replace('.', ',');
+                var tries = [s];
+                if (tries.indexOf(dot) === -1) tries.push(dot);
+                if (tries.indexOf(comma) === -1) tries.push(comma);
+                var desc = null;
+                try {
+                    var proto = (window.HTMLInputElement && window.HTMLInputElement.prototype) || null;
+                    desc = proto && Object.getOwnPropertyDescriptor(proto, 'value');
+                } catch (e) {}
+                for (var i = 0; i < tries.length; i++) {
+                    try {
+                        if (desc && desc.set) { desc.set.call(input, tries[i]); }
+                        else { input.value = tries[i]; }
+                    } catch (e) {
+                        try { input.value = tries[i]; } catch (e2) {}
+                    }
+                    try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+                    try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+                    try { input.blur(); } catch (e) {}
+                    var back = String(input.value == null ? '' : input.value).trim();
+                    if (back !== '') {
+                        var got = parseFloat(back.replace(',', '.'));
+                        var want = parseFloat(dot);
+                        if (isFinite(got) && isFinite(want) && Math.abs(got - want) < 0.005) return true;
+                        if (!isFinite(want)) return true;
+                    }
+                }
+                return String(input.value || '').trim() !== '';
+            }
+        
             // Dipanggil native SETELAH pengguna mengonfirmasi: mengisi
             // ketiga kolom fasa (nilai sudah dikonfirmasi, jadi kolom
             // yang sudah terisi pun ditimpa — hanya kartu ini saja),
             // lalu memicu processCard supaya panel unbalance ikut segar.
             window.__mjrMeterFill = function (itemId, cardIndex, values) {
-                var card = findMeterCard(itemId, cardIndex);
+                var card = resolveMeterCard(itemId, cardIndex);
                 if (!card) return false;
                 var inputs = meterInputs(card);
                 if (!inputs || !values || values.length !== 3) { resetMeterButton(card); return false; }
+                var filled = 0;
                 for (var i = 0; i < 3; i++) {
                     var input = inputs[i];
                     if (!input || input.disabled || input.readOnly) continue;
-                    input.value = String(values[i]);
-                    try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
-                    try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+                    if (setMeterFieldValue(input, values[i])) filled++;
                 }
                 resetMeterButton(card);
+                __mjrMeterActiveCard = null;
+                __mjrMeterActiveKey = null;
                 processCard(card);
-                return true;
+                return filled > 0;
             };
-
+        
             // Dipanggil native kalau alur dibatalkan: tombol aktif lagi.
             window.__mjrMeterDone = function (itemId, cardIndex) {
                 var card = findMeterCard(itemId, cardIndex);
+                __mjrMeterActiveCard = null;
+                __mjrMeterActiveKey = null;
                 resetMeterButton(card);
             };
-
+        
             // ------------------------------------------------------------------
             // Pemindaian: MutationObserver saja, tanpa sapu berkala
             // ------------------------------------------------------------------
-
+        
             function scanNode(node) {
                 if (!node || node.nodeType !== 1) return;
                 var card = null;
@@ -1265,7 +1449,7 @@ final class NativeUserScripts: ObservableObject {
                     for (var i = 0; i < btns.length; i++) tryClick(btns[i]);
                 }
             }
-
+        
             function scan(root) {
                 if (!root) return;
                 // Bersihkan entri pendinginan yang sudah kedaluwarsa, sesekali saja.
@@ -1286,7 +1470,7 @@ final class NativeUserScripts: ObservableObject {
                     for (var j = 0; j < all.length; j++) processCard(all[j]);
                 }
             }
-
+        
             function start() {
                 scan(document);
                 if (window.MutationObserver && document.documentElement) {
@@ -1311,13 +1495,13 @@ final class NativeUserScripts: ObservableObject {
                     mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
                 }
             }
-
+        
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', start);
             } else {
                 start();
             }
-
+        
             // Indikator aktif
             window.addEventListener('DOMContentLoaded', function () {
                 var badge = document.createElement('div');

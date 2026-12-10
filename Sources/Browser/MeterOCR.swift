@@ -516,6 +516,9 @@ private enum MeterFlowStep {
 struct MeterOCRFlowView: View {
     var card: MeterCardRef
     var settings: BrowserSettings
+    /// Foto yang sudah jadi (dari Site Photo halaman): kalau ada,
+    /// kamera tidak dibuka — foto ini langsung dibaca.
+    var initialImage: UIImage? = nil
     var onFinish: ([String]?) -> Void
 
     @StateObject private var camera = MeterCameraHandle()
@@ -523,6 +526,7 @@ struct MeterOCRFlowView: View {
     @State private var torchOn = false
     @State private var step: MeterFlowStep = .camera
     @State private var pickerItem: PhotosPickerItem?
+    @State private var initialStarted = false
 
     private enum CameraStatus { case checking, denied, unavailable, ready }
 
@@ -562,7 +566,17 @@ struct MeterOCRFlowView: View {
                 }
             }
         }
-        .onAppear { checkPermission() }
+        .onAppear {
+            if initialImage != nil {
+                // Foto Site Photo: baca langsung, kamera tak dibuka.
+                if !initialStarted {
+                    initialStarted = true
+                    if let initialImage { startFromImage(initialImage) }
+                }
+            } else {
+                checkPermission()
+            }
+        }
         .onDisappear { camera.stop() }
         .sheet(item: $confirmSheet) { sheet in
             MeterConfirmView(
@@ -697,6 +711,18 @@ struct MeterOCRFlowView: View {
     @State private var confirmSheet: ConfirmSheet?
 
     // MARK: Logika
+
+    /// Baca satu foto yang sudah jadi (Site Photo / galeri): jalurnya
+    /// sama dengan burst — crop longgar + Vision + cek AVG — hanya
+    /// satu frame, tanpa kamera.
+    private func startFromImage(_ image: UIImage) {
+        step = .reading
+        guard let cg = MeterImagePrep.uprightCGImage(image) else {
+            step = .failed(message: "Foto tidak bisa dibaca. Coba foto lain.")
+            return
+        }
+        evaluate(frames: [cg])
+    }
 
     private func checkPermission() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -1031,8 +1057,9 @@ enum MeterOCRFlow {
 
     /// Tampilkan alur baca meter di atas tab ini. Callback JS selalu
     /// dipanggil (isi atau selesai-batal) supaya tombol di halaman
-    /// kembali aktif.
-    static func present(webView: WKWebView, card: MeterCardRef, settings: BrowserSettings) {
+    /// kembali aktif. `initialImage` diisi kalau halaman mengirim
+    /// foto Site Photo yang sudah diunggah — kamera tidak dibuka.
+    static func present(webView: WKWebView, card: MeterCardRef, settings: BrowserSettings, initialImage: UIImage? = nil) {
         guard !presenting else { return }
         presenting = true
         var top = webView.window?.rootViewController
@@ -1048,7 +1075,7 @@ enum MeterOCRFlow {
             return
         }
         var host: UIHostingController<MeterOCRFlowView>!
-        let view = MeterOCRFlowView(card: card, settings: settings) { values in
+        let view = MeterOCRFlowView(card: card, settings: settings, initialImage: initialImage) { values in
             presenting = false
             if let values {
                 webView.evaluateJavaScript(fillScript(card: card, values: values), completionHandler: nil)
@@ -1060,6 +1087,17 @@ enum MeterOCRFlow {
         host = UIHostingController(rootView: view)
         host.modalPresentationStyle = .fullScreen
         presenter.present(host, animated: true)
+    }
+
+    /// Decode gambar dari data URL (data:image/jpeg;base64,...)
+    /// yang dikirim halaman untuk foto Site Photo yang sudah
+    /// diunggah. Gagal decode -> nil, pemanggil jatuh ke kamera.
+    static func image(fromDataURL dataURL: String) -> UIImage? {
+        guard let comma = dataURL.firstIndex(of: ",") else { return nil }
+        let base64 = String(dataURL[dataURL.index(after: comma)...])
+        guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
+              let image = UIImage(data: data) else { return nil }
+        return image
     }
 
     private static func fillScript(card: MeterCardRef, values: [String]) -> String {

@@ -7364,11 +7364,20 @@ struct BrowserWebView: UIViewRepresentable {
                 let itemId = body["itemId"] as? String ?? ""
                 let cardIndex = body["cardIndex"] as? Int ?? -1
                 let title = body["title"] as? String ?? ""
+                // type "photo": halaman mengirim foto Site Photo yang
+                // sudah diunggah — dibaca langsung tanpa kamera.
+                // Decode gagal -> initialImage nil -> alur kamera biasa.
+                let initialImage: UIImage? = {
+                    guard body["type"] as? String == "photo",
+                          let dataURL = body["image"] as? String else { return nil }
+                    return MeterOCRFlow.image(fromDataURL: dataURL)
+                }()
                 Task { @MainActor in
                     guard let webView = session.webViews[tabID] else { return }
                     MeterOCRFlow.present(webView: webView,
                                          card: MeterCardRef(itemId: itemId, cardIndex: cardIndex, title: title),
-                                         settings: session.latestSettings)
+                                         settings: session.latestSettings,
+                                         initialImage: initialImage)
                 }
                 return
             }
