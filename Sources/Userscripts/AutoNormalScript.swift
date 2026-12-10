@@ -1,6 +1,6 @@
 // AutoNormalScript.swift
 //
-// Sumber JS di bawah ini PERSIS Auto-Normal-v7.js (yang sudah lolos
+// Sumber JS di bawah ini PERSIS Auto-Normal-v8.js (yang sudah lolos
 // `node --check`), dibungkus raw string Swift #"""..."""# supaya backslash
 // regex JS tidak perlu di-escape ulang. Jangan edit JS di sini langsung -
 // edit berkas .js-nya, cek node, lalu regenerate literal ini.
@@ -12,40 +12,42 @@ import Foundation
 
 extension BrowserExtension {
 
-    /// Otomatisasi form inspeksi E&I (Auto Normal v7): memilih opsi
+    /// Otomatisasi form inspeksi E&I (Auto Normal v8): memilih opsi
     /// Normal, mengisi angka rutin, dan menampilkan pilihan 24/25
     /// untuk suhu ruangan serta pilihan 0-8 untuk jumlah filter
-    /// kapasitor yang aktif. Hanya berjalan di host 10.128.4.218
+    /// kapasitor yang aktif. Khusus item arus tiga fasa, menampilkan
+    /// langsung rasio unbalance (Max - Min) / Total beserta hasil
+    /// desimalnya di dalam kartu. Hanya berjalan di host 10.128.4.218
     /// (lihat `matches` di entri builtin) dan aktif secara default.
     static func autoNormalSource() -> String {
         return #"""
         // ==UserScript==
-        // @name         Auto Normal Otomatis - E&I v7
+        // @name         Auto Normal Otomatis - E&I v8
         // @namespace    http://tampermonkey.net/
-        // @version      7.0
-        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri.
+        // @version      8.0
+        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri.
         // @match        *://10.128.4.218/*
         // @match        http://10.128.4.218:5000/inspection/*
         // @noframes
         // @grant        none
         // @run-at       document-end
         // ==/UserScript==
-        
+
         (function () {
             'use strict';
-        
+
             // Cegah pasang ganda kalau mesin mengevaluasi script dua kali di dokumen yang sama.
-            if (window.__autoNormalV7) return;
-            window.__autoNormalV7 = true;
-        
+            if (window.__autoNormalV8) return;
+            window.__autoNormalV8 = true;
+
             function norm(s) {
                 return (s || '').replace(/\s+/g, '').toLowerCase();
             }
-        
+
             // ------------------------------------------------------------------
             // Bagian 1: opsi Normal (dari v3/v4/v5, tidak berubah perilakunya)
             // ------------------------------------------------------------------
-        
+
             // Jeda pendinginan per opsi: halaman menyimpan draft + me-render ulang
             // secara async setelah satu klik. Selama jeda ini opsi yang sama tidak
             // diklik lagi, supaya tidak ada render ulang liar di tengah proses lain
@@ -53,12 +55,12 @@ extension BrowserExtension {
             // terpilih dikenali lewat class "selected" dan tidak pernah diklik lagi.
             var COOL_MS = 2500;
             var cooling = new Map(); // kunci stabil "itemId:optionId" -> waktu klik terakhir
-        
+
             function isNormalLabel(el) {
                 var t = norm(el.textContent);
                 return t === 'normal' || t === '正常' || t === '正常normal';
             }
-        
+
             function isVisible(el) {
                 try {
                     var cs = window.getComputedStyle(el);
@@ -67,7 +69,7 @@ extension BrowserExtension {
                     return r.width > 0 && r.height > 0;
                 } catch (e) { return false; }
             }
-        
+
             function isSelected(button) {
                 // Template halaman: tombol terpilih membawa class "selected normal"
                 // atau "selected abnormal". Cek atribut ARIA juga untuk jaga-jaga.
@@ -78,14 +80,14 @@ extension BrowserExtension {
                 }
                 return false;
             }
-        
+
             function itemKey(button) {
                 var card = button.closest ? button.closest('[data-item]') : null;
                 var itemId = card && card.dataset ? card.dataset.item : '';
                 var optId = button.dataset ? button.dataset.option : '';
                 return itemId + ':' + optId;
             }
-        
+
             function tryClick(button) {
                 if (!button || button.disabled) return;
                 if (typeof button.isConnected === 'boolean' && !button.isConnected) return;
@@ -101,7 +103,7 @@ extension BrowserExtension {
                 // mouseup + click kiriman) di v2 memicu handler halaman dua kali.
                 try { button.click(); } catch (e) {}
             }
-        
+
             // ------------------------------------------------------------------
             // Bagian 2: isi angka rutin + pilihan (baru di v4; pilihan suhu di v5,
             // pilihan jumlah filter kapasitor di v6)
@@ -143,14 +145,14 @@ extension BrowserExtension {
                 // sambungan kabel, terminasi kabel) tetap menang untuk judulnya.
                 { value: '27', titleGroups: [['plc接线端子'], ['terminalkabelplc']], fieldKeys: ['读数'] }
             ];
-        
+
             // Sekali diisi dalam satu sesi halaman, tidak diisi ulang — supaya kalau
             // pengguna menghapus/mengubah nilainya, script tidak melawannya.
             var filledKeys = new Set();
             // Kolom pilihan yang sudah ditutup tanpa memilih — tidak ditanya lagi sesi ini.
             var declinedKeys = new Set();
             var CHOOSER_CLASS = 'auto-normal-chooser';
-        
+
             function matchRule(titleNorm) {
                 for (var i = 0; i < FILL_RULES.length; i++) {
                     var rule = FILL_RULES[i];
@@ -165,26 +167,26 @@ extension BrowserExtension {
                 }
                 return null;
             }
-        
+
             function fieldMatches(labelNorm, rule) {
                 for (var j = 0; j < rule.fieldKeys.length; j++) {
                     if (labelNorm.indexOf(rule.fieldKeys[j]) !== -1) return true;
                 }
                 return false;
             }
-        
+
             function cardTitle(card) {
                 var h3 = card.querySelector ? card.querySelector('h3') : null;
                 var text = h3 ? h3.textContent : (card.textContent || '').slice(0, 200);
                 return norm(text);
             }
-        
+
             function fillKey(input, card) {
                 var itemId = card && card.dataset ? card.dataset.item : '';
                 var fieldId = input.dataset ? input.dataset.numeric : '';
                 return itemId + ':' + fieldId;
             }
-        
+
             function tryFill(input, card, value) {
                 if (!input || input.disabled || input.readOnly) return;
                 if (typeof input.isConnected === 'boolean' && !input.isConnected) return;
@@ -202,19 +204,19 @@ extension BrowserExtension {
                 try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
                 try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
             }
-        
+
             function removeChooser(card) {
                 if (!card || !card.querySelector) return;
                 var row = card.querySelector('.' + CHOOSER_CLASS);
                 if (row && row.parentNode) row.parentNode.removeChild(row);
             }
-        
+
             function ensureChooser(card, input, rule) {
                 var key = fillKey(input, card);
                 if (filledKeys.has(key) || declinedKeys.has(key)) { removeChooser(card); return; }
                 if (String(input.value || '').trim() !== '') { removeChooser(card); return; }
                 if (card.querySelector('.' + CHOOSER_CLASS)) return;
-        
+
                 var row = document.createElement('div');
                 row.className = CHOOSER_CLASS;
                 row.setAttribute('data-chooser-for', key);
@@ -225,7 +227,7 @@ extension BrowserExtension {
                 label.textContent = rule.choiceLabel || 'Pilih:';
                 label.style.cssText = 'color:#666;';
                 row.appendChild(label);
-        
+
                 rule.choices.forEach(function (choice) {
                     var b = document.createElement('button');
                     b.type = 'button';
@@ -239,7 +241,7 @@ extension BrowserExtension {
                     });
                     row.appendChild(b);
                 });
-        
+
                 var x = document.createElement('button');
                 x.type = 'button';
                 x.textContent = '✕';
@@ -252,7 +254,7 @@ extension BrowserExtension {
                     removeChooser(card);
                 });
                 row.appendChild(x);
-        
+
                 // Sisipkan tepat di bawah baris kolom angkanya, di dalam kartu —
                 // jadi ikut tergulir bersama kartu dan tidak menutupi pil browser.
                 var numericRow = input.closest ? input.closest('.numeric-row') : null;
@@ -262,22 +264,26 @@ extension BrowserExtension {
                     card.appendChild(row);
                 }
             }
-        
+
             function processCard(card) {
                 var i;
                 var btns = card.querySelectorAll('.option-button');
                 for (i = 0; i < btns.length; i++) tryClick(btns[i]);
-        
+
                 // Kalau pengguna mengetik manual di kartu ini, pindai ulang supaya
                 // baris pilihan yang sudah tidak relevan langsung hilang.
                 if (card.dataset && !card.dataset.autoNormalBound) {
                     card.dataset.autoNormalBound = '1';
                     card.addEventListener('input', function () { processCard(card); }, true);
                 }
-        
+
                 var rule = matchRule(cardTitle(card));
+                // Panel rasio unbalance arus dihitung untuk SEMUA kartu (tidak
+                // tergantung aturan isi angka) — di dalamnya sendiri yang
+                // menentukan kartu ini item arus tiga fasa atau bukan.
+                updateUnbalancePanel(card);
                 if (!rule) { removeChooser(card); return; }
-        
+
                 // Cari kolom angka target: label cocok dulu; kalau tidak ada yang
                 // cocok dan kartu hanya punya satu kolom angka, pakai kolom itu.
                 // PENGECUALIAN: aturan pilihan (choices) WAJIB cocok label — tanpa
@@ -298,7 +304,7 @@ extension BrowserExtension {
                     if (inputs.length === 1) target = inputs[0];
                 }
                 if (!target) { removeChooser(card); return; }
-        
+
                 if (rule.choices) {
                     if (!labelMatched) { removeChooser(card); return; }
                     ensureChooser(card, target, rule);
@@ -307,11 +313,121 @@ extension BrowserExtension {
                     tryFill(target, card, rule.value);
                 }
             }
-        
+
+            // ------------------------------------------------------------------
+            // Bagian 3: rasio unbalance arus (baru di v8, KHUSUS item arus)
+            // ------------------------------------------------------------------
+            //
+            // Kalau ketiga kolom arus fasa (A/B/C) sudah terisi angka, tampilkan
+            // langsung di dalam kartu hasil perhitungannya: maks, min, rata-rata,
+            // rumus (Max - Min) / Total + substitusi angkanya, rasio persen, dan
+            // hasil desimalnya. Panel ini HANYA TAMPILAN — tidak pernah menulis
+            // ke kolom form, jadi tidak mengganggu draft/penyimpanan halaman.
+            // Item tegangan (电压 / Tegangan) sengaja TIDAK disentuh, begitu pula
+            // item arus yang kolomnya bukan tiga fasa A/B/C.
+            var UNBALANCE_CLASS = 'auto-normal-unbalance';
+
+            function isCurrentTitle(titleNorm) {
+                // Tegangan menang: judul yang menyebut tegangan/voltage tidak
+                // pernah dianggap item arus, walau ada kata lain yang cocok.
+                if (titleNorm.indexOf('电压') !== -1) return false;
+                if (titleNorm.indexOf('tegangan') !== -1) return false;
+                return titleNorm.indexOf('电流') !== -1 || titleNorm.indexOf('arus') !== -1;
+            }
+
+            function parseFieldNumber(input) {
+                var s = String(input.value || '').trim().replace(',', '.');
+                if (s === '') return null;
+                var n = parseFloat(s);
+                return isFinite(n) ? n : null;
+            }
+
+            function fmtShort(n) {
+                // Tampilkan sependek mungkin: 288 (bukan 288.0), 12.5 tetap 12.5.
+                var r = Math.round(n * 10000) / 10000;
+                return String(r);
+            }
+
+            function currentInputs(card) {
+                // Utamakan baris berlabel A/B/C; kalau labelnya tidak persis itu
+                // (mis. "A相"), pakai ketiga kolom angka di kartu — asalkan
+                // jumlahnya memang tepat tiga.
+                var picked = [];
+                var rows = card.querySelectorAll('.numeric-row');
+                for (var i = 0; i < rows.length; i++) {
+                    var label = rows[i].querySelector('label');
+                    var t = norm(label ? label.textContent : '');
+                    if (t === 'a' || t === 'b' || t === 'c') {
+                        var rowInput = rows[i].querySelector('input[data-numeric]');
+                        if (rowInput) picked.push(rowInput);
+                    }
+                }
+                if (picked.length === 3) return picked;
+                var inputs = card.querySelectorAll('input[data-numeric]');
+                if (inputs.length === 3) return [inputs[0], inputs[1], inputs[2]];
+                return null;
+            }
+
+            function removeUnbalancePanel(card) {
+                if (!card || !card.querySelector) return;
+                var p = card.querySelector('.' + UNBALANCE_CLASS);
+                if (p && p.parentNode) p.parentNode.removeChild(p);
+            }
+
+            function updateUnbalancePanel(card) {
+                if (!card || !card.querySelector) return;
+                if (!isCurrentTitle(cardTitle(card))) { removeUnbalancePanel(card); return; }
+                var inputs = currentInputs(card);
+                if (!inputs) { removeUnbalancePanel(card); return; }
+                var vals = [];
+                for (var i = 0; i < 3; i++) {
+                    var n = parseFieldNumber(inputs[i]);
+                    if (n === null) { removeUnbalancePanel(card); return; }
+                    vals.push(n);
+                }
+                var total = vals[0] + vals[1] + vals[2];
+                if (!(total > 0)) { removeUnbalancePanel(card); return; }
+                var max = Math.max(vals[0], vals[1], vals[2]);
+                var min = Math.min(vals[0], vals[1], vals[2]);
+                var avg = total / 3;
+                var ratio = (max - min) / total;
+                // Render ulang hanya kalau angkanya berubah — supaya mengetik di
+                // kolom tidak membuat panel berkedip / dibangun ulang sia-sia.
+                var sig = vals.join('|');
+                var panel = card.querySelector('.' + UNBALANCE_CLASS);
+                if (panel && panel.getAttribute('data-unbalance-sig') === sig) return;
+                if (!panel) {
+                    panel = document.createElement('div');
+                    panel.className = UNBALANCE_CLASS;
+                    // Sisipkan tepat di bawah baris kolom angka terakhir, di dalam
+                    // kartu — jadi ikut tergulir bersama kartu dan tidak menutupi
+                    // pil browser. Bukan position:fixed, bukan input: tidak
+                    // mengganggu render ulang / pengambilan foto halaman.
+                    var allRows = card.querySelectorAll('.numeric-row');
+                    var lastRow = allRows.length ? allRows[allRows.length - 1] : null;
+                    if (lastRow && lastRow.parentNode) {
+                        lastRow.parentNode.insertBefore(panel, lastRow.nextSibling);
+                    } else {
+                        card.appendChild(panel);
+                    }
+                }
+                panel.setAttribute('data-unbalance-sig', sig);
+                panel.style.cssText = 'margin:8px 0 2px;padding:10px 12px;border:1px solid #e3e8ef;border-radius:10px;background:#f7f9fc;font-size:13px;line-height:1.5;color:#222;';
+                var pct = (ratio * 100).toFixed(1) + '%';
+                var dec = ratio.toFixed(3);
+                panel.innerHTML =
+                    '<div style="display:flex;justify-content:space-between;gap:8px;"><span>Arus maks (fasa)</span><b>' + fmtShort(max) + ' A</b></div>' +
+                    '<div style="display:flex;justify-content:space-between;gap:8px;"><span>Arus min (fasa)</span><b>' + fmtShort(min) + ' A</b></div>' +
+                    '<div style="display:flex;justify-content:space-between;gap:8px;"><span>Rata-rata</span><b>' + avg.toFixed(1) + ' A</b></div>' +
+                    '<div style="display:flex;justify-content:space-between;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid #e3e8ef;"><span>Rumus</span><b>(Max - Min) / Total</b></div>' +
+                    '<div style="display:flex;justify-content:space-between;gap:8px;"><span>Substitusi angka</span><b>(' + fmtShort(max) + ' - ' + fmtShort(min) + ') / ' + fmtShort(total) + '</b></div>' +
+                    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding:8px 10px;border-radius:8px;background:#eef6f0;"><span><b>Rasio Unbalance</b></span><span style="text-align:right;"><b style="font-size:20px;color:#16a34a;">' + pct + '</b><br><span style="font-size:12px;color:#666;">Desimal: ' + dec + '</span></span></div>';
+            }
+
             // ------------------------------------------------------------------
             // Pemindaian: MutationObserver saja, tanpa sapu berkala
             // ------------------------------------------------------------------
-        
+
             function scanNode(node) {
                 if (!node || node.nodeType !== 1) return;
                 var card = null;
@@ -332,7 +448,7 @@ extension BrowserExtension {
                     for (var i = 0; i < btns.length; i++) tryClick(btns[i]);
                 }
             }
-        
+
             function scan(root) {
                 if (!root) return;
                 // Bersihkan entri pendinginan yang sudah kedaluwarsa, sesekali saja.
@@ -353,7 +469,7 @@ extension BrowserExtension {
                     for (var j = 0; j < all.length; j++) processCard(all[j]);
                 }
             }
-        
+
             function start() {
                 scan(document);
                 if (window.MutationObserver && document.documentElement) {
@@ -378,17 +494,17 @@ extension BrowserExtension {
                     mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
                 }
             }
-        
+
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', start);
             } else {
                 start();
             }
-        
+
             // Indikator aktif
             window.addEventListener('DOMContentLoaded', function () {
                 var badge = document.createElement('div');
-                badge.textContent = 'Auto Normal v7 aktif';
+                badge.textContent = 'Auto Normal v8 aktif';
                 badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(52,199,89,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
                 document.body.appendChild(badge);
                 setTimeout(function () { badge.remove(); }, 3000);

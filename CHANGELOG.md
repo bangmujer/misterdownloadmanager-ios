@@ -1,3 +1,7 @@
+## [1.2.67] - 2026-12-10
+
+- Auto Normal v8: khusus item arus tiga fasa, begitu ketiga kolom arus (A/B/C) terisi, panel hasil langsung tampil di dalam kartu — maks, min, rata-rata, rumus (Max - Min) / Total + substitusi angka, rasio persen, dan hasil desimalnya. Panel hanya tampilan, tidak menulis ke form. Item tegangan tidak disentuh. Seed v17 me-refresh salinan builtin yang masih asli ke v8.
+
 ## [1.2.66] - 2026-12-10
 
 - Kembalikan kode ke keadaan v1.2.63 persis (Browser.swift byte-identik dengan commit be82a523) atas permintaan user — perbaikan lift dilanjutkan sendiri oleh user. Nomor versi naik ke 1.2.66 karena tag 1.2.63 sudah terbit; isi kodenya sama dengan 1.2.63.
