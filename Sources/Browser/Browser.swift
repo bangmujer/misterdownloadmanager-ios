@@ -4535,6 +4535,7 @@ final class BrowserSession: ObservableObject {
     }
     return covered >= 2;
   }
+  var lastDriftedScanAt = 0;
   // v1.2.64: pemindaian bar HANYUT (drifted). Discovery hit-test
   // hanya menjangkau 90px bawah viewport dan gerbang gantung
   // isBottomBar mentok 200px, sementara posisi natural bar fixed
@@ -4543,12 +4544,15 @@ final class BrowserSession: ObservableObject {
   // ribuan px di bawah viewport dan tidak pernah ditemukan lagi
   // (GEO 16:14 WIT: bar tanpa atribut MJR sama sekali di wY=19486,
   // padahal kasus pil kecil terbukti terpegang). Pemindaian ini
-  // hanya jalan bila tidak ada bar yang sedang duduk di target:
-  // saring murah lewat offsetParent null (fixed) + gerbang rect,
-  // lalu klasifikasi penuh isSlidBar; berhenti begitu satu bar
-  // ditemukan, supaya biayanya terbatas. Hanya fixed: bar sticky/
-  // absolute yang hanyut tetap mengandalkan hit-test saat scroll
-  // kembali membawanya ke viewport.
+  // hanya jalan bila tidak ada bar yang sedang duduk di target.
+  // v1.2.65: selektor v1.2.64 BUTA terhadap host YouTube —
+  // 'ytm-pivot-bar' tidak cocok dengan 'ytm-pivot-bar-renderer',
+  // dan querySelectorAll('div') tidak mencakup custom element.
+  // Fase 1 memakai tag/kelas/role semantik yang benar; fase 2
+  // menyapu '*' dan hanya jalan bila sebuah bar pernah dipegang
+  // (hadBar, mode pemulihan). Pemindaian dibatasi sekali per 2
+  // detik saat tidak ada bar di target, supaya halaman tanpa bar
+  // tidak membayar sapuan tiap pass.
   function findDriftedBars(px, z) {
     var vh = window.innerHeight;
     var target;
@@ -4560,24 +4564,34 @@ final class BrowserSession: ObservableObject {
       var hr = cssRect(held, z);
       if (Math.abs(hr.bottom - target) <= 120) return;
     }
-    var cands = document.querySelectorAll('nav, header, footer, [role="tablist"], [role="navigation"], div, ytm-pivot-bar, ytm-bottom-nav-bar, ytm-footer-bar');
-    for (var j = 0; j < cands.length; j++) {
-      var el = cands[j];
-      if (!el || lifted.indexOf(el) !== -1) continue;
-      if (el.offsetParent !== null) continue;
+    var now = Date.now();
+    if (now - lastDriftedScanAt < 2000) return;
+    lastDriftedScanAt = now;
+    function tryDrifted(el) {
+      if (!el || lifted.indexOf(el) !== -1) return false;
+      if (el.offsetParent !== null) return false;
       var r = cssRect(el, z);
-      if (r.height < 16 || r.height > vh * 0.45 || r.width < 40) continue;
-      if (r.top < vh * 0.5 || r.bottom <= vh) continue;
-      if (!isSlidBar(el, px, z)) continue;
+      if (r.height < 16 || r.height > vh * 0.45 || r.width < 40) return false;
+      if (r.top < vh * 0.5 || r.bottom <= vh) return false;
+      if (!isSlidBar(el, px, z)) return false;
       var dialog = isOccludedDialog(el, px, z);
       var sheet = !dialog && isBottomSheet(el, px, z);
-      if (!sheet && !dialog && liftSpotCovered(el, px, z)) { log('covered skip drifted ' + describe(el)); continue; }
+      if (!sheet && !dialog && liftSpotCovered(el, px, z)) { log('covered skip drifted ' + describe(el)); return false; }
       lifted.push(el);
       if (dialog) el.setAttribute(LIFT_KIND_DIALOG, '1');
       if (sheet) el.setAttribute(LIFT_KIND_SHEET, '1');
       var eff = (sheet || dialog) ? liftSheet(el, px, z) : lift(el, px, z);
       log('liftDrifted ' + describe(el) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3));
-      return;
+      return true;
+    }
+    var cands = document.querySelectorAll('nav, header, footer, [role="tablist"], [role="navigation"], div, ytm-pivot-bar-renderer, ytm-pivot-bar, ytm-bottom-nav-bar, ytm-footer-bar, [class*="pivot-bar"], [class*="tabbar"], [class*="tab-bar"], [id*="tabbar"]');
+    for (var j = 0; j < cands.length; j++) {
+      if (tryDrifted(cands[j])) return;
+    }
+    if (!hadBar) return;
+    var all = document.querySelectorAll('*');
+    for (var k = 0; k < all.length; k++) {
+      if (tryDrifted(all[k])) return;
     }
   }
   function apply() {
@@ -4648,8 +4662,16 @@ final class BrowserSession: ObservableObject {
         else if (voteToRelease(prev)) { rememberLostBar(prev); restore(prev); log('release ' + describe(prev)); }
         else { kept.push(prev); }
       }
-      else if (voteToRelease(prev)) { rememberLostBar(prev); restore(prev); log('restore ' + describe(prev)); }
-      else { kept.push(prev); }
+      else if (!prev.isConnected && voteToRelease(prev)) { rememberLostBar(prev); restore(prev); log('restore ' + describe(prev)); }
+      else if (!prev.isConnected) { kept.push(prev); }
+      // v1.2.65: bar yang masih terhubung tapi sedang disembunyikan
+      // (display:none/visibility:hidden saat slide-away hide-on-scroll
+      // YouTube) DITAHAN pinnya tanpa vote: persembunyian itu
+      // sementara, dan pin yang dilepas di scroll dalam tidak pernah
+      // ditemukan lagi (posisi natural hanyut ribuan px). Node yang
+      // benar-benar dilepas halaman (isConnected false) tetap rilis
+      // lewat vote seperti biasa, jadi perilaku lepas Vidio utuh.
+      else { prev.removeAttribute(RELEASE_VOTES); kept.push(prev); }
     }
     lifted = kept;
     scanLostBars(px, z);
