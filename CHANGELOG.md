@@ -1,3 +1,8 @@
+## [1.2.68] - 2026-12-10
+
+- Menu browser kembali digeser ke samping seperti dulu: 5 kolom x 4 baris per halaman (20 item), TabView paging dengan titik-titik halaman, halaman terakhir yang kurang dari 4 sel meminjam dari halaman sebelumnya. Urutan item dan semua aksi tidak berubah.
+- Rebrand header userscript: @namespace http://tampermonkey.net/ diganti https://mjr-dev.my.id dan ditambah @author mjr-dev di semua script yang punya header itu (Gallery Unlock v5, Auto Normal v8 iOS + Native). Seed v18 me-refresh salinan Auto Normal yang masih asli. Tidak ada perubahan perilaku script.
+
 ## [1.2.67] - 2026-12-10
 
 - Auto Normal v8: khusus item arus tiga fasa, begitu ketiga kolom arus (A/B/C) terisi, panel hasil langsung tampil di dalam kartu — maks, min, rata-rata, rumus (Max - Min) / Total + substitusi angka, rasio persen, dan hasil desimalnya. Panel hanya tampilan, tidak menulis ke form. Item tegangan tidak disentuh. Seed v17 me-refresh salinan builtin yang masih asli ke v8.

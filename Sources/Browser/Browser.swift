@@ -164,7 +164,8 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
     static func galleryUnlockSource(compress: Bool, galleryOn: Bool) -> String { return """
     // ==UserScript==
     // @name         iOS Safari Gallery Unlock v5 (Click Hijack)
-    // @namespace    http://tampermonkey.net/
+    // @namespace    https://mjr-dev.my.id
+    // @author       mjr-dev
     // @version      5.0
     // @description  Mencegat .click() pada input file di memori dan menggantinya di Safari iOS
     // @match        *://*/*
@@ -7522,6 +7523,7 @@ struct BrowserView: View {
     @State private var findCount = 0
     @State private var showingReadingList = false
     @State private var showingMenuSheet = false
+    @State private var menuPage = 0
     @State private var showingSettingsSheet = false
 
     // MARK: - Via-style bottom-sheet menu (icon grid, 3 kolom, scroll ke bawah)
@@ -8026,18 +8028,27 @@ struct BrowserView: View {
         }
     }
 
-    /// Menu grid 3 kolom yang mengalir ke bawah (v1.2.52): semua grup
-    /// dalam satu daftar vertikal yang bisa di-scroll — tidak ada lagi
-    /// halaman 5 kolom x 2 baris dengan titik-titik halaman.
+    /// Menu 5 kolom x 4 baris per halaman (v1.2.68): semua item dalam
+    /// satu daftar datar (urutan grup dipertahankan), dipotong per 20
+    /// item, digeser ke samping dengan titik-titik halaman seperti
+    /// dulu — bukan scroll ke bawah.
     private var menuSheet: some View {
         VStack(spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 18) {
-                    ForEach(menuGroups.flatMap { $0 }) { item in menuGridCell(item) }
+            TabView(selection: $menuPage) {
+                ForEach(menuPages.indices, id: \.self) { pageIndex in
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 18) {
+                        ForEach(menuPages[pageIndex]) { item in menuGridCell(item) }
+                    }
+                    .padding(.horizontal, 10)
+                    // Pin the grid to the top of the page so the paging dots
+                    // get their own band below it instead of sitting on the
+                    // fourth row's labels.
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .tag(pageIndex)
                 }
-                .padding(.horizontal, 10)
             }
-            .frame(maxHeight: 340)
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            .frame(height: 340)
             Button { showingMenuSheet = false } label: {
                 Image(systemName: "chevron.down")
                     .font(.body.weight(.semibold))
@@ -8047,6 +8058,7 @@ struct BrowserView: View {
             .padding(.bottom, 6)
         }
         .padding(.top, 14)
+        .onAppear { menuPage = 0 }
     }
 
     private func menuGridCell(_ item: MenuGridItem) -> some View {
@@ -8076,8 +8088,23 @@ struct BrowserView: View {
         .opacity(item.isEnabled ? 1 : 0.4)
     }
 
-    /// Grup menu berdasarkan fungsi (Via-style). Ditampilkan sebagai satu
-    /// grid 3 kolom yang mengalir ke bawah — urutan grup dipertahankan.
+    /// Halaman menu: semua item dari semua grup diratakan (urutan grup
+    /// dipertahankan), dipotong per 20 (5 kolom x 4 baris). Halaman
+    /// terakhir yang kurang dari 4 sel meminjam sel dari halaman
+    /// sebelumnya supaya tidak tampak kosong.
+    private var menuPages: [[MenuGridItem]] {
+        let flat = menuGroups.flatMap { $0 }
+        var pages: [[MenuGridItem]] = stride(from: 0, to: flat.count, by: 20).map { Array(flat[$0..<min($0 + 20, flat.count)]) }
+        while pages.count > 1, let lastCount = pages.last?.count, lastCount < 4,
+              pages[pages.count - 2].count > 4 {
+            let moved = pages[pages.count - 2].removeLast()
+            pages[pages.count - 1].insert(moved, at: 0)
+        }
+        return pages
+    }
+
+    /// Grup menu berdasarkan fungsi (Via-style). Diratakan menjadi satu
+    /// daftar untuk menuPages — urutan grup dipertahankan.
     private var menuGroups: [[MenuGridItem]] {
         let tab = session.selectedTab
         let isStart = tab?.showsStartPage == true

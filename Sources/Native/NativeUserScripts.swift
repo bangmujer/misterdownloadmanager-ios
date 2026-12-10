@@ -708,7 +708,8 @@ final class NativeUserScripts: ObservableObject {
         return #"""
         // ==UserScript==
         // @name         Auto Normal Otomatis - E&I v8
-        // @namespace    http://tampermonkey.net/
+        // @namespace    https://mjr-dev.my.id
+        // @author       mjr-dev
         // @version      8.0
         // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri.
         // @match        *://10.128.4.218/*
