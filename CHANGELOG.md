@@ -1,3 +1,7 @@
+## [1.2.66] - 2026-12-10
+
+- Kembalikan kode ke keadaan v1.2.63 persis (Browser.swift byte-identik dengan commit be82a523) atas permintaan user — perbaikan lift dilanjutkan sendiri oleh user. Nomor versi naik ke 1.2.66 karena tag 1.2.63 sudah terbit; isi kodenya sama dengan 1.2.63.
+
 ## [1.2.65] - 2026-12-10
 
 - Bar di atas pil kecil kembali seperti v1.2.63. Dua penyebab ditemukan di v1.2.64: (1) selektor pemindaian bar hanyut buta terhadap host YouTube — 'ytm-pivot-bar' tidak cocok dengan 'ytm-pivot-bar-renderer' dan querySelectorAll('div') tidak mencakup custom element — sehingga bar yang terlepas tidak pernah ditemukan lagi; kini dua fase (semantik + sapuan '*' saat sebuah bar pernah dipegang) dengan throttle 2 detik saat tidak ada bar di target. (2) Bar yang masih terhubung tapi sedang disembunyikan sementara (slide-away hide-on-scroll) ikut mengumpulkan vote lepas; kini ditahan pinnya tanpa vote, hanya node yang benar-benar dilepas halaman (isConnected false) yang rilis lewat vote, jadi perilaku lepas Vidio utuh. Pin umpan-balik dan pemulihan helper v1.2.64 tidak berubah. Berlaku umum ke semua web.
