@@ -478,7 +478,11 @@ extension MeterCameraHandle: AVCapturePhotoCaptureDelegate {
     }
 }
 
-private final class MeterPreviewView: UIView {
+/// Pratinjau kamera: layer-nya adalah AVCaptureVideoPreviewLayer.
+// Sengaja BUKAN private: MeterCameraHandle.attachPreview (internal)
+// memakai tipe ini sebagai parameter, dan Swift melarang method
+// internal memakai tipe private (gagal compile v1.2.69).
+final class MeterPreviewView: UIView {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     private var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
 

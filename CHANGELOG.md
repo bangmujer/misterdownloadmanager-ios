@@ -1,3 +1,7 @@
+## [1.2.70] - 2026-12-11
+
+- Perbaiki error compile v1.2.69: `MeterPreviewView` tidak lagi `private` (dipakai sebagai parameter method internal di `MeterCameraHandle`). Tidak ada perubahan perilaku.
+
 ## [1.2.69] - 2026-12-11
 
 - Baca meter dari foto (Auto Normal v9): tombol "Baca meter" di item arus/tegangan tiga fasa membuka kamera dengan bingkai pandu, mengambil 5 foto beruntun, dan membaca display dengan Vision on-device. Baris AVG hanya dipakai untuk pencocokan (termasuk koreksi digit yang mudah tertukar); AVG tidak pernah diisi ke form. Hasil selalu tampil untuk konfirmasi dan bisa diedit sebelum diisi ke kolom A/B/C. Kalau bacaan meragukan, tombol "Coba baca pakai AI" mengirim potongan display yang di-crop ke provider AI pengguna (kunci sendiri) — hanya kalau ditekan. Foto asli tidak diubah dan alur upload foto bukti tidak disentuh. Seed v19 me-refresh salinan builtin yang masih asli ke v9.
