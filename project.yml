@@ -107,7 +107,7 @@ targets:
         # appears at all) — it is what lets 10.128.4.218:5000 open.
         NSLocalNetworkUsageDescription: "MJR Browser memerlukan akses jaringan lokal untuk membuka server lokal di WiFi Anda, misalnya 10.128.4.218:5000."
         NSFaceIDUsageDescription: "MJR Browser memakai Face ID untuk menampilkan kata sandi tersimpan dan mengisi login di browser."
-        NSCameraUsageDescription: "MJR Browser memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser."
+        NSCameraUsageDescription: "MJR Browser memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser, serta untuk membaca angka display meter saat mengisi form inspeksi."
         # Live Activity (2026-12-01): ActivityKit mewajibkan kunci ini
         # di Info.plist target APLIKASI — tanpanya, Activity.request
         # gagal dengan "Target does not include NSSupportsLiveActivities
@@ -144,7 +144,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
-        MARKETING_VERSION: "1.2.68"
+        MARKETING_VERSION: "1.2.69"
         # libsqlite3 is needed for `import SQLite3` (WQFiles-style SQLite viewer).
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
@@ -217,7 +217,7 @@ targets:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "MJR Browser memerlukan akses jaringan lokal untuk membuka server lokal di WiFi Anda, misalnya 10.128.4.218:5000."
         NSFaceIDUsageDescription: "MJR Browser memakai Face ID untuk menampilkan kata sandi tersimpan dan mengisi login di browser."
-        NSCameraUsageDescription: "MJR Browser memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser."
+        NSCameraUsageDescription: "MJR Browser memerlukan akses kamera untuk mengambil foto dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi, dan untuk memindai kode QR dari tombol pindai di browser, serta untuk membaca angka display meter saat mengisi form inspeksi."
         NSPhotoLibraryUsageDescription: "MJR Browser memerlukan akses galeri foto untuk memilih gambar dari halaman web yang Anda buka, misalnya saat mengunggah foto di halaman inspeksi."
         NSPhotoLibraryAddUsageDescription: "MJR Browser menyimpan gambar dari chat AI ke Foto saat Anda menekan tombol simpan."
         NSSpeechRecognitionUsageDescription: "MJR Browser mengubah ucapan Anda menjadi teks saat Anda menekan tombol mikrofon, di chat AI maupun pencarian suara di browser."
@@ -249,7 +249,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser
-        MARKETING_VERSION: "1.2.68"
+        MARKETING_VERSION: "1.2.69"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.10"
@@ -325,7 +325,7 @@ targets:
       base:
         PRODUCT_NAME: "MJR Browser Native"
         PRODUCT_BUNDLE_IDENTIFIER: com.bangmujer.mjrbrowser.native
-        MARKETING_VERSION: "1.2.68"
+        MARKETING_VERSION: "1.2.69"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         MACOSX_DEPLOYMENT_TARGET: "14.0"

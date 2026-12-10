@@ -1,6 +1,6 @@
 // AutoNormalScript.swift
 //
-// Sumber JS di bawah ini PERSIS Auto-Normal-v8.js (yang sudah lolos
+// Sumber JS di bawah ini PERSIS Auto-Normal-v9.js (yang sudah lolos
 // `node --check`), dibungkus raw string Swift #"""..."""# supaya backslash
 // regex JS tidak perlu di-escape ulang. Jangan edit JS di sini langsung -
 // edit berkas .js-nya, cek node, lalu regenerate literal ini.
@@ -17,16 +17,16 @@ extension BrowserExtension {
     /// untuk suhu ruangan serta pilihan 0-8 untuk jumlah filter
     /// kapasitor yang aktif. Khusus item arus tiga fasa, menampilkan
     /// langsung rasio unbalance (Max - Min) / Total beserta hasil
-    /// desimalnya di dalam kartu. Hanya berjalan di host 10.128.4.218
+    /// desimalnya di dalam kartu. Tombol "Baca meter" di item arus/tegangan tiga fasa memotret display dan mengisi kolom fasa setelah konfirmasi (AVG hanya pencocokan). Hanya berjalan di host 10.128.4.218
     /// (lihat `matches` di entri builtin) dan aktif secara default.
     static func autoNormalSource() -> String {
         return #"""
         // ==UserScript==
-        // @name         Auto Normal Otomatis - E&I v8
+        // @name         Auto Normal Otomatis - E&I v9
         // @namespace    https://mjr-dev.my.id
         // @author       mjr-dev
-        // @version      8.0
-        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri.
+        // @version      9.0
+        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa memotret display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi.
         // @match        *://10.128.4.218/*
         // @match        http://10.128.4.218:5000/inspection/*
         // @noframes
@@ -38,8 +38,8 @@ extension BrowserExtension {
             'use strict';
 
             // Cegah pasang ganda kalau mesin mengevaluasi script dua kali di dokumen yang sama.
-            if (window.__autoNormalV8) return;
-            window.__autoNormalV8 = true;
+            if (window.__autoNormalV9) return;
+            window.__autoNormalV9 = true;
 
             function norm(s) {
                 return (s || '').replace(/\s+/g, '').toLowerCase();
@@ -283,6 +283,7 @@ extension BrowserExtension {
                 // tergantung aturan isi angka) — di dalamnya sendiri yang
                 // menentukan kartu ini item arus tiga fasa atau bukan.
                 updateUnbalancePanel(card);
+                ensureMeterButton(card);
                 if (!rule) { removeChooser(card); return; }
 
                 // Cari kolom angka target: label cocok dulu; kalau tidak ada yang
@@ -426,6 +427,136 @@ extension BrowserExtension {
             }
 
             // ------------------------------------------------------------------
+            // Bagian 4: baca meter dari foto (baru di v9)
+            // ------------------------------------------------------------------
+            //
+            // Tombol "Baca meter" di kartu item arus / tegangan tiga fasa.
+            // Tombol hanya muncul kalau aplikasi menyediakan bridge native
+            // mjrMeterOCR — di tempat lain script ini tidak berubah.
+            // Ketukan mengirim identitas kartu ke native; native yang
+            // memotret, membaca display (Vision + cek AVG), dan meminta
+            // konfirmasi sebelum MENGISI kolom lewat __mjrMeterFill.
+            // AVG tidak pernah diisi: hanya dipakai native untuk
+            // pencocokan. Tombol dinonaktifkan selama alur berjalan dan
+            // diaktifkan lagi lewat __mjrMeterDone / __mjrMeterFill.
+            var METER_CLASS = 'auto-normal-meter-btn';
+
+            function isVoltageTitle(titleNorm) {
+                return titleNorm.indexOf('电压') !== -1 || titleNorm.indexOf('tegangan') !== -1;
+            }
+
+            function isMeterTitle(titleNorm) {
+                return isCurrentTitle(titleNorm) || isVoltageTitle(titleNorm);
+            }
+
+            function meterInputs(card) {
+                // Aturan yang sama dengan panel unbalance: baris A/B/C
+                // dulu, kalau tidak ada label itu, tepat tiga kolom angka.
+                return currentInputs(card);
+            }
+
+            function cardTitleRaw(card) {
+                var h3 = card.querySelector ? card.querySelector('h3') : null;
+                var text = h3 ? h3.textContent : (card.textContent || '').slice(0, 200);
+                return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+            }
+
+            function meterCardKey(card) {
+                var itemId = card && card.dataset ? (card.dataset.item || '') : '';
+                var idx = -1;
+                var all = document.querySelectorAll('.inspection-card');
+                for (var i = 0; i < all.length; i++) {
+                    if (all[i] === card) { idx = i; break; }
+                }
+                return { itemId: itemId, index: idx };
+            }
+
+            function findMeterCard(itemId, cardIndex) {
+                if (itemId) {
+                    try {
+                        var byId = document.querySelector('.inspection-card[data-item="' + itemId + '"]');
+                        if (byId) return byId;
+                    } catch (e) {}
+                }
+                var all = document.querySelectorAll('.inspection-card');
+                if (cardIndex >= 0 && cardIndex < all.length) return all[cardIndex];
+                return null;
+            }
+
+            function resetMeterButton(card) {
+                if (!card || !card.querySelector) return;
+                var b = card.querySelector('.' + METER_CLASS);
+                if (!b) return;
+                b.disabled = false;
+                b.textContent = '📷 Baca meter';
+            }
+
+            function removeMeterButton(card) {
+                if (!card || !card.querySelector) return;
+                var b = card.querySelector('.' + METER_CLASS);
+                if (b && b.parentNode) b.parentNode.removeChild(b);
+            }
+
+            function ensureMeterButton(card) {
+                if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.mjrMeterOCR) return;
+                if (!isMeterTitle(cardTitle(card))) { removeMeterButton(card); return; }
+                if (!meterInputs(card)) { removeMeterButton(card); return; }
+                if (card.querySelector('.' + METER_CLASS)) return;
+                var b = document.createElement('button');
+                b.type = 'button';
+                b.className = METER_CLASS;
+                b.textContent = '📷 Baca meter';
+                b.style.cssText = 'display:block;margin:8px 0 2px;padding:7px 14px;border:1px solid #237BFA;border-radius:8px;background:#eef4ff;color:#237BFA;font-size:13px;cursor:pointer;';
+                b.addEventListener('click', function (ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    if (b.disabled) return;
+                    b.disabled = true;
+                    b.textContent = 'Memotret…';
+                    try {
+                        var k = meterCardKey(card);
+                        window.webkit.messageHandlers.mjrMeterOCR.postMessage({ type: 'capture', itemId: k.itemId, cardIndex: k.index, title: cardTitleRaw(card) });
+                    } catch (e) {
+                        resetMeterButton(card);
+                    }
+                });
+                var allRows = card.querySelectorAll('.numeric-row');
+                var lastRow = allRows.length ? allRows[allRows.length - 1] : null;
+                if (lastRow && lastRow.parentNode) {
+                    lastRow.parentNode.insertBefore(b, lastRow.nextSibling);
+                } else {
+                    card.appendChild(b);
+                }
+            }
+
+            // Dipanggil native SETELAH pengguna mengonfirmasi: mengisi
+            // ketiga kolom fasa (nilai sudah dikonfirmasi, jadi kolom
+            // yang sudah terisi pun ditimpa — hanya kartu ini saja),
+            // lalu memicu processCard supaya panel unbalance ikut segar.
+            window.__mjrMeterFill = function (itemId, cardIndex, values) {
+                var card = findMeterCard(itemId, cardIndex);
+                if (!card) return false;
+                var inputs = meterInputs(card);
+                if (!inputs || !values || values.length !== 3) { resetMeterButton(card); return false; }
+                for (var i = 0; i < 3; i++) {
+                    var input = inputs[i];
+                    if (!input || input.disabled || input.readOnly) continue;
+                    input.value = String(values[i]);
+                    try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+                    try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+                }
+                resetMeterButton(card);
+                processCard(card);
+                return true;
+            };
+
+            // Dipanggil native kalau alur dibatalkan: tombol aktif lagi.
+            window.__mjrMeterDone = function (itemId, cardIndex) {
+                var card = findMeterCard(itemId, cardIndex);
+                resetMeterButton(card);
+            };
+
+            // ------------------------------------------------------------------
             // Pemindaian: MutationObserver saja, tanpa sapu berkala
             // ------------------------------------------------------------------
 
@@ -505,7 +636,7 @@ extension BrowserExtension {
             // Indikator aktif
             window.addEventListener('DOMContentLoaded', function () {
                 var badge = document.createElement('div');
-                badge.textContent = 'Auto Normal v8 aktif';
+                badge.textContent = 'Auto Normal v9 aktif';
                 badge.style.cssText = 'position:fixed;bottom:8px;left:8px;background:rgba(52,199,89,0.9);color:#fff;font-size:10px;padding:3px 7px;border-radius:6px;z-index:999999;pointer-events:none;font-family:-apple-system,sans-serif;';
                 document.body.appendChild(badge);
                 setTimeout(function () { badge.remove(); }, 3000);

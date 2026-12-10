@@ -6654,6 +6654,10 @@ struct BrowserWebView: UIViewRepresentable {
         // Terabox share: the in-page share button posts the share URL so
         // the native Terabox downloader opens prefilled.
         config.userContentController.add(context.coordinator, name: "mjrTeraboxShare")
+        // Meter OCR: tombol "Baca meter" di form inspeksi (Auto Normal)
+        // meminta native memotret display; hasilnya kembali lewat
+        // __mjrMeterFill/__mjrMeterDone setelah konfirmasi pengguna.
+        config.userContentController.add(context.coordinator, name: "mjrMeterOCR")
         config.userContentController.addUserScript(WKUserScript(
             source: PasswordStore.detectionScript,
             injectionTime: .atDocumentEnd,
@@ -7350,6 +7354,22 @@ struct BrowserWebView: UIViewRepresentable {
                 guard let body = message.body as? [String: Any],
                       let url = body["url"] as? String, !url.isEmpty else { return }
                 Task { @MainActor in session.onTeraboxShare?(url) }
+                return
+            }
+            if message.name == "mjrMeterOCR" {
+                guard let body = message.body as? [String: Any] else { return }
+                // Hanya dari frame utama: pesan dari iframe tidak boleh
+                // membuka kamera (pola yang sama dengan mjrLogin).
+                guard message.frameInfo.isMainFrame else { return }
+                let itemId = body["itemId"] as? String ?? ""
+                let cardIndex = body["cardIndex"] as? Int ?? -1
+                let title = body["title"] as? String ?? ""
+                Task { @MainActor in
+                    guard let webView = session.webViews[tabID] else { return }
+                    MeterOCRFlow.present(webView: webView,
+                                         card: MeterCardRef(itemId: itemId, cardIndex: cardIndex, title: title),
+                                         settings: session.latestSettings)
+                }
                 return
             }
             guard message.name == "mjrDevTools",

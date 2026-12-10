@@ -1,3 +1,7 @@
+## [1.2.69] - 2026-12-11
+
+- Baca meter dari foto (Auto Normal v9): tombol "Baca meter" di item arus/tegangan tiga fasa membuka kamera dengan bingkai pandu, mengambil 5 foto beruntun, dan membaca display dengan Vision on-device. Baris AVG hanya dipakai untuk pencocokan (termasuk koreksi digit yang mudah tertukar); AVG tidak pernah diisi ke form. Hasil selalu tampil untuk konfirmasi dan bisa diedit sebelum diisi ke kolom A/B/C. Kalau bacaan meragukan, tombol "Coba baca pakai AI" mengirim potongan display yang di-crop ke provider AI pengguna (kunci sendiri) — hanya kalau ditekan. Foto asli tidak diubah dan alur upload foto bukti tidak disentuh. Seed v19 me-refresh salinan builtin yang masih asli ke v9.
+
 ## [1.2.68] - 2026-12-10
 
 - Menu browser kembali digeser ke samping seperti dulu: 5 kolom x 4 baris per halaman (20 item), TabView paging dengan titik-titik halaman, halaman terakhir yang kurang dari 4 sel meminjam dari halaman sebelumnya. Urutan item dan semua aksi tidak berubah.
