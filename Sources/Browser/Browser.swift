@@ -4076,6 +4076,139 @@ final class BrowserSession: ObservableObject {
     }
     return Math.max(0, px + 38 - dead);
   }
+  // v1.2.60: pin dari PENGUKURAN ALAMI. liftEff lama mengasumsikan
+  // tepi bawah isi bar = bawah viewport, sehingga bar yang naturalnya
+  // sudah tinggi (top-anchored seperti pivot YouTube, atau kegeser
+  // halaman ke atas) diangkat berlebih dan melayang di tengah layar
+  // (video 03:54 WIT), dan penahan scroll membekukan nilai basi
+  // selama slide halaman. Di sini eff dihitung dari tepi bawah ISI
+  // ALAMI (sesudah reset ke original + netralisasi geseran
+  // `translate` halaman) ke target 24px di atas pil — bar yang sudah
+  // pas tidak diangkat (eff=0), bar yang kegeser ke bawah
+  // terkompensasi otomatis karena cb-nya memang di bawah. Penahan
+  // hanya bila posisi alami STABIL. Pin diverifikasi: bottom ditulis
+  // lalu diukur; kalau tidak bergerak (top-anchored) angkat via
+  // transform; kalau masih tidak bergerak pecahkan over-constraint
+  // (top:auto) supaya bottom menjadi efektif.
+  // v1.2.61: tulis transform pin dengan prioritas !important (paralel
+  // dengan applyTransformIfChanged yang tanpa prioritas). Berbagi
+  // APPLIED_TRANSFORM_ATTR: string yang sama berarti nilai yang
+  // sama, prioritas tidak mengubah hasil render-nya.
+  function applyPinTransformIfChanged(el, nextTransform) {
+    if (!el) return;
+    var prevApplied = el.getAttribute(APPLIED_TRANSFORM_ATTR);
+    if (prevApplied === nextTransform) return;
+    el.style.setProperty('transform', nextTransform, 'important');
+    el.setAttribute(APPLIED_TRANSFORM_ATTR, nextTransform);
+  }
+  // Tanda node bar yang lepas (re-render halaman mengganti node):
+  // tag + maksimal 3 class pertama. Tanpa class dan tanpa tag
+  // custom (tanda '-'), tidak ada tanda yang aman — kembalikan ''.
+  function barSignature(el) {
+    if (!el || !el.tagName) return '';
+    var tag = el.tagName.toLowerCase();
+    var cls = [];
+    if (el.classList) {
+      for (var i = 0; i < el.classList.length && cls.length < 3; i++) cls.push(el.classList[i]);
+    }
+    if (!cls.length && tag.indexOf('-') === -1) return '';
+    var sel = tag;
+    for (var j = 0; j < cls.length; j++) {
+      var c = cls[j];
+      if (!c) continue;
+      try { sel += '.' + ((window.CSS && CSS.escape) ? CSS.escape(c) : c.replace(/([^a-zA-Z0-9_-])/g, '\\$1')); } catch (e) { sel += '.' + c; }
+    }
+    return sel;
+  }
+  function rememberLostBar(el) {
+    var sel = barSignature(el);
+    if (!sel) return;
+    for (var i = 0; i < lostBarSigs.length; i++) {
+      if (lostBarSigs[i].sel === sel) { lostBarSigs[i].until = Date.now() + 60000; return; }
+    }
+    if (lostBarSigs.length >= 8) lostBarSigs.shift();
+    lostBarSigs.push({ sel: sel, until: Date.now() + 60000 });
+  }
+  // Cari node pengganti bar yang lepas: discovery utama hanya
+  // hit-test di titik bawah viewport, sehingga node pengganti yang
+  // naturalnya mengambang tinggi tidak pernah ditemukan. Scan ini
+  // hanya untuk tanda yang diingat (maks 8, kedaluwarsa 60 dtk),
+  // hanya elemen fixed/sticky yang kelihatan dan seukuran bar —
+  // tombol statis dalam alur halaman (kasus Vidio) tidak kena.
+  function scanLostBars(px, z) {
+    if (!lostBarSigs.length) return;
+    var now = Date.now();
+    var vh = window.innerHeight;
+    for (var s = lostBarSigs.length - 1; s >= 0; s--) {
+      var sig = lostBarSigs[s];
+      if (sig.until < now) { lostBarSigs.splice(s, 1); continue; }
+      var found = null;
+      var cands;
+      try { cands = document.querySelectorAll(sig.sel); } catch (e) { lostBarSigs.splice(s, 1); continue; }
+      for (var i = 0; i < cands.length; i++) {
+        var el = cands[i];
+        if (!el.isConnected || lifted.indexOf(el) !== -1) continue;
+        if (el.hasAttribute(COVERED) || el.hasAttribute(LIFT_KIND_DIALOG) || el.hasAttribute(LIFT_KIND_SHEET)) continue;
+        var cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+        var r = cssRect(el, z);
+        if (r.height < 16 || r.height > vh * 0.45 || r.width < 40) continue;
+        if (r.bottom <= 0 || r.top >= vh) continue;
+        if (visibleContentBottom(el, z) === -Infinity) continue;
+        found = el; break;
+      }
+      if (found) {
+        lostBarSigs.splice(s, 1);
+        var sheet = isBottomSheet(found, px, z);
+        lifted.push(found);
+        if (sheet) { found.setAttribute(LIFT_KIND_SHEET, '1'); liftSheet(found, px, z); }
+        else { var eff = lift(found, px, z); log('liftReplaced ' + describe(found) + ' px=' + px + ' eff=' + eff); }
+      }
+    }
+  }
+  // Kunci ulang bar yang diangkat saat window scroll: tulisan
+  // halaman per-scroll bisa menggeser bar antar-pass apply()
+  // (throttle 350ms). Hanya bar yang rect-nya benar-benar bergerak
+  // >2px yang di-lift ulang; sisanya satu baca rect per bar.
+  function relockKeptBars() {
+    if (!lifted || !lifted.length) return;
+    var px = window.__mjrChromeBottom || 0;
+    var z = zoom();
+    for (var i = 0; i < lifted.length; i++) {
+      var el = lifted[i];
+      if (!el || !el.isConnected) continue;
+      if (el.hasAttribute(LIFT_KIND_DIALOG) || el.hasAttribute(LIFT_KIND_SHEET) || el.hasAttribute(COVERED)) continue;
+      var want = parseFloat(el.getAttribute(LIFT_BOTTOM) || 'NaN');
+      if (isNaN(want)) continue;
+      var nowB = cssRect(el, z).bottom;
+      if (Math.abs(nowB - want) > 2) lift(el, px, z);
+    }
+  }
+  var scrollRelockRafId = null;
+  function scheduleScrollRelock() {
+    if (scrollRelockRafId !== null) return;
+    scrollRelockRafId = requestAnimationFrame(function () {
+      scrollRelockRafId = null;
+      try { relockKeptBars(); } catch (e) {}
+    });
+  }
+  // v1.2.61: POSITION LOCK. v1.2.60 membuktikan pin BISA menahan
+  // (log 06:12 WIT: rect tepat 24px di atas pil) tapi bar tetap
+  // melayang/hilang di video: posisi alami pivot YouTube itu
+  // scroll-linked ratusan px (cb alami 2297 di scroll dalam), dan
+  // lift lama hanya mendorong KE ATAS (eff>=0) — bar yang naturalnya
+  // sudah DI ATAS target dibiarkan mengambang, dan tulisan halaman
+  // per-scroll (translate/transform) mengalahkan pin antar-pass
+  // (throttle 350ms). Di sini: (1) pin DUA ARAH — eff = cb-target
+  // boleh negatif, bar yang terlalu tinggi DITARIK TURUN ke target;
+  // (2) pin ditulis !important supaya menang atas tulisan halaman,
+  // diverifikasi lewat posisi pendaratan (bukan arah gerak), dengan
+  // fallback transform lalu top:auto; (3) geseran `translate`
+  // halaman tetap dinetralkan; (4) relock per-frame saat scroll
+  // (scheduleScrollRelock) + scan node pengganti (scanLostBars)
+  // menutup celah antar-pass dan re-render. Berlaku umum, bukan
+  // patch per situs; sheet/dialog tidak disentuh jalur ini.
   // v1.2.63: pin UMPAN-BALIK dari rect yang dirender. Posisi
   // natural bar fixed bottom:0 HANYUT seiring scroll di web view
   // ini: containing block-nya 825,57px (bukan 743) dan tepi
@@ -4402,6 +4535,51 @@ final class BrowserSession: ObservableObject {
     }
     return covered >= 2;
   }
+  // v1.2.64: pemindaian bar HANYUT (drifted). Discovery hit-test
+  // hanya menjangkau 90px bawah viewport dan gerbang gantung
+  // isBottomBar mentok 200px, sementara posisi natural bar fixed
+  // bottom:0 hanyut scrollY/9 (GEO 15:29 WIT) — bar yang belum
+  // ditemukan atau sempat terlepas di scroll dalam menggantung
+  // ribuan px di bawah viewport dan tidak pernah ditemukan lagi
+  // (GEO 16:14 WIT: bar tanpa atribut MJR sama sekali di wY=19486,
+  // padahal kasus pil kecil terbukti terpegang). Pemindaian ini
+  // hanya jalan bila tidak ada bar yang sedang duduk di target:
+  // saring murah lewat offsetParent null (fixed) + gerbang rect,
+  // lalu klasifikasi penuh isSlidBar; berhenti begitu satu bar
+  // ditemukan, supaya biayanya terbatas. Hanya fixed: bar sticky/
+  // absolute yang hanyut tetap mengandalkan hit-test saat scroll
+  // kembali membawanya ke viewport.
+  function findDriftedBars(px, z) {
+    var vh = window.innerHeight;
+    var target;
+    if (typeof window.__mjrPillTop === 'number' && window.__mjrPillTop > 0) target = (window.__mjrPillTop / z) - 24;
+    else target = vh - px - 38;
+    for (var i = 0; i < lifted.length; i++) {
+      var held = lifted[i];
+      if (!held || held.hasAttribute(LIFT_KIND_DIALOG) || held.hasAttribute(LIFT_KIND_SHEET) || held.hasAttribute(COVERED)) continue;
+      var hr = cssRect(held, z);
+      if (Math.abs(hr.bottom - target) <= 120) return;
+    }
+    var cands = document.querySelectorAll('nav, header, footer, [role="tablist"], [role="navigation"], div, ytm-pivot-bar, ytm-bottom-nav-bar, ytm-footer-bar');
+    for (var j = 0; j < cands.length; j++) {
+      var el = cands[j];
+      if (!el || lifted.indexOf(el) !== -1) continue;
+      if (el.offsetParent !== null) continue;
+      var r = cssRect(el, z);
+      if (r.height < 16 || r.height > vh * 0.45 || r.width < 40) continue;
+      if (r.top < vh * 0.5 || r.bottom <= vh) continue;
+      if (!isSlidBar(el, px, z)) continue;
+      var dialog = isOccludedDialog(el, px, z);
+      var sheet = !dialog && isBottomSheet(el, px, z);
+      if (!sheet && !dialog && liftSpotCovered(el, px, z)) { log('covered skip drifted ' + describe(el)); continue; }
+      lifted.push(el);
+      if (dialog) el.setAttribute(LIFT_KIND_DIALOG, '1');
+      if (sheet) el.setAttribute(LIFT_KIND_SHEET, '1');
+      var eff = (sheet || dialog) ? liftSheet(el, px, z) : lift(el, px, z);
+      log('liftDrifted ' + describe(el) + ' px=' + px + ' eff=' + eff + ' z=' + z.toFixed(3));
+      return;
+    }
+  }
   function apply() {
     vcbMemo.clear();
     var px = window.__mjrChromeBottom || 0;
@@ -4535,6 +4713,7 @@ final class BrowserSession: ObservableObject {
         if (sheet && paddedDrawers.indexOf(sheet) === -1) { var padAmt2 = padDrawer(sheet, px, z); if (padAmt2 > 0) { stretchDockedSheet(sheet, z); fixDrawerTop(sheet, z); paddedDrawers.push(sheet); log('padSheet ' + describe(sheet) + ' px=' + px + ' pad=' + padAmt2); } }
       }
     }
+    findDriftedBars(px, z);
     if (lifted.length === 0 && hadBar) log('no bar at bottom');
     hadBar = lifted.length > 0;
     // Report the buttons clearance to native, computed here in the
