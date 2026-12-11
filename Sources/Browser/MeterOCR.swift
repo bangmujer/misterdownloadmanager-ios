@@ -2,7 +2,8 @@
 //
 // Baca angka display meter (arus / tegangan tiga fasa) dari foto,
 // untuk form inspeksi E&I. Alurnya: foto display -> OCR on-device
-// (Vision) -> cocokkan baris AVG sebagai checksum -> tampilkan untuk
+// (model khusus 7-segmen dulu, Vision sebagai pendapat kedua) ->
+// cocokkan baris AVG sebagai checksum -> tampilkan untuk
 // konfirmasi pengguna -> baru isi ketiga kolom fasa (A/B/C) di halaman.
 // Baris AVG TIDAK PERNAH diisi ke form: fungsinya hanya pencocokan.
 //
@@ -13,9 +14,9 @@
 // menekan tombolnya sendiri, memakai provider/kunci AI-nya sendiri, dan
 // hanya mengirim potongan display yang di-crop — bukan foto bukti.
 //
-// Mesin pembaca dipisah lewat protokol MeterReadingEngine supaya model
-// khusus digit tujuh segmen bisa dipasang belakangan tanpa mengubah
-// alur foto/konfirmasi/pengisian.
+// Mesin pembaca dipisah lewat protokol MeterReadingEngine: Vision
+// dan model khusus digit tujuh segmen (MeterModel.swift) bisa
+// ditukar/digabung tanpa mengubah alur foto/konfirmasi/pengisian.
 
 import AVFoundation
 import PhotosUI
@@ -47,7 +48,21 @@ struct MeterReading {
         /// untuk diperbaiki manual di layar konfirmasi.
         case unverified
     }
-    enum Source { case vision, ai }
+    enum Source {
+        case vision
+        /// Model khusus digit tujuh segmen (RowNet CRNN + parser v2).
+        case model
+        case ai
+
+        /// Label jujur di layar konfirmasi: sumber angka yang tampil.
+        var label: String {
+            switch self {
+            case .vision: return "Vision"
+            case .model: return "Model 7-segmen"
+            case .ai: return "AI"
+            }
+        }
+    }
 
     var phases: [Double]
     var phaseStrings: [String]
@@ -244,7 +259,9 @@ struct VisionMeterReader: MeterReadingEngine {
 
     /// Cek AVG; kalau tidak cocok, coba tukar digit yang mudah
     /// tertukar sampai rata-ratanya cocok (satu posisi dulu, lalu dua).
-    private static func correctedPhases(phaseTexts: [String], phases: [Double], avg: Double)
+    /// Internal (bukan private) supaya pembaca model memakai logika
+    /// koreksi yang persis sama — satu perilaku untuk semua mesin.
+    static func correctedPhases(phaseTexts: [String], phases: [Double], avg: Double)
     -> (values: [Double], texts: [String], wasCorrected: Bool)? {
         let mean = (phases[0] + phases[1] + phases[2]) / 3
         if abs(mean - avg) <= 0.02 {
@@ -286,7 +303,8 @@ struct VisionMeterReader: MeterReadingEngine {
 
     /// Semua varian satu digit dari teks angka ("8852" -> "9852",
     /// "6852", dst.), pemisah desimal dipertahankan posisinya.
-    private static func digitVariants(of text: String) -> [(text: String, value: Double)] {
+    /// Internal supaya dipakai bersama oleh koreksi semua mesin.
+    static func digitVariants(of text: String) -> [(text: String, value: Double)] {
         let swaps: [Character: [Character]] = [
             "8": ["9", "6", "0"], "9": ["8", "3"], "6": ["8", "5", "0"],
             "5": ["6", "9"], "1": ["7"], "7": ["1"], "0": ["8", "6", "9"],
@@ -776,23 +794,55 @@ struct MeterOCRFlowView: View {
         }
     }
 
-    /// Nilai tiap frame (crop longgar + Vision), ambil yang skornya
-    /// tertinggi: lolos cek AVG dulu, lalu keyakinan Vision.
+    /// Nilai tiap frame dengan dua mesin: model 7-segmen (utama,
+    /// dari foto utuh — parser menemukan display-nya sendiri) dan
+    /// Vision (pendapat kedua, dari crop longgar). Di tiap mesin
+    /// diambil frame skor tertinggi (lolos cek AVG dulu, lalu
+    /// keyakinan); antar-mesin, prioritasnya: model yang lolos AVG >
+    /// Vision yang lolos AVG > model apa pun > Vision apa pun.
+    /// Pengaturan `meterUseModel` mematikan mesin model (Vision saja).
     private func evaluate(frames: [CGImage]) {
+        let useModel = settings.meterUseModel
         Task.detached(priority: .userInitiated) {
-            let reader = VisionMeterReader()
-            var best: (reading: MeterReading, preview: UIImage, cropData: Data?)?
-            var bestScore = -1.0
-            for frame in frames {
-                let cropped = MeterImagePrep.cropLoose(frame) ?? frame
-                guard let reading = reader.read(image: cropped) else { continue }
+            let modelReader = CoreMLMeterReader()
+            let visionReader = VisionMeterReader()
+            typealias Candidate = (reading: MeterReading, preview: UIImage, cropData: Data?)
+            var bestModel: Candidate?
+            var bestModelScore = -1.0
+            var bestVision: Candidate?
+            var bestVisionScore = -1.0
+            func score(_ reading: MeterReading) -> Double {
                 let base = reading.avgChecked ? 100 : (reading.status == .corrected ? 70 : 30)
-                let score = Double(base) + reading.meanConfidence
-                if score > bestScore {
-                    bestScore = score
-                    best = (reading, UIImage(cgImage: cropped),
-                            MeterImagePrep.jpegData(cropped))
+                return Double(base) + reading.meanConfidence
+            }
+            for frame in frames {
+                if useModel, let result = modelReader.readFull(image: frame) {
+                    let s = score(result.reading)
+                    if s > bestModelScore {
+                        bestModelScore = s
+                        bestModel = (result.reading, UIImage(cgImage: result.displayCrop),
+                                     MeterImagePrep.jpegData(result.displayCrop))
+                    }
                 }
+                let cropped = MeterImagePrep.cropLoose(frame) ?? frame
+                if let reading = visionReader.read(image: cropped) {
+                    let s = score(reading)
+                    if s > bestVisionScore {
+                        bestVisionScore = s
+                        bestVision = (reading, UIImage(cgImage: cropped),
+                                      MeterImagePrep.jpegData(cropped))
+                    }
+                }
+            }
+            let best: Candidate?
+            if let m = bestModel, m.reading.avgChecked {
+                best = m
+            } else if let v = bestVision, v.reading.avgChecked {
+                best = v
+            } else if let m = bestModel {
+                best = m
+            } else {
+                best = bestVision
             }
             await MainActor.run {
                 if let best {
@@ -867,6 +917,12 @@ private struct MeterConfirmView: View {
                 }
                 Section("Pemeriksaan AVG") {
                     HStack {
+                        Text("Dibaca oleh")
+                        Spacer()
+                        Text(currentReading.source.label)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
                         Text("AVG terbaca")
                         Spacer()
                         Text(currentReading.avgString ?? "-")
@@ -886,7 +942,7 @@ private struct MeterConfirmView: View {
                             .foregroundStyle(statusColor)
                     }
                 }
-                if currentReading.source == .vision {
+                if currentReading.source != .ai {
                     Section("Bacaan meragukan?") {
                         Button("Coba baca pakai AI") { runAIFallback() }
                             .disabled(aiState == .loading)

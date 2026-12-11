@@ -620,6 +620,11 @@ struct BrowserSettings: Codable {
     /// (scroll ke bawah + ambang 12pt/80pt), muncul lagi saat
     /// scroll ke atas. Default mati.
     var autoHideTabBarOnScroll: Bool = false
+    /// Baca meter pakai model khusus digit tujuh segmen (RowNet CRNN
+    /// + parser v2, v1.2.72) sebagai mesin utama; Vision tetap jalan
+    /// sebagai pendapat kedua. Kalau mati, hanya Vision yang dipakai.
+    /// Layar konfirmasi + cek AVG tetap wajib di kedua jalur.
+    var meterUseModel: Bool = true
     // One filter per line. Forms: "ads.example.com", "||tracker.example", "*.adnxs.com",
     // "*banner*", or a raw regex between /.../. Lines starting with "@@" are allowlist entries.
     var customBlockFilters: [String] = ["||doubleclick.net", "||googlesyndication.com", "*popunder*", "*pop-up*"]
