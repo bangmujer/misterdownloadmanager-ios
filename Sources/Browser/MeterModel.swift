@@ -1,12 +1,13 @@
 // MeterModel.swift
 //
 // Pembaca display meter dengan model khusus digit tujuh segmen:
-// RowNet (CRNN + CTC, bobot v7) + parser geometri v2. Port Swift dari
+// RowNet (CRNN + CTC, bobot v9 seg_ft) + parser geometri v2. Port Swift dari
 // pipeline validasi Python di ~/workspace/meter-ocr-training/
 // (parse_photos.py + export_rows.py + train_crnn.py). Konstanta,
 // urutan langkah, dan ambang di bawah ini MENIRU Python itu persis
-// supaya hasil di perangkat cocok dengan angka validasi (CRNN v7 +
-// parser v2: 10/20 baris tepat di 5 foto nyata). Penyimpangan yang
+// supaya hasil di perangkat cocok dengan angka validasi (CRNN v9 +
+// parser v2: 13/20 baris tepat di 5 foto nyata berbeda, 15/24 kalau
+// file duplikat dihitung 2x). Penyimpangan yang
 // disengaja dicatat di komentarnya.
 //
 // Alurnya: foto utuh -> cari wilayah display biru -> deskew ->
@@ -15,12 +16,14 @@
 //
 // Model .mlmodel tidak bisa ikut push connector (hanya file UTF-8),
 // jadi yang dibundel adalah base64-nya (RowNet.mlmodel.b64, dari
-// arsip v7 archive_v1/RowNet.mlmodel). Saat pertama dipakai, isinya
+// v9-arm/RowNet_v9.mlmodel). Saat pertama dipakai, isinya
 // ditulis ke cache, dikompilasi CoreML, dan hasil kompilasinya
-// disimpan untuk pemakaian berikutnya. Bobot v7 dipakai — file
-// rownet_best.pt utama sudah ketimpa bobot v8 saat latih ulang, dan
-// v8 kalah di baris utuh (9/20 lawan 10/20), jadi arsip v7 yang
-// jadi sumber kebenaran.
+// disimpan untuk pemakaian berikutnya. Nama file cache memakai v9
+// supaya install upgrade tidak memakai kompilasi v7 lama yang
+// tersimpan di Application Support. Bobot v9 adalah fine-tune dari
+// v7 pada data arm kecerahan per-segmen; v9 mengalahkan v7 di
+// validasi (13/20 lawan 10/20, char 85,9% lawan 79,8%, cek AVG 2/4
+// lawan 1/4) dan v10 batal karena v9 lolos.
 //
 // Foto asli tidak pernah diubah: semua olah gambar berjalan pada
 // salinan piksel di memori. Pembaca ini tidak pernah menulis ke form
@@ -759,7 +762,7 @@ enum MeterDisplayParser {
     }
 }
 
-// MARK: - Model CoreML RowNet v7
+// MARK: - Model CoreML RowNet v9
 
 /// Memuat RowNet dari base64 yang dibundel, mengompilasi sekali,
 /// lalu memakai hasil kompilasi yang disimpan di Application Support.
@@ -793,7 +796,7 @@ final class RowNetModel {
         let fm = FileManager.default
         guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
-        let compiledURL = support.appendingPathComponent("RowNet-v7.mlmodelc", isDirectory: true)
+        let compiledURL = support.appendingPathComponent("RowNet-v9.mlmodelc", isDirectory: true)
         if fm.fileExists(atPath: compiledURL.path) {
             return try? MLModel(contentsOf: compiledURL)
         }
@@ -802,7 +805,7 @@ final class RowNetModel {
               let b64 = try? String(contentsOf: b64URL, encoding: .utf8),
               let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else { return nil }
         guard let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let rawURL = caches.appendingPathComponent("RowNet-v7.mlmodel")
+        let rawURL = caches.appendingPathComponent("RowNet-v9.mlmodel")
         do {
             try data.write(to: rawURL, options: .atomic)
             let compiled = try MLModel.compileModel(at: rawURL)

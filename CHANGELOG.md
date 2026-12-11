@@ -1,3 +1,7 @@
+## [1.2.78] - 2026-12-11
+
+- Ganti bobot pembaca meter ke RowNet v9 (seg_ft): fine-tune dari v7 pada data sintetis arm kecerahan per-segmen, menang di validasi 5 foto nyata berbeda (13/20 baris tepat, akurasi karakter 85,9%, cek AVG 2/4; v7: 10/20, 79,8%, 1/4) — foto ghosting berat kini terbaca penuh. Parser v2, Vision pendapat kedua, konfirmasi + cek AVG + fallback AI tidak berubah. Nama file cache kompilasi diganti ke v9 supaya install upgrade tidak memakai kompilasi v7 lama yang tersimpan. Paritas on-device wajib dibuktikan lewat uji perangkat (foto ghosting + foto miring).
+
 ## [1.2.77] - 2026-12-11
 
 - Layar Konfirmasi Meter kini menampilkan pemakaian token setelah baca AI: baris "Token AI" (total + masuk/keluar + token berpikir kalau dilaporkan provider) di bawah "Dibaca oleh", hanya untuk pembacaan AI dan hanya kalau provider melaporkannya — tidak pernah ditebak.
