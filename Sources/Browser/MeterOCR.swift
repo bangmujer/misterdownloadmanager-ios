@@ -1138,7 +1138,18 @@ enum MeterOCRFlow {
             } else {
                 webView.evaluateJavaScript(doneScript(card: card), completionHandler: nil)
             }
-            host.dismiss(animated: true)
+            // dismiss() pada host HANYA menutup VC yang di-present
+            // oleh host — yaitu sheet konfirmasi — bukan host itu
+            // sendiri. Jadi kalau sheet masih tampil (ketukan "Isi
+            // ke Form"/"Batal" dari sheet), tutup sheet dulu, lalu
+            // host di completion-nya; kalau tidak ada sheet, tutup
+            // host langsung. Tanpa rantai ini, layar hitam spinner
+            // tertinggal selamanya setelah isi form (bug 2026-12-11).
+            if host.presentedViewController != nil {
+                host.dismiss(animated: true) { host.dismiss(animated: true) }
+            } else {
+                host.dismiss(animated: true)
+            }
         }
         host = UIHostingController(rootView: view)
         host.modalPresentationStyle = .fullScreen

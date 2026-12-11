@@ -1,3 +1,7 @@
+## [1.2.74] - 2026-12-11
+
+- Perbaiki layar hitam spinner yang tertinggal setelah tap "Isi ke Form"/"Batal" di sheet konfirmasi: `dismiss()` pada host hanya menutup sheet konfirmasi, bukan host itu sendiri — sekarang sheet ditutup dulu, lalu host di completion-nya. Pengisian form-nya sendiri sudah jalan sejak v1.2.71; yang macet hanya penutup alurnya. Tidak ada perubahan perilaku parser; Auto Normal tetap v10.
+
 ## [1.2.73] - 2026-12-11
 
 - Perbaiki compile v1.2.72 yang gagal: deklarasi ulang `pitch`/`c0`/`hh` di `splitBandsGeo` (variabel loop pencarian masih hidup di scope yang sama) diganti nama lokal `refPitch`/`refC0`/`refHh`, dan batas loop `while` yang mencampur Double dengan literal `+ 1` dihitung dulu di luar loop supaya type-checker tidak kehabisan waktu. Tidak ada perubahan perilaku parser; Auto Normal tetap v10.
