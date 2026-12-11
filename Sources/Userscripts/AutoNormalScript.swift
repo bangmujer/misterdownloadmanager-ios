@@ -1,6 +1,6 @@
 // AutoNormalScript.swift
 //
-// Sumber JS di bawah ini PERSIS Auto-Normal-v11.js (yang sudah lolos
+// Sumber JS di bawah ini PERSIS Auto-Normal-v12.js (yang sudah lolos
 // `node --check`), dibungkus raw string Swift #"""..."""# supaya backslash
 // regex JS tidak perlu di-escape ulang. Jangan edit JS di sini langsung -
 // edit berkas .js-nya, cek node, lalu regenerate literal ini.
@@ -12,7 +12,7 @@ import Foundation
 
 extension BrowserExtension {
 
-    /// Otomatisasi form inspeksi E&I (Auto Normal v11): memilih opsi
+    /// Otomatisasi form inspeksi E&I (Auto Normal v12): memilih opsi
     /// Normal, mengisi angka rutin, dan menampilkan pilihan 24/25
     /// untuk suhu ruangan serta pilihan 0-8 untuk jumlah filter
     /// kapasitor yang aktif. Khusus item arus tiga fasa, menampilkan
@@ -22,11 +22,11 @@ extension BrowserExtension {
     static func autoNormalSource() -> String {
         return #"""
         // ==UserScript==
-        // @name         Auto Normal Otomatis - E&I v11
+        // @name         Auto Normal Otomatis - E&I v12
         // @namespace    https://mjr-dev.my.id
         // @author       mjr-dev
-        // @version      11.0
-        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa membaca display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi. (v10) Kalau kartu sudah punya foto Site Photo yang diunggah, foto itu yang dibaca langsung tanpa memotret ulang; pengisian memakai native setter + verifikasi baca-balik supaya nilainya benar-benar menempel di kolom. (v11) "Baca meter" memakai file asli yang disimpan Gallery Unlock sebelum kompresi upload, supaya pembaca meter mendapat piksel asli tanpa kompresi ganda.
+        // @version      12.0
+        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa membaca display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi. (v10) Kalau kartu sudah punya foto Site Photo yang diunggah, foto itu yang dibaca langsung tanpa memotret ulang; pengisian memakai native setter + verifikasi baca-balik supaya nilainya benar-benar menempel di kolom. (v11) "Baca meter" memakai file asli yang disimpan Gallery Unlock sebelum kompresi upload, supaya pembaca meter mendapat piksel asli tanpa kompresi ganda. (v12) Simpanan file asli dilepas otomatis begitu alur baca meter selesai (isi ke form atau batal), supaya tidak menahan memori halaman.
         // @match        *://10.128.4.218/*
         // @match        http://10.128.4.218:5000/inspection/*
         // @noframes
@@ -38,8 +38,8 @@ extension BrowserExtension {
             'use strict';
         
             // Cegah pasang ganda kalau mesin mengevaluasi script dua kali di dokumen yang sama.
-            if (window.__autoNormalV11) return;
-            window.__autoNormalV11 = true;
+            if (window.__autoNormalV12) return;
+            window.__autoNormalV12 = true;
         
             function norm(s) {
                 return (s || '').replace(/\s+/g, '').toLowerCase();
@@ -720,6 +720,22 @@ extension BrowserExtension {
                 return String(input.value || '').trim() !== '';
             }
         
+            // (v12) Lepas simpanan file asli Gallery Unlock dari kartu ini
+            // begitu alur baca meter selesai (isi/batal): file asli hanya
+            // perlu hidup dari momen dipilih sampai dibaca. Yang dilepas
+            // hanya referensi di memori halaman — berkas foto di galeri
+            // tidak disentuh, dan upload yang sudah jalan memakai salinan
+            // terkompresinya sendiri.
+            function clearMeterOriginalFiles(card) {
+                try {
+                    if (!card || !card.querySelectorAll) return;
+                    var fileInputs = card.querySelectorAll('input[type="file"]');
+                    for (var i = 0; i < fileInputs.length; i++) {
+                        try { fileInputs[i].__mjrOriginalFiles = null; } catch (eN) {}
+                    }
+                } catch (e) {}
+            }
+        
             // Dipanggil native SETELAH pengguna mengonfirmasi: mengisi
             // ketiga kolom fasa (nilai sudah dikonfirmasi, jadi kolom
             // yang sudah terisi pun ditimpa — hanya kartu ini saja),
@@ -738,6 +754,7 @@ extension BrowserExtension {
                 resetMeterButton(card);
                 __mjrMeterActiveCard = null;
                 __mjrMeterActiveKey = null;
+                clearMeterOriginalFiles(card);
                 processCard(card);
                 return filled > 0;
             };
@@ -745,6 +762,8 @@ extension BrowserExtension {
             // Dipanggil native kalau alur dibatalkan: tombol aktif lagi.
             window.__mjrMeterDone = function (itemId, cardIndex) {
                 var card = findMeterCard(itemId, cardIndex);
+                clearMeterOriginalFiles(card);
+                clearMeterOriginalFiles(__mjrMeterActiveCard);
                 __mjrMeterActiveCard = null;
                 __mjrMeterActiveKey = null;
                 resetMeterButton(card);

@@ -1,3 +1,7 @@
+## [1.2.76] - 2026-12-11
+
+- Auto Normal v12: simpanan file asli (`__mjrOriginalFiles`) dilepas otomatis begitu alur baca meter selesai — setelah "Isi ke Form" maupun setelah batal — supaya referensi file asli tidak menahan memori halaman. Yang dilepas hanya referensi di memori; berkas foto di galeri tidak disentuh dan upload terkompresi tidak terpengaruh. Seed v22. Perilaku baca v11 tidak berubah.
+
 ## [1.2.75] - 2026-12-11
 
 - Perbaiki jalur baca meter dari Site Photo supaya OCR memakai piksel asli, bukan hasil kompresi upload: Gallery Unlock kini menyimpan file asli yang dipilih di `__mjrOriginalFiles` pada elemen input sebelum kompresi 1600px, dan Auto Normal v11 memakai file asli itu (data URL apa adanya, tanpa canvas 1600px) saat membaca foto kartu. Upload ke server tetap terkompresi seperti biasa; tanpa simpanan file asli, perilaku v10 tidak berubah. Seed v21 menyegarkan salinan bawaan Auto Normal yang masih murni ke v11.
