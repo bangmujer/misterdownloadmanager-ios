@@ -1,3 +1,9 @@
+## [1.2.81] - 2026-12-12
+
+- Perbaikan letak koma terkendala AVG (Swift, semua mesin pembaca): kalau bacaan apa adanya tidak cocok dengan AVG, semua penempatan koma dicoba dengan urutan digit dipertahankan dan dipilih kombinasi yang rata-ratanya cocok dengan AVG dalam toleransi pembulatan tampil — tanpa mengubah satu digit pun. Kasus perangkat 1.2.80 yang dibuktikan: "1056" + AVG 1,086 → 1,056. Digit yang hilang/rusak (885, 95,6/98,3, 7,775) tetap tidak cocok dan tampil apa adanya untuk koreksi manual; status baru "Cocok setelah perbaikan koma" di layar konfirmasi. Tidak ada perubahan bobot model.
+- Guard aturan potong 3 digit arus: pemotongan hanya jalan kalau pemisah desimal memang ada di hasil baca — string tanpa pemisah ("1056"/"2694", koma hilang di bacaan model) ditampilkan apa adanya supaya dikoreksi manual, bukan dipotong diam-diam menjadi "105"/"269". Aturan tegangan (3 digit) tidak berubah.
+- Pengambilan gambar kamera meter: fokus + exposure dikunci sesaat sebelum burst 5 frame supaya semua frame memakai setelan yang sama (sebelumnya AF/AE bisa berburu antar-frame di display LCD yang berkedip/ghosting); setelan kontinu dipulihkan saat sesi berhenti. Teks panduan ditambah "tahan HP tetap stabil". Jalur Site Photo/galeri tidak berubah. Geometri Acrel (3 baris) belum dikerjakan; bukti perangkat masih wajib.
+
 ## [1.2.80] - 2026-12-12
 
 - Ganti bobot pembaca meter ke RowNet fmt_ft: fine-tune dari v9 seg_ft pada data bentuk baru (DDD,D; D,DDD kA; DD,D; 0DD,D; pemisah titik) — pemaksaan cetakan DD,DD hilang: tegangan 12/12 dan arus format baru 7/12 di 8 foto baru + Acrel (v9: 0/15 baris arus), tanpa kegagalan parse; holdout 5 foto lama 15/19 (v9: 16/19 — satu regresi digit rapuh foto2-B 49,61→49,64, sama seperti yang dibaca perangkat di piksel asli). Fase 2 strip nyata ditolak (13/19, hafalan tanpa generalisasi). Nama file cache kompilasi diganti ke fmt supaya install upgrade tidak memakai kompilasi v9 lama yang tersimpan.

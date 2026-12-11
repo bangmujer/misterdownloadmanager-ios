@@ -918,11 +918,10 @@ struct CoreMLMeterReader: MeterReadingEngine {
         let phases = [p0, p1, p2]
         let meanConfidence = confidences.reduce(0, +) / Double(max(confidences.count, 1))
         let reading: MeterReading
-        if let corrected = VisionMeterReader.correctedPhases(phaseTexts: phaseTexts, phases: phases, avg: avg) {
+        if let corrected = VisionMeterReader.correctedPhases(phaseTexts: phaseTexts, phases: phases, avg: avg, avgText: rowTexts[3]) {
             reading = MeterReading(phases: corrected.values, phaseStrings: corrected.texts,
                                   avg: avg, avgString: MeterReading.displayString(avg),
-                                  status: corrected.wasCorrected ? .corrected : .matched,
-                                  source: .model, meanConfidence: meanConfidence)
+                                  status: corrected.status, source: .model, meanConfidence: meanConfidence)
         } else {
             reading = MeterReading(phases: phases, phaseStrings: phaseTexts,
                                   avg: avg, avgString: MeterReading.displayString(avg),

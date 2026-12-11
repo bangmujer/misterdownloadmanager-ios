@@ -44,6 +44,10 @@ struct MeterReading {
         /// Satu/dua digit dikoreksi (peta kerancuan 8/9, 6/8, dst.)
         /// sampai rata-ratanya cocok dengan AVG.
         case corrected
+        /// Letak koma diperbaiki (koma hilang/bergeser di bacaan
+        /// model) sampai rata-ratanya cocok dengan AVG — tanpa
+        /// mengubah satu digit pun.
+        case commaRepaired
         /// AVG tidak terbaca atau tidak cocok: tampilkan apa adanya
         /// untuk diperbaiki manual di layar konfirmasi.
         case unverified
@@ -76,7 +80,7 @@ struct MeterReading {
     /// tidak pernah ditebak).
     var aiUsage: AIUsage? = nil
     /// Benar kalau pembacaan lolos cek AVG (matched / corrected).
-    var avgChecked: Bool { status == .matched || status == .corrected }
+    var avgChecked: Bool { status == .matched || status == .corrected || status == .commaRepaired }
 
     /// Format tampil meter: dua desimal, pemisah koma (88,52).
     static func displayString(_ value: Double) -> String {
@@ -178,6 +182,12 @@ struct MeterReading {
         // nilai penuh sebelum normalisasi.
         let d = strings.map(MeterReading.decimals(of:)).max() ?? 2
         copy.phaseStrings = strings.map { text in
+            // Pemotongan 3 digit hanya kalau pemisah desimal memang
+            // ada di hasil baca: string tanpa pemisah ("1056" — koma
+            // hilang di bacaan model) ditampilkan apa adanya supaya
+            // dikoreksi manual, bukan dipotong diam-diam menjadi angka
+            // yang tampak meyakinkan padahal salah ("105").
+            guard text.contains(",") else { return text }
             let intPart = text.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) ?? text
             let digits = intPart.filter { $0.isNumber }
             return digits.count >= 3 ? String(digits.prefix(3)) : text
@@ -340,10 +350,10 @@ struct VisionMeterReader: MeterReadingEngine {
             let phaseTexts = Array(texts[0..<3])
             if values.count >= 4 {
                 let avg = values[3]
-                if let corrected = correctedPhases(phaseTexts: phaseTexts, phases: phases, avg: avg) {
+                if let corrected = correctedPhases(phaseTexts: phaseTexts, phases: phases, avg: avg, avgText: texts[3]) {
                     return MeterReading(phases: corrected.values, phaseStrings: corrected.texts,
                                         avg: avg, avgString: MeterReading.displayString(avg),
-                                        status: corrected.wasCorrected ? .corrected : .matched,
+                                        status: corrected.status,
                                         source: .vision, meanConfidence: meanConfidence)
                 }
             }
@@ -356,16 +366,20 @@ struct VisionMeterReader: MeterReadingEngine {
         return bestUnverified
     }
 
-    /// Cek AVG; kalau tidak cocok, coba tukar digit yang mudah
-    /// tertukar sampai rata-ratanya cocok (satu posisi dulu, lalu dua).
+    /// Cek AVG; kalau tidak cocok, coba dulu perbaikan letak koma
+    /// terkendala AVG, lalu tukar digit yang mudah tertukar sampai
+    /// rata-ratanya cocok (satu posisi dulu, lalu dua).
     /// Internal (bukan private) supaya pembaca model memakai logika
     /// koreksi yang persis sama — satu perilaku untuk semua mesin.
-    static func correctedPhases(phaseTexts: [String], phases: [Double], avg: Double)
-    -> (values: [Double], texts: [String], wasCorrected: Bool)? {
+    static func correctedPhases(phaseTexts: [String], phases: [Double], avg: Double, avgText: String)
+    -> (values: [Double], texts: [String], status: MeterReading.Status)? {
         let mean = (phases[0] + phases[1] + phases[2]) / 3
         let tolerance = MeterReading.avgTolerance(phaseTexts: phaseTexts)
         if abs(mean - avg) <= tolerance {
-            return (phases, phaseTexts, false)
+            return (phases, phaseTexts, .matched)
+        }
+        if let repaired = commaRepair(phaseTexts: phaseTexts, avg: avg, avgText: avgText) {
+            return (repaired.values, repaired.texts, .commaRepaired)
         }
         // AVG yang tidak masuk akal (baris Hz kartu tegangan, atau
         // pita label layar 3-baris) tidak boleh mengoreksi fasa:
@@ -382,7 +396,7 @@ struct VisionMeterReader: MeterReadingEngine {
                 if abs((trial[0] + trial[1] + trial[2]) / 3 - avg) <= tolerance {
                     var texts = phaseTexts
                     texts[i] = variant.text
-                    return (trial, texts, true)
+                    return (trial, texts, .corrected)
                 }
             }
         }
@@ -398,13 +412,83 @@ struct VisionMeterReader: MeterReadingEngine {
                             var texts = phaseTexts
                             texts[i] = a.text
                             texts[j] = b.text
-                            return (trial, texts, true)
+                            return (trial, texts, .corrected)
                         }
                     }
                 }
             }
         }
         return nil
+    }
+
+    /// Perbaikan letak koma terkendala AVG: untuk tiap baris, coba
+    /// semua penempatan satu pemisah desimal dengan urutan digit yang
+    /// dipertahankan (termasuk tanpa pemisah), lalu pilih kombinasi
+    /// gabungan yang rata-ratanya cocok dengan AVG dalam toleransi
+    /// pembulatan tampil meter. Di antara kombinasi yang cocok,
+    /// pilih yang gerakannya paling kecil dari bacaan apa adanya.
+    /// Gagal (nil) kalau tidak ada kombinasi yang cocok — digit yang
+    /// hilang/rusak tidak bisa diperbaiki dari sini dan tetap tampil
+    /// apa adanya untuk koreksi manual. Internal supaya dipakai
+    /// bersama oleh koreksi semua mesin.
+    static func commaRepair(phaseTexts: [String], avg: Double, avgText: String)
+    -> (values: [Double], texts: [String])? {
+        struct Candidate { var text: String; var value: Double; var move: Int }
+        var perRow: [[Candidate]] = []
+        for text in phaseTexts {
+            let digits = text.filter { $0.isNumber }
+            guard !digits.isEmpty else { return nil }
+            // Posisi koma asal: jumlah digit sebelum pemisah; kalau
+            // tak ada pemisah, posisi asal = ujung (bilangan bulat).
+            let origin: Int
+            if let sep = text.firstIndex(where: { $0 == "," || $0 == "." }) {
+                origin = text[..<sep].filter { $0.isNumber }.count
+            } else {
+                origin = digits.count
+            }
+            let d = Array(digits)
+            var candidates: [Candidate] = []
+            for k in 0...d.count {
+                var s = String(d[0..<k])
+                if k < d.count { s += "," + String(d[k...]) }
+                let normalized = s.replacingOccurrences(of: ",", with: ".")
+                guard let value = Double(normalized), value.isFinite else { continue }
+                candidates.append(Candidate(text: s, value: value, move: abs(k - origin)))
+            }
+            guard !candidates.isEmpty else { return nil }
+            perRow.append(candidates)
+        }
+        guard perRow.count == 3 else { return nil }
+        // Toleransi perbaikan: setengah satuan terakhir AVG ditambah
+        // setengah satuan terakhir fasa (pembulatan tampil meter),
+        // dibatasi toleransi cek AVG. Epsilon 1e-9 menjaga batas
+        // yang persis sama (mis. selisih 0,1 pada toleransi 0,1)
+        // tetap ditolak — batas yang ambigu lebih aman jatuh ke
+        // koreksi manual daripada cocok secara kebetulan.
+        let dAvg = MeterReading.decimals(of: avgText)
+        let cap = MeterReading.avgTolerance(phaseTexts: phaseTexts)
+        var best: (values: [Double], texts: [String], move: Int, diff: Double)?
+        for a in perRow[0] {
+            for b in perRow[1] {
+                for c in perRow[2] {
+                    let texts = [a.text, b.text, c.text]
+                    let values = [a.value, b.value, c.value]
+                    let mean = (values[0] + values[1] + values[2]) / 3
+                    let diff = abs(mean - avg)
+                    let dPhase = texts.map(MeterReading.decimals(of:)).max() ?? 2
+                    let repairTol = min(cap, 0.5 * pow(10.0, Double(-dAvg)) + 0.5 * pow(10.0, Double(-dPhase)))
+                    guard diff + 1e-9 < repairTol else { continue }
+                    let move = a.move + b.move + c.move
+                    if let current = best {
+                        if move > current.move { continue }
+                        if move == current.move, diff >= current.diff { continue }
+                    }
+                    best = (values, texts, move, diff)
+                }
+            }
+        }
+        guard let best else { return nil }
+        return (best.values, best.texts)
     }
 
     /// Semua varian satu digit dari teks angka ("8852" -> "9852",
@@ -536,7 +620,9 @@ final class MeterCameraHandle: NSObject, ObservableObject {
 
     func stop() {
         let session = self.session
+        let device = self.device
         DispatchQueue.global(qos: .userInitiated).async {
+            if let device { Self.restoreAutoModes(device: device) }
             session?.stopRunning()
         }
     }
@@ -562,7 +648,51 @@ final class MeterCameraHandle: NSObject, ObservableObject {
         framesGot = 0
         frameHandler = onFrame
         doneHandler = onDone
-        captureNext(output: output)
+        // Kunci fokus + exposure sebelum burst supaya kelima frame
+        // memakai setelan yang sama: tanpa kunci, AF/AE bisa berburu
+        // antar-frame di display LCD yang berkedip/ghosting dan tiap
+        // frame dapat kecerahan/fokus berbeda.
+        lockExposureAndFocus { [weak self] in
+            guard let self else { return }
+            self.captureNext(output: output)
+        }
+    }
+
+    /// Kunci fokus + exposure perangkat (kalau didukung), lalu panggil
+    /// completion di main. Gagal mengunci bukan kegagalan burst:
+    /// jepretan tetap jalan dengan setelan yang sedang berjalan.
+    private func lockExposureAndFocus(completion: @escaping () -> Void) {
+        guard let device else { completion(); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try device.lockForConfiguration()
+                if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
+                if device.isFocusModeSupported(.locked) { device.focusMode = .locked }
+                device.unlockForConfiguration()
+            } catch {
+                // Perangkat sedang dipakai konfigurasi lain; lanjut
+                // tanpa kunci, burst tidak boleh gagal karenanya.
+            }
+            DispatchQueue.main.async { completion() }
+        }
+    }
+
+    /// Kembalikan AF/AE kontinu saat sesi berhenti, supaya sesi
+    /// berikutnya mulai dari konvergensi segar, bukan setelan lama
+    /// yang terkunci dari sesi sebelumnya.
+    private static func restoreAutoModes(device: AVCaptureDevice) {
+        do {
+            try device.lockForConfiguration()
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+            if device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
+            device.unlockForConfiguration()
+        } catch {
+            // Sesi sudah berhenti; tidak ada yang perlu dipulihkan.
+        }
     }
 
     private func captureNext(output: AVCapturePhotoOutput) {
@@ -770,7 +900,7 @@ struct MeterOCRFlowView: View {
 
     private var captureControls: some View {
         VStack(spacing: 12) {
-            Text("Posisikan display di dalam kotak, nyalakan lampu ruangan, lalu jepret. Diambil 5 foto — yang paling bersih yang dibaca.")
+            Text("Posisikan display di dalam kotak, tahan HP tetap stabil, nyalakan lampu ruangan, lalu jepret. Fokus & pencahayaan dikunci saat jepret; diambil 5 foto — yang paling bersih yang dibaca.")
                 .font(.subheadline).foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 14).padding(.vertical, 8)
@@ -1092,6 +1222,7 @@ private struct MeterConfirmView: View {
         switch currentReading.status {
         case .matched: return "Cocok dengan AVG ✓"
         case .corrected: return "Cocok setelah koreksi digit ⚠"
+        case .commaRepaired: return "Cocok setelah perbaikan koma ⚠"
         case .unverified: return "Tidak cocok / belum terverifikasi ⚠"
         }
     }
@@ -1100,6 +1231,7 @@ private struct MeterConfirmView: View {
         switch currentReading.status {
         case .matched: return .green
         case .corrected: return .orange
+        case .commaRepaired: return .orange
         case .unverified: return .orange
         }
     }
