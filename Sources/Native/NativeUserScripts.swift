@@ -707,11 +707,11 @@ final class NativeUserScripts: ObservableObject {
     static func autoNormalSource() -> String {
         return #"""
         // ==UserScript==
-        // @name         Auto Normal Otomatis - E&I v12
+        // @name         Auto Normal Otomatis - E&I v13
         // @namespace    https://mjr-dev.my.id
         // @author       mjr-dev
-        // @version      12.0
-        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa membaca display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi. (v10) Kalau kartu sudah punya foto Site Photo yang diunggah, foto itu yang dibaca langsung tanpa memotret ulang; pengisian memakai native setter + verifikasi baca-balik supaya nilainya benar-benar menempel di kolom. (v11) "Baca meter" memakai file asli yang disimpan Gallery Unlock sebelum kompresi upload, supaya pembaca meter mendapat piksel asli tanpa kompresi ganda. (v12) Simpanan file asli dilepas otomatis begitu alur baca meter selesai (isi ke form atau batal), supaya tidak menahan memori halaman.
+        // @version      13.0
+        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa membaca display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi. (v10) Kalau kartu sudah punya foto Site Photo yang diunggah, foto itu yang dibaca langsung tanpa memotret ulang; pengisian memakai native setter + verifikasi baca-balik supaya nilainya benar-benar menempel di kolom. (v11) "Baca meter" memakai file asli yang disimpan Gallery Unlock sebelum kompresi upload, supaya pembaca meter mendapat piksel asli tanpa kompresi ganda. (v12) Simpanan file asli dilepas otomatis begitu alur baca meter selesai (isi ke form atau batal), supaya tidak menahan memori halaman. (v13) Input file halaman ini berada di luar kartu (satu input bersama #cameraInput), jadi simpanan file asli dicari juga di seluruh dokumen — tapi hanya dipakai kalau kartu yang dibaca punya pratinjau Site Photo; pembersihan simpanan juga menjangkau input di luar kartu, supaya foto lama tidak terbaca ulang.
         // @match        *://10.128.4.218/*
         // @match        http://10.128.4.218:5000/inspection/*
         // @noframes
@@ -723,8 +723,8 @@ final class NativeUserScripts: ObservableObject {
             'use strict';
         
             // Cegah pasang ganda kalau mesin mengevaluasi script dua kali di dokumen yang sama.
-            if (window.__autoNormalV12) return;
-            window.__autoNormalV12 = true;
+            if (window.__autoNormalV13) return;
+            window.__autoNormalV13 = true;
         
             function norm(s) {
                 return (s || '').replace(/\s+/g, '').toLowerCase();
@@ -1218,6 +1218,45 @@ final class NativeUserScripts: ObservableObject {
                 }).catch(function () { return null; });
             }
         
+            // (v13) Pembantu cabang 1b: simpanan file asli dari input
+            // sedokumen, dan pratinjau kartu sebagai bukti foto itu milik
+            // kartu yang sedang dibaca.
+            function readFileOriginalAsDataURL(file) {
+                return new Promise(function (resolve) {
+                    var reader = new FileReader();
+                    reader.onload = function () { resolve(String(reader.result || '') || null); };
+                    reader.onerror = function () { resolve(null); };
+                    reader.readAsDataURL(file);
+                });
+            }
+            function documentStashFile() {
+                try {
+                    var cam = document.getElementById('cameraInput');
+                    if (cam && cam.__mjrOriginalFiles && cam.__mjrOriginalFiles.length) {
+                        return cam.__mjrOriginalFiles[0];
+                    }
+                    var inputs = document.querySelectorAll('input[type="file"]');
+                    for (var i = 0; i < inputs.length; i++) {
+                        var originals = inputs[i].__mjrOriginalFiles;
+                        if (originals && originals.length) return originals[0];
+                    }
+                } catch (e) {}
+                return null;
+            }
+            function cardHasPreview(card) {
+                try {
+                    var imgs = card.querySelectorAll('img');
+                    for (var j = 0; j < imgs.length; j++) {
+                        var im = imgs[j];
+                        var r = im.getBoundingClientRect ? im.getBoundingClientRect() : null;
+                        var dw = r ? r.width : (im.width || 0);
+                        var dh = r ? r.height : (im.height || 0);
+                        if ((im.naturalWidth || 0) >= 80 && dw >= 40 && dh >= 40) return true;
+                    }
+                } catch (e) {}
+                return false;
+            }
+        
             function findCardPhoto(card) {
                 // 1) Berkas di input file kartu (foto yang baru diunggah).
                 // (v11) Gallery Unlock menyimpan file ASLI di
@@ -1250,6 +1289,17 @@ final class NativeUserScripts: ObservableObject {
                                 reader.readAsDataURL(file);
                             });
                         }
+                    }
+                    // 1b) (v13) Input file halaman ini berada di LUAR kartu
+                    // (satu input bersama #cameraInput untuk semua kartu),
+                    // jadi simpanan file asli tidak terlihat kalau hanya
+                    // mencari di dalam kartu. Kalau kartu ini punya
+                    // pratinjau Site Photo — bukti ada foto yang dipilih
+                    // untuk kartu ini — pakai simpanan file asli dari input
+                    // sedokumen, data URL apa adanya tanpa canvas.
+                    var docFile = documentStashFile();
+                    if (docFile && cardHasPreview(card)) {
+                        return readFileOriginalAsDataURL(docFile);
                     }
                 } catch (e) {}
                 // 2) <img> pratinjau terbesar di kartu (thumbnail Site Photo).
@@ -1405,18 +1455,28 @@ final class NativeUserScripts: ObservableObject {
                 return String(input.value || '').trim() !== '';
             }
         
-            // (v12) Lepas simpanan file asli Gallery Unlock dari kartu ini
-            // begitu alur baca meter selesai (isi/batal): file asli hanya
-            // perlu hidup dari momen dipilih sampai dibaca. Yang dilepas
-            // hanya referensi di memori halaman — berkas foto di galeri
-            // tidak disentuh, dan upload yang sudah jalan memakai salinan
-            // terkompresinya sendiri.
+            // (v12) Lepas simpanan file asli Gallery Unlock begitu alur
+            // baca meter selesai (isi/batal): file asli hanya perlu hidup
+            // dari momen dipilih sampai dibaca. Yang dilepas hanya referensi
+            // di memori halaman — berkas foto di galeri tidak disentuh, dan
+            // upload yang sudah jalan memakai salinan terkompresinya sendiri.
+            // (v13) Input bersama di luar kartu (#cameraInput) tidak
+            // terjangkau lewat kartu; simpanannya harus dilepas juga,
+            // kalau tidak foto lama masih menempel dan terbaca ulang di
+            // kartu lain. Kartu boleh null (dipanggil saat batal): simpanan
+            // sedokumen tetap dilepas.
             function clearMeterOriginalFiles(card) {
                 try {
-                    if (!card || !card.querySelectorAll) return;
-                    var fileInputs = card.querySelectorAll('input[type="file"]');
-                    for (var i = 0; i < fileInputs.length; i++) {
-                        try { fileInputs[i].__mjrOriginalFiles = null; } catch (eN) {}
+                    var lists = [];
+                    if (card && card.querySelectorAll) {
+                        lists.push(card.querySelectorAll('input[type="file"]'));
+                    }
+                    lists.push(document.querySelectorAll('input[type="file"]'));
+                    for (var li = 0; li < lists.length; li++) {
+                        var fileInputs = lists[li];
+                        for (var i = 0; i < fileInputs.length; i++) {
+                            try { fileInputs[i].__mjrOriginalFiles = null; } catch (eN) {}
+                        }
                     }
                 } catch (e) {}
             }

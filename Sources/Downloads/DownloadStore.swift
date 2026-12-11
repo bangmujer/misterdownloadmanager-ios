@@ -448,6 +448,26 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 22
             seeded = true
         }
+        // Auto Normal v13 (v1.2.79): "Baca meter" memakai simpanan
+        // file asli dari input sedokumen (#cameraInput di luar kartu)
+        // kalau kartu punya pratinjau Site Photo, dan pembersihan
+        // simpanan menjangkau input di luar kartu. Perilaku lain
+        // v12 tidak berubah.
+        // Push the current bundle to the pristine saved copy, keeping
+        // the user's on/off toggle. Only pristine builtin copies are
+        // refreshed; a deleted or edited copy stays untouched.
+        if decoded.builtinSeedVersion < 23,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Auto Normal Inspeksi" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }),
+               decoded.extensions[idx].builtin {
+                decoded.extensions[idx].source = builtin.source
+                decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
+                decoded.extensions[idx].matches = builtin.matches
+                decoded.extensions[idx].excludes = builtin.excludes
+            }
+            decoded.builtinSeedVersion = 23
+            seeded = true
+        }
         // Start-page split (v1.0.55): the single "Saran" section becomes
         // three — Terakhir Dikunjungi, Sering Dikunjungi, Rekomendasi —
         // keeping its position and visibility.

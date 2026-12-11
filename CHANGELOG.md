@@ -1,3 +1,7 @@
+## [1.2.79] - 2026-12-12
+
+- Auto Normal v13: "Baca meter" dari Site Photo kini memakai file asli walaupun input file halaman berada di luar kartu (satu input bersama `#cameraInput` untuk semua kartu) — simpanan file asli dicari juga di seluruh dokumen, tapi hanya dipakai kalau kartu yang dibaca punya pratinjau Site Photo; pembersihan simpanan juga menjangkau input di luar kartu, supaya foto lama tidak terbaca ulang di kartu lain. Seed v23. Perilaku lain v12 tidak berubah. Perbaikan ini menutup penyebab selisih baca Python-vs-perangkat yang dibuktikan lewat debug userscript: sebelumnya semua bacaan Site Photo jatuh ke pratinjau 1200x1600 yang digambar ulang canvas, bukan piksel asli.
+
 ## [1.2.78] - 2026-12-11
 
 - Ganti bobot pembaca meter ke RowNet v9 (seg_ft): fine-tune dari v7 pada data sintetis arm kecerahan per-segmen, menang di validasi 5 foto nyata berbeda (13/20 baris tepat, akurasi karakter 85,9%, cek AVG 2/4; v7: 10/20, 79,8%, 1/4) — foto ghosting berat kini terbaca penuh. Parser v2, Vision pendapat kedua, konfirmasi + cek AVG + fallback AI tidak berubah. Nama file cache kompilasi diganti ke v9 supaya install upgrade tidak memakai kompilasi v7 lama yang tersimpan. Paritas on-device wajib dibuktikan lewat uji perangkat (foto ghosting + foto miring).
