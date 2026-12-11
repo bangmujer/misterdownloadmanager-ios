@@ -1,13 +1,14 @@
 // MeterModel.swift
 //
 // Pembaca display meter dengan model khusus digit tujuh segmen:
-// RowNet (CRNN + CTC, bobot v9 seg_ft) + parser geometri v2. Port Swift dari
+// RowNet (CRNN + CTC, bobot fmt_ft — fine-tune format baru dari
+// v9 seg_ft) + parser geometri v2. Port Swift dari
 // pipeline validasi Python di ~/workspace/meter-ocr-training/
 // (parse_photos.py + export_rows.py + train_crnn.py). Konstanta,
 // urutan langkah, dan ambang di bawah ini MENIRU Python itu persis
-// supaya hasil di perangkat cocok dengan angka validasi (CRNN v9 +
-// parser v2: 13/20 baris tepat di 5 foto nyata berbeda, 15/24 kalau
-// file duplikat dihitung 2x). Penyimpangan yang
+// supaya hasil di perangkat cocok dengan angka validasi (CRNN
+// fmt_ft + parser v2 + aturan Swift: holdout 15/19, set format
+// baru 19/27; v9: 16/19 dan 12/27). Penyimpangan yang
 // disengaja dicatat di komentarnya.
 //
 // Alurnya: foto utuh -> cari wilayah display biru -> deskew ->
@@ -16,14 +17,16 @@
 //
 // Model .mlmodel tidak bisa ikut push connector (hanya file UTF-8),
 // jadi yang dibundel adalah base64-nya (RowNet.mlmodel.b64, dari
-// v9-arm/RowNet_v9.mlmodel). Saat pertama dipakai, isinya
+// fmt-arm/RowNet_fmt.mlmodel). Saat pertama dipakai, isinya
 // ditulis ke cache, dikompilasi CoreML, dan hasil kompilasinya
-// disimpan untuk pemakaian berikutnya. Nama file cache memakai v9
-// supaya install upgrade tidak memakai kompilasi v7 lama yang
-// tersimpan di Application Support. Bobot v9 adalah fine-tune dari
-// v7 pada data arm kecerahan per-segmen; v9 mengalahkan v7 di
-// validasi (13/20 lawan 10/20, char 85,9% lawan 79,8%, cek AVG 2/4
-// lawan 1/4) dan v10 batal karena v9 lolos.
+// disimpan untuk pemakaian berikutnya. Nama file cache memakai fmt
+// supaya install upgrade tidak memakai kompilasi v9 lama yang
+// tersimpan di Application Support. Bobot fmt_ft adalah fine-tune
+// dari v9 seg_ft pada data bentuk baru (DDD,D; D,DDD; DD,D;
+// 0DD,D; pemisah titik). Fase 1 tidak lolos bar penerimaan
+// (holdout 15/19, format baru 19/27) dan Fase 2 strip nyata lebih
+// buruk (13/19); fmt_ft dikirim atas keputusan user dan paritas
+// on-device wajib dibuktikan lewat uji perangkat.
 //
 // Foto asli tidak pernah diubah: semua olah gambar berjalan pada
 // salinan piksel di memori. Pembaca ini tidak pernah menulis ke form
@@ -762,7 +765,7 @@ enum MeterDisplayParser {
     }
 }
 
-// MARK: - Model CoreML RowNet v9
+// MARK: - Model CoreML RowNet fmt
 
 /// Memuat RowNet dari base64 yang dibundel, mengompilasi sekali,
 /// lalu memakai hasil kompilasi yang disimpan di Application Support.
@@ -796,7 +799,7 @@ final class RowNetModel {
         let fm = FileManager.default
         guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
-        let compiledURL = support.appendingPathComponent("RowNet-v9.mlmodelc", isDirectory: true)
+        let compiledURL = support.appendingPathComponent("RowNet-fmt.mlmodelc", isDirectory: true)
         if fm.fileExists(atPath: compiledURL.path) {
             return try? MLModel(contentsOf: compiledURL)
         }
@@ -805,7 +808,7 @@ final class RowNetModel {
               let b64 = try? String(contentsOf: b64URL, encoding: .utf8),
               let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else { return nil }
         guard let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let rawURL = caches.appendingPathComponent("RowNet-v9.mlmodel")
+        let rawURL = caches.appendingPathComponent("RowNet-fmt.mlmodel")
         do {
             try data.write(to: rawURL, options: .atomic)
             let compiled = try MLModel.compileModel(at: rawURL)

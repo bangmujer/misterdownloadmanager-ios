@@ -91,6 +91,101 @@ struct MeterReading {
         return v
     }
 
+    /// Judul kartu tegangan? (Cina/Indonesia/Inggris). Dipakai untuk
+    /// aturan khusus tegangan: hanya 3 digit depan yang dibaca.
+    static func isVoltageTitle(_ title: String) -> Bool {
+        let t = title.lowercased()
+        return t.contains("电压") || t.contains("tegangan") || t.contains("voltage")
+    }
+
+    /// Jumlah desimal pada string tampilan ("88,52" -> 2, "229" -> 0).
+    static func decimals(of text: String) -> Int {
+        guard let sep = text.firstIndex(where: { $0 == "," || $0 == "." }) else { return 0 }
+        return text.distance(from: text.index(after: sep), to: text.endIndex)
+    }
+
+    /// Toleransi cek AVG, mengikuti resolusi tampil meter: 2 desimal
+    /// -> 0,02 (perilaku lama); 3 desimal (kA) -> 0,002; 1 desimal
+    /// -> 0,2. Dibatasi 0,002...0,2.
+    static func avgTolerance(phaseTexts: [String]) -> Double {
+        let d = phaseTexts.map(decimals(of:)).max() ?? 2
+        return min(0.2, max(0.002, 0.02 * pow(10.0, Double(2 - d))))
+    }
+
+    /// Format tampil dengan jumlah desimal tertentu ("1,093").
+    static func displayString(_ value: Double, decimals: Int) -> String {
+        let s = String(format: "%.\(max(0, decimals))f", locale: Locale(identifier: "en_US_POSIX"), value)
+        return s.replacingOccurrences(of: ".", with: ",")
+    }
+
+    /// "031,9" -> "31,9"; "031.9" -> "31,9"; "0,5" tetap "0,5".
+    static func stripLeadingZero(_ text: String) -> String {
+        let t = text.replacingOccurrences(of: ".", with: ",")
+        guard let sep = t.firstIndex(of: ",") else {
+            let digits = t.filter { $0.isNumber }
+            let stripped = digits.drop(while: { $0 == "0" })
+            return stripped.isEmpty ? "0" : String(stripped)
+        }
+        let intPart = String(t[..<sep])
+        let fracPart = String(t[t.index(after: sep)...])
+        let strippedInt = intPart.drop(while: { $0 == "0" })
+        let head = strippedInt.isEmpty ? "0" : String(strippedInt)
+        return head + "," + fracPart
+    }
+
+    /// Terapkan aturan tampil per jenis kartu. Dipanggil alur setelah
+    /// mesin membaca, sebelum layar konfirmasi:
+    /// - Tegangan: hanya 3 digit pertama tiap baris; baris ke-4 (Hz)
+    ///   bukan AVG -> avg dihapus, status belum terverifikasi.
+    /// - Arus: buang nol depan, samakan pemisah ke koma, format ulang
+    ///   AVG dengan desimal yang sama dengan fasa. Arus yang bagian
+    ///   integer-nya 3 digit atau lebih (mis. 954,6) hanya 3 digit
+    ///   depan yang ditampilkan/diisi, tanpa koma/desimal; bentuk
+    ///   lain (67,62; 1,057 kA) tetap lengkap.
+    func normalized(isVoltage: Bool) -> MeterReading {
+        if isVoltage {
+            var strings: [String] = []
+            var values: [Double] = []
+            for text in phaseStrings {
+                let digits = text.filter { $0.isNumber }
+                let head = String(digits.prefix(3))
+                guard head.count == 3, let v = Double(head) else { return self }
+                strings.append(head)
+                values.append(v)
+            }
+            guard values.count == 3 else { return self }
+            var copy = self
+            copy.phases = values
+            copy.phaseStrings = strings
+            copy.avg = nil
+            copy.avgString = nil
+            copy.status = .unverified
+            return copy
+        }
+        var strings: [String] = []
+        var values: [Double] = []
+        for text in phaseStrings {
+            let t = MeterReading.stripLeadingZero(text)
+            guard let v = MeterReading.parseDisplayString(t) else { return self }
+            strings.append(t)
+            values.append(v)
+        }
+        guard values.count == 3 else { return self }
+        var copy = self
+        copy.phases = values
+        // Desimal AVG dihitung dari string presisi penuh, sebelum
+        // pemotongan tampil di bawah — cek AVG sudah terjadi atas
+        // nilai penuh sebelum normalisasi.
+        let d = strings.map(MeterReading.decimals(of:)).max() ?? 2
+        copy.phaseStrings = strings.map { text in
+            let intPart = text.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) ?? text
+            let digits = intPart.filter { $0.isNumber }
+            return digits.count >= 3 ? String(digits.prefix(3)) : text
+        }
+        copy.avgString = avg.map { MeterReading.displayString($0, decimals: d) }
+        return copy
+    }
+
     /// Validasi AVG untuk nilai yang sudah pasti (jalur AI): cocok
     /// dalam toleransi pembulatan meter (0,02) -> matched.
     static func validate(phases: [Double], avg: Double?, source: Source, confidence: Double, aiUsage: AIUsage? = nil) -> MeterReading {
@@ -268,16 +363,23 @@ struct VisionMeterReader: MeterReadingEngine {
     static func correctedPhases(phaseTexts: [String], phases: [Double], avg: Double)
     -> (values: [Double], texts: [String], wasCorrected: Bool)? {
         let mean = (phases[0] + phases[1] + phases[2]) / 3
-        if abs(mean - avg) <= 0.02 {
+        let tolerance = MeterReading.avgTolerance(phaseTexts: phaseTexts)
+        if abs(mean - avg) <= tolerance {
             return (phases, phaseTexts, false)
         }
+        // AVG yang tidak masuk akal (baris Hz kartu tegangan, atau
+        // pita label layar 3-baris) tidak boleh mengoreksi fasa:
+        // kembalikan nil supaya fasa tampil apa adanya, belum
+        // terverifikasi. Kasus sah (AVG benar, fasa salah satu digit)
+        // selalu dalam 25% karena selisihnya cuma pembulatan.
+        guard abs(mean - avg) <= 0.25 * max(abs(mean), abs(avg)) else { return nil }
         let variants = phaseTexts.map { digitVariants(of: $0) }
         // Satu posisi.
         for i in 0..<3 {
             for variant in variants[i] {
                 var trial = phases
                 trial[i] = variant.value
-                if abs((trial[0] + trial[1] + trial[2]) / 3 - avg) <= 0.02 {
+                if abs((trial[0] + trial[1] + trial[2]) / 3 - avg) <= tolerance {
                     var texts = phaseTexts
                     texts[i] = variant.text
                     return (trial, texts, true)
@@ -292,7 +394,7 @@ struct VisionMeterReader: MeterReadingEngine {
                         var trial = phases
                         trial[i] = a.value
                         trial[j] = b.value
-                        if abs((trial[0] + trial[1] + trial[2]) / 3 - avg) <= 0.02 {
+                        if abs((trial[0] + trial[1] + trial[2]) / 3 - avg) <= tolerance {
                             var texts = phaseTexts
                             texts[i] = a.text
                             texts[j] = b.text
@@ -850,8 +952,12 @@ struct MeterOCRFlowView: View {
             }
             await MainActor.run {
                 if let best {
-                    step = .confirm(reading: best.reading, preview: best.preview, cropData: best.cropData)
-                    confirmSheet = ConfirmSheet(reading: best.reading, preview: best.preview, cropData: best.cropData)
+                    // Aturan tampil per jenis kartu (tegangan: 3 digit;
+                    // arus: tanpa nol depan) diterapkan di sini, sekali
+                    // untuk semua mesin, sebelum layar konfirmasi.
+                    let reading = best.reading.normalized(isVoltage: MeterReading.isVoltageTitle(card.title))
+                    step = .confirm(reading: reading, preview: best.preview, cropData: best.cropData)
+                    confirmSheet = ConfirmSheet(reading: reading, preview: best.preview, cropData: best.cropData)
                 } else {
                     step = .failed(message: "Tidak ada angka yang terbaca. Dekatkan display, terangi, lalu coba lagi.")
                 }
@@ -1021,8 +1127,9 @@ private struct MeterConfirmView: View {
                 aiState = .done
                 switch result {
                 case .success(let reading):
-                    currentReading = reading
-                    fields = reading.phaseStrings
+                    let normalized = reading.normalized(isVoltage: MeterReading.isVoltageTitle(cardTitle))
+                    currentReading = normalized
+                    fields = normalized.phaseStrings
                 case .needsSetup(let message):
                     aiError = message
                 case .failure(let message):
