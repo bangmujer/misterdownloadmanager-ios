@@ -411,6 +411,25 @@ final class DownloadStore: ObservableObject {
             decoded.builtinSeedVersion = 20
             seeded = true
         }
+        // Auto Normal v11 (v1.2.75): "Baca meter" memakai file asli
+        // yang disimpan Gallery Unlock di __mjrOriginalFiles sebelum
+        // kompresi upload, tanpa canvas 1600px, supaya OCR membaca
+        // piksel asli. Upload ke server tetap terkompresi seperti biasa.
+        // Push the current bundle to the pristine saved copy, keeping
+        // the user's on/off toggle. Only pristine builtin copies are
+        // refreshed; a deleted or edited copy stays untouched.
+        if decoded.builtinSeedVersion < 21,
+           let builtin = BrowserExtension.builtins.first(where: { $0.name == "Auto Normal Inspeksi" }) {
+            if let idx = decoded.extensions.firstIndex(where: { $0.name == builtin.name }),
+               decoded.extensions[idx].builtin {
+                decoded.extensions[idx].source = builtin.source
+                decoded.extensions[idx].atDocumentStart = builtin.atDocumentStart
+                decoded.extensions[idx].matches = builtin.matches
+                decoded.extensions[idx].excludes = builtin.excludes
+            }
+            decoded.builtinSeedVersion = 21
+            seeded = true
+        }
         // Start-page split (v1.0.55): the single "Saran" section becomes
         // three — Terakhir Dikunjungi, Sering Dikunjungi, Rekomendasi —
         // keeping its position and visibility.

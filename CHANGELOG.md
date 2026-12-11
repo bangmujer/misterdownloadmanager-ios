@@ -1,3 +1,7 @@
+## [1.2.75] - 2026-12-11
+
+- Perbaiki jalur baca meter dari Site Photo supaya OCR memakai piksel asli, bukan hasil kompresi upload: Gallery Unlock kini menyimpan file asli yang dipilih di `__mjrOriginalFiles` pada elemen input sebelum kompresi 1600px, dan Auto Normal v11 memakai file asli itu (data URL apa adanya, tanpa canvas 1600px) saat membaca foto kartu. Upload ke server tetap terkompresi seperti biasa; tanpa simpanan file asli, perilaku v10 tidak berubah. Seed v21 menyegarkan salinan bawaan Auto Normal yang masih murni ke v11.
+
 ## [1.2.74] - 2026-12-11
 
 - Perbaiki layar hitam spinner yang tertinggal setelah tap "Isi ke Form"/"Batal" di sheet konfirmasi: `dismiss()` pada host hanya menutup sheet konfirmasi, bukan host itu sendiri — sekarang sheet ditutup dulu, lalu host di completion-nya. Pengisian form-nya sendiri sudah jalan sejak v1.2.71; yang macet hanya penutup alurnya. Tidak ada perubahan perilaku parser; Auto Normal tetap v10.

@@ -253,6 +253,31 @@ struct BrowserExtension: Identifiable, Codable, Equatable {
                     var picked = cleanInput.files;
                     function handOff(fileList) {
                         var target = findLiveInput();
+                        // Simpan file ASLI (sebelum kompresi upload) di
+                        // elemen input, supaya pembaca meter (Auto Normal
+                        // v11) bisa memakai piksel asli lewat
+                        // __mjrOriginalFiles. Upload halaman tetap memakai
+                        // fileList (terkompresi) seperti biasa; handOff
+                        // selalu memasang files + simpanan ini berbarengan,
+                        // jadi keduanya tidak pernah basi satu sama lain.
+                        try {
+                            if (picked && picked.length) {
+                                var originals = [];
+                                for (var oi = 0; oi < picked.length; oi++) originals.push(picked[oi]);
+                                Object.defineProperty(target, '__mjrOriginalFiles', {
+                                    value: originals,
+                                    writable: true,
+                                    configurable: true
+                                });
+                                if (target !== originalInput) {
+                                    Object.defineProperty(originalInput, '__mjrOriginalFiles', {
+                                        value: originals,
+                                        writable: true,
+                                        configurable: true
+                                    });
+                                }
+                            }
+                        } catch (eS) {}
                         try {
                             // configurable: true is the repeat-pick fix:
                             // without it the own 'files' property defined

@@ -707,11 +707,11 @@ final class NativeUserScripts: ObservableObject {
     static func autoNormalSource() -> String {
         return #"""
         // ==UserScript==
-        // @name         Auto Normal Otomatis - E&I v10
+        // @name         Auto Normal Otomatis - E&I v11
         // @namespace    https://mjr-dev.my.id
         // @author       mjr-dev
-        // @version      10.0
-        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa membaca display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi. (v10) Kalau kartu sudah punya foto Site Photo yang diunggah, foto itu yang dibaca langsung tanpa memotret ulang; pengisian memakai native setter + verifikasi baca-balik supaya nilainya benar-benar menempel di kolom.
+        // @version      11.0
+        // @description  Otomatis memilih opsi Normal (正常Normal) dan mengisi angka rutin di form inspeksi: lampu rusak 0, frekuensi incoming 50, suhu terminal kabel 27, suhu terminal kabel PLC 27. Untuk suhu ruangan dan jumlah filter kapasitor yang aktif, script menampilkan pilihan di dalam kartu (24/25, dan 0-8) dan pengguna yang memilih. KHUSUS item arus: kalau ketiga kolom arus fasa (A/B/C) sudah terisi, script langsung menampilkan hasil rasio unbalance (Max - Min) / Total — maks, min, rata-rata, substitusi angka, persen, dan hasil desimalnya — di dalam kartu. Hanya mengisi kolom yang masih kosong, hanya item yang memang ada di ruangan itu (menyesuaikan otomatis), dan tidak pernah mengklik ulang opsi yang sudah terpilih — jadi tidak mengganggu pengambilan foto dari galeri. Tombol "Baca meter" (v9) di item arus/tegangan tiga fasa membaca display meter dan mengisi ketiga kolom fasa setelah konfirmasi; AVG hanya dipakai untuk pencocokan, tidak pernah diisi. (v10) Kalau kartu sudah punya foto Site Photo yang diunggah, foto itu yang dibaca langsung tanpa memotret ulang; pengisian memakai native setter + verifikasi baca-balik supaya nilainya benar-benar menempel di kolom. (v11) "Baca meter" memakai file asli yang disimpan Gallery Unlock sebelum kompresi upload, supaya pembaca meter mendapat piksel asli tanpa kompresi ganda.
         // @match        *://10.128.4.218/*
         // @match        http://10.128.4.218:5000/inspection/*
         // @noframes
@@ -723,8 +723,8 @@ final class NativeUserScripts: ObservableObject {
             'use strict';
         
             // Cegah pasang ganda kalau mesin mengevaluasi script dua kali di dokumen yang sama.
-            if (window.__autoNormalV10) return;
-            window.__autoNormalV10 = true;
+            if (window.__autoNormalV11) return;
+            window.__autoNormalV11 = true;
         
             function norm(s) {
                 return (s || '').replace(/\s+/g, '').toLowerCase();
@@ -1175,7 +1175,7 @@ final class NativeUserScripts: ObservableObject {
                 return findMeterCard(itemId, cardIndex);
             }
         
-            // Cari foto Site Photo yang sudah diunggah di kartu ini (v10):
+            // Cari foto Site Photo yang sudah diunggah di kartu ini (v11):
             // berkas di input file, <img> pratinjau terbesar, atau elemen
             // dengan background-image. Kembalikan Promise yang resolve ke
             // data URL JPEG (maks 1600px) atau null. Kegagalan apa pun
@@ -1220,14 +1220,24 @@ final class NativeUserScripts: ObservableObject {
         
             function findCardPhoto(card) {
                 // 1) Berkas di input file kartu (foto yang baru diunggah).
+                // (v11) Gallery Unlock menyimpan file ASLI di
+                // __mjrOriginalFiles sebelum kompresi upload; kalau ada,
+                // data URL file asli itu dikirim apa adanya (tanpa canvas
+                // 1600px) supaya OCR membaca piksel asli. Tanpa simpanan
+                // itu, jalur v10 di bawah tidak berubah.
                 try {
                     var fileInputs = card.querySelectorAll('input[type="file"]');
                     for (var i = 0; i < fileInputs.length; i++) {
-                        if (fileInputs[i].files && fileInputs[i].files.length) {
+                        var inp = fileInputs[i];
+                        var originals = inp.__mjrOriginalFiles;
+                        var useOriginal = !!(originals && originals.length);
+                        var file = useOriginal ? originals[0] : (inp.files && inp.files[0]);
+                        if (file) {
                             return new Promise(function (resolve) {
                                 var reader = new FileReader();
                                 reader.onload = function () {
                                     var url = String(reader.result || '');
+                                    if (useOriginal) { resolve(url || null); return; }
                                     if (url.indexOf('data:image/') === 0) {
                                         loadImageElement(url).then(function (img) {
                                             resolve(img ? (canvasToPhotoDataURL(img, 1600) || url) : url);
@@ -1237,7 +1247,7 @@ final class NativeUserScripts: ObservableObject {
                                     resolve(url || null);
                                 };
                                 reader.onerror = function () { resolve(null); };
-                                reader.readAsDataURL(fileInputs[i].files[0]);
+                                reader.readAsDataURL(file);
                             });
                         }
                     }
