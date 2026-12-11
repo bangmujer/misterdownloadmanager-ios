@@ -71,6 +71,10 @@ struct MeterReading {
     var status: Status
     var source: Source
     var meanConfidence: Double
+    /// Token yang dilaporkan provider untuk pembacaan AI ini (nil
+    /// untuk Vision/model, atau kalau provider tidak melaporkannya —
+    /// tidak pernah ditebak).
+    var aiUsage: AIUsage? = nil
     /// Benar kalau pembacaan lolos cek AVG (matched / corrected).
     var avgChecked: Bool { status == .matched || status == .corrected }
 
@@ -89,16 +93,16 @@ struct MeterReading {
 
     /// Validasi AVG untuk nilai yang sudah pasti (jalur AI): cocok
     /// dalam toleransi pembulatan meter (0,02) -> matched.
-    static func validate(phases: [Double], avg: Double?, source: Source, confidence: Double) -> MeterReading {
+    static func validate(phases: [Double], avg: Double?, source: Source, confidence: Double, aiUsage: AIUsage? = nil) -> MeterReading {
         let strings = phases.map(displayString)
         guard phases.count == 3, let avg else {
             return MeterReading(phases: phases, phaseStrings: strings, avg: nil, avgString: nil,
-                                status: .unverified, source: source, meanConfidence: confidence)
+                                status: .unverified, source: source, meanConfidence: confidence, aiUsage: aiUsage)
         }
         let mean = (phases[0] + phases[1] + phases[2]) / 3
         let ok = abs(mean - avg) <= 0.02
         return MeterReading(phases: phases, phaseStrings: strings, avg: avg, avgString: displayString(avg),
-                            status: ok ? .matched : .unverified, source: source, meanConfidence: confidence)
+                            status: ok ? .matched : .unverified, source: source, meanConfidence: confidence, aiUsage: aiUsage)
     }
 }
 
@@ -922,6 +926,14 @@ private struct MeterConfirmView: View {
                         Text(currentReading.source.label)
                             .foregroundStyle(.secondary)
                     }
+                    if currentReading.source == .ai, let usage = currentReading.aiUsage, usage.hasData {
+                        HStack {
+                            Text("Token AI")
+                            Spacer()
+                            Text(aiUsageCaption(usage))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     HStack {
                         Text("AVG terbaca")
                         Spacer()
@@ -986,6 +998,16 @@ private struct MeterConfirmView: View {
         }
     }
 
+    /// Baris token di sheet konfirmasi: total + rincian masuk/keluar,
+    /// plus token berpikir kalau provider melaporkannya (Gemini).
+    private func aiUsageCaption(_ usage: AIUsage) -> String {
+        var text = "\(AIUsage.formatted(usage.totalTokens)) token (↑ \(AIUsage.formatted(usage.inputTokens)) · ↓ \(AIUsage.formatted(usage.outputTokens)))"
+        if usage.reasoningTokens > 0 {
+            text += " · berpikir \(AIUsage.formatted(usage.reasoningTokens))"
+        }
+        return text
+    }
+
     private func runAIFallback() {
         guard let data = cropData else {
             aiError = "Tidak ada potongan gambar untuk dikirim."
@@ -1045,20 +1067,21 @@ enum MeterAIFallback {
         let text = await askOneShot(provider: provider, model: model, apiKey: apiKey,
                                     endpoint: settings.aiCustomEndpoint,
                                     attachment: attachment, question: question)
-        guard let rows = parseRows(from: text), rows.count == 4 else {
+        guard let rows = parseRows(from: text.text), rows.count == 4 else {
             return .failure("AI tidak mengembalikan 4 baris angka. Periksa lagi fotonya atau edit manual.")
         }
         let phases = [rows[0], rows[1], rows[2]].compactMap { $0 }
         guard phases.count == 3 else {
             return .failure("Ada baris fasa yang tidak terbaca AI. Edit manual nilainya.")
         }
-        return .success(MeterReading.validate(phases: phases, avg: rows[3], source: .ai, confidence: 0))
+        return .success(MeterReading.validate(phases: phases, avg: rows[3], source: .ai, confidence: 0, aiUsage: text.usage))
     }
 
     private static func askOneShot(provider: AIProvider, model: String, apiKey: String, endpoint: String,
-                                   attachment: AIAttachment, question: String) async -> String {
-        await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
+                                   attachment: AIAttachment, question: String) async -> (text: String, usage: AIUsage?) {
+        await withCheckedContinuation { (continuation: CheckedContinuation<(String, AIUsage?), Never>) in
             var accumulated = ""
+            var capturedUsage: AIUsage?
             var resumed = false
             let task = AIClient.askChat(
                 provider: provider, model: model, apiKey: apiKey, endpoint: endpoint,
@@ -1069,9 +1092,9 @@ enum MeterAIFallback {
                 onDone: { doneText in
                     guard !resumed else { return }
                     resumed = true
-                    continuation.resume(returning: accumulated.isEmpty ? (doneText ?? "") : accumulated)
+                    continuation.resume(returning: (accumulated.isEmpty ? (doneText ?? "") : accumulated, capturedUsage))
                 },
-                onUsage: nil
+                onUsage: { capturedUsage = $0 }
             )
             // askChat mengembalikan Task tak terstruktur: melepas
             // referensinya tidak membatalkannya, jadi streaming

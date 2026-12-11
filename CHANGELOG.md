@@ -1,3 +1,7 @@
+## [1.2.77] - 2026-12-11
+
+- Layar Konfirmasi Meter kini menampilkan pemakaian token setelah baca AI: baris "Token AI" (total + masuk/keluar + token berpikir kalau dilaporkan provider) di bawah "Dibaca oleh", hanya untuk pembacaan AI dan hanya kalau provider melaporkannya — tidak pernah ditebak.
+
 ## [1.2.76] - 2026-12-11
 
 - Auto Normal v12: simpanan file asli (`__mjrOriginalFiles`) dilepas otomatis begitu alur baca meter selesai — setelah "Isi ke Form" maupun setelah batal — supaya referensi file asli tidak menahan memori halaman. Yang dilepas hanya referensi di memori; berkas foto di galeri tidak disentuh dan upload terkompresi tidak terpengaruh. Seed v22. Perilaku baca v11 tidak berubah.
