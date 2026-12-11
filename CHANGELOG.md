@@ -1,3 +1,7 @@
+## [1.2.73] - 2026-12-11
+
+- Perbaiki compile v1.2.72 yang gagal: deklarasi ulang `pitch`/`c0`/`hh` di `splitBandsGeo` (variabel loop pencarian masih hidup di scope yang sama) diganti nama lokal `refPitch`/`refC0`/`refHh`, dan batas loop `while` yang mencampur Double dengan literal `+ 1` dihitung dulu di luar loop supaya type-checker tidak kehabisan waktu. Tidak ada perubahan perilaku parser; Auto Normal tetap v10.
+
 ## [1.2.72] - 2026-12-11
 
 - Integrasi pembaca meter model khusus digit tujuh segmen (RowNet CRNN v7 + parser geometri v2, dilatih hanya dari data sintetis; 5 foto nyata hanya validasi: 10/20 baris tepat, akurasi karakter 79,8%) sebagai mesin utama tombol "Baca meter". Vision tetap jalan sebagai pendapat kedua, dan layar konfirmasi + cek AVG tetap wajib sebelum angka diisi ke form. Model dibundel sebagai base64 (RowNet.mlmodel.b64, dari arsip v7) lalu dikompilasi CoreML saat pertama dipakai; paritas on-device belum terverifikasi dan harus dibuktikan lewat uji perangkat. Toggle di Pengaturan → Browser — Konten: "Baca meter pakai model 7-segmen" (mati = Vision saja). Tidak ada perubahan alur kamera/konfirmasi/pengisian form; Auto Normal tetap v10.

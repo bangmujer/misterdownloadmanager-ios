@@ -512,13 +512,16 @@ enum MeterDisplayParser {
         struct Cand { var score: Double; var c0: Double; var pitch: Double; var hh: Double; var bandInk: Double }
         var cands: [Cand] = []
         var pitch = 0.19 * Double(dh)
-        while pitch < 0.285 * Double(dh) + 1 {
+        let pitchEnd = 0.285 * Double(dh) + 1.0
+        while pitch < pitchEnd {
             var c0 = 0.06 * Double(dh)
-            while c0 < 0.32 * Double(dh) + 1 {
+            let c0End = 0.32 * Double(dh) + 1.0
+            let hhEnd = 0.44 * pitch + 1.0
+            while c0 < c0End {
                 let centers = (0..<4).map { c0 + Double($0) * pitch }
                 if centers[3] <= 0.97 * Double(dh) {
                     var hh = 0.30 * pitch
-                    while hh < 0.44 * pitch + 1 {
+                    while hh < hhEnd {
                         var bandInk = 0.0, gapInk = 0.0, bandPx = 0, gapPx = 0
                         var prevEnd: Double?
                         for c in centers {
@@ -585,14 +588,18 @@ enum MeterDisplayParser {
             if let bestSel { pick = bestSel.cand }
         }
         // Refinement per-pusat +-0.12*pitch, lalu jepit di titik tengah.
-        let c0 = pick.c0, pitch = pick.pitch, hh = pick.hh
+        // Nama lokal sengaja berbeda dari variabel loop pencarian di
+        // atas (pitch/c0/hh) — mendeklarasi ulang nama itu di scope
+        // yang sama ditolak compiler ("invalid redeclaration").
+        let refC0 = pick.c0, refPitch = pick.pitch, refHh = pick.hh
         var centers: [Double] = []
         for i in 0..<4 {
-            let c = c0 + Double(i) * pitch
+            let c = refC0 + Double(i) * refPitch
             var bc = c, bs = -1.0
-            var cc = c - 0.12 * pitch
-            while cc < c + 0.12 * pitch + 1 {
-                let s = isum(cc - hh, cc + hh)
+            var cc = c - 0.12 * refPitch
+            let ccEnd = c + 0.12 * refPitch + 1.0
+            while cc < ccEnd {
+                let s = isum(cc - refHh, cc + refHh)
                 if s > bs { bs = s; bc = cc }
                 cc += 2.0
             }
@@ -600,8 +607,8 @@ enum MeterDisplayParser {
         }
         var bands: [(Int, Int)] = []
         for (i, c) in centers.enumerated() {
-            var s = max(0, Int((c - hh).rounded()))
-            let e = min(dh - 1, Int((c + hh).rounded()))
+            var s = max(0, Int((c - refHh).rounded()))
+            let e = min(dh - 1, Int((c + refHh).rounded()))
             if i > 0 {
                 let mid = Int(((centers[i - 1] + c) / 2.0).rounded())
                 s = max(s, mid + 1)
@@ -738,7 +745,8 @@ enum MeterDisplayParser {
             let s0 = bandScore(colproj: colproj, centers: base)
             var bestDx = 0.0, bestS = s0
             var dx = -0.35 * pitch
-            while dx < 0.35 * pitch + 1 {
+            let dxEnd = 0.35 * pitch + 1.0
+            while dx < dxEnd {
                 if abs(dx) >= 0.01 {
                     let s = bandScore(colproj: colproj, centers: base.map { $0 + dx })
                     if s > bestS { bestS = s; bestDx = dx }
